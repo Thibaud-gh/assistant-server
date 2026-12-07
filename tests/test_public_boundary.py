@@ -23,7 +23,6 @@ DECLARED = {
     "torchaudio",
     "transformers",
     "onnxruntime",
-    "huggingface_hub",
     "pocket_tts",
     "yaml",
     "ten_vad",
