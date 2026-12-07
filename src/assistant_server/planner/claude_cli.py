@@ -34,7 +34,7 @@ import threading
 import time
 from typing import NamedTuple
 
-from ..clock_tool import fast_answer
+from ..rules.clock import fast_answer
 from ..config import current
 from ..skills.edits import EditRefused, check_edits
 from ..tool_timing import ToolTiming

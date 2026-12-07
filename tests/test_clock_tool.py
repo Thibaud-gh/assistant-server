@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import unittest
 
-from assistant_server.clock_tool import read_clock, call_clock, direct_plan
+from assistant_server.rules.clock import read_clock, call_clock, direct_plan
 
 
 class ClockTests(unittest.TestCase):

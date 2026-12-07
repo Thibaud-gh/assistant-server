@@ -16,12 +16,12 @@ import json
 
 import numpy as np
 
-from .config import current
+from ..config import current
 
 
 def verify(directory):
     """The model's folder, after checking its pinned files (assistant_server.models)."""
-    from .models import require
+    from ..models import require
 
     return require("streaming-turn", folder=directory)
 

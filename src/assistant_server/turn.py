@@ -575,7 +575,7 @@ class AssistantTurn:
         else:
             self.metrics["context_prefetched"] = True
         self.assistant.observe_state(self, state)
-        from .clock_tool import read_clock
+        from .rules.clock import read_clock
 
         state["clock"] = read_clock()
         # Who is speaking, when the voice was recognised: the planner is told, and that

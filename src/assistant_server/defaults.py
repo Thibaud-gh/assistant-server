@@ -78,7 +78,7 @@ def recogniser(config=None, log=None):
     names = recogniser_names(config)
     for name in names:
         models.require(name, config, hash_files=False)
-    from .asr_compare import Comparison
+    from .asr.recognisers import Comparison
 
     return Comparison.load(log or (lambda *a, **kw: None), names=names, model_root=config.asr_models)
 

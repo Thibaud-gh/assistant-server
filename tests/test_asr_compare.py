@@ -5,7 +5,7 @@ import time
 import unittest
 
 import numpy as np
-from assistant_server.asr_compare import AudioTurn, Comparison, MAX_SAMPLES, MODELS
+from assistant_server.asr.recognisers import AudioTurn, Comparison, MAX_SAMPLES, MODELS
 from assistant_server.gpu_handoff import HandoffCancelled
 
 OLD = "00112233-4455-4677-8899-aabbccddeeff"

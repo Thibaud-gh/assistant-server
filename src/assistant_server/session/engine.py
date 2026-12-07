@@ -44,7 +44,7 @@ import uuid
 
 import numpy as np
 
-from ..asr_limits import MAX_FRAMES, MAX_SAMPLES
+from ..asr.limits import MAX_FRAMES, MAX_SAMPLES
 from .adapter import FRAME, Speech, Trigger
 
 

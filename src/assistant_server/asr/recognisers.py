@@ -6,8 +6,8 @@ import time
 import json
 
 import numpy as np
-from .asr_limits import MAX_SAMPLES
-from .gpu_handoff import GpuHandoff, HandoffCancelled
+from .limits import MAX_SAMPLES
+from ..gpu_handoff import GpuHandoff, HandoffCancelled
 
 RATE = 16000
 MODELS = ("qwen", "nemotron")
@@ -180,7 +180,7 @@ class Comparison:
     ):
         """Load the recognisers `names` from `model_root` (default: the data folder's
         Config.asr_models) and warm them up."""
-        from .asr_runtime import LocalASR
+        from .local import LocalASR
 
         models = {}
         for name in names:
@@ -307,7 +307,7 @@ class Comparison:
     def _hypotheses(turn, model, audio, text):
         """Confidence (+ alternatives when unsure) for text; reused for an unchanged final."""
         import os
-        from .asr_runtime import hypothesis_key
+        from .local import hypothesis_key
 
         if (
             not text.strip()

@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 
 import numpy as np
-from .asr_limits import MAX_SAMPLES, MAX_AUDIO_SECONDS
+from .limits import MAX_SAMPLES, MAX_AUDIO_SECONDS
 
 RATE = 16000
 
@@ -143,13 +143,13 @@ class LocalASR:
         self.boost = float(os.environ.get("ASSISTANT_SERVER_ASR_NAME_BOOST", NAME_BOOST))
         self.boost_active = float(os.environ.get("ASSISTANT_SERVER_ASR_NAME_BOOST_ACTIVE", NAME_BOOST_ACTIVE))
         if model_root is None:
-            from .config import current
+            from ..config import current
 
             model_root = current().asr_models
         self.directory = Path(model_root) / name
         self.cache_reclaims = 0
         self.compact_cache = compact_cache
-        from .models import require
+        from ..models import require
 
         require(name, folder=self.directory, hash_files=False)
         torch.cuda.synchronize()

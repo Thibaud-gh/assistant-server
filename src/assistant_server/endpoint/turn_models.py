@@ -15,8 +15,8 @@ No torch thread defaults or process-wide GPU/model placement are changed.
 import time
 import threading
 import numpy as np
-from .config import current
-from .models import require
+from ..config import current
+from ..models import require
 
 # The pinned model (assistant_server.models) of each graph.
 MODEL_NAMES = {"speaker": "speaker", "end": "end", "vad": "silero-vad"}
@@ -148,7 +148,7 @@ def load_ten_vad():
     import sys
     from pathlib import Path
 
-    from .config import current
+    from ..config import current
 
     base = current().ten_vad
     runtime = base / "root/usr/lib/x86_64-linux-gnu"

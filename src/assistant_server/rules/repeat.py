@@ -10,7 +10,7 @@ Nothing is done again: the words only (the actions already happened).
 import re
 import time
 
-from . import text_norm
+from .. import text_norm
 
 ASK = (
     r"(?:(?:can|could|would|will) you |please )?"

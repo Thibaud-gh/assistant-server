@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from assistant_server.tool_timing import ToolTiming
-from assistant_server.clock_tool import fast_answer
+from assistant_server.rules.clock import fast_answer
 
 
 class ToolTimingTests(unittest.TestCase):

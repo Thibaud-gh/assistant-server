@@ -413,7 +413,7 @@ def describe(model):
 def ten_vad_line():
     """The default speech detector comes from the ten-vad package, not a download."""
     try:
-        from .turn_models import TenVadStream
+        from .endpoint.turn_models import TenVadStream
 
         TenVadStream()
         found = "ok"
