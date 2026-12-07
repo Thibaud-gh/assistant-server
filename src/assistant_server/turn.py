@@ -79,7 +79,7 @@ OWN_VOICE = 0.22
 
 # Observation (Assistant.observe): every line of a turn's timeline (`AssistantTurn.mark`)
 # is also an event for the observers, under its own name or under the public name below.
-# The events with public names are the stable ones (notes/public-interface-spec.md, 5).
+# The events with public names are the stable ones.
 EVENT_NAMES = {
     "listening": "turn.listening",
     "endpoint.resumed": "resume.accepted",

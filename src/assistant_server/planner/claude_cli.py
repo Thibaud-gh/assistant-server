@@ -15,7 +15,7 @@ An integration subclasses ClaudeCLIPlanner and overrides its plug-in points: the
 standing rules and the skills' instructions, the tool servers and account connectors it
 offers, the response schema, its own request shape (mode_of) and environment (variant),
 what a request reads through its tools (_on_block) and what the plan becomes after
-validation (_finish). See notes/public-interface-spec.md, section 6.
+validation (_finish).
 """
 
 from __future__ import annotations

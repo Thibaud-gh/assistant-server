@@ -27,7 +27,7 @@ milliseconds)`, as `turn_models.TurnModels` does; `turn` is a
 `..streaming_turn.StreamingTurn` (push(int16) -> [(samples, score)]).
 
 Defaults were chosen on recorded requests from a device with hardware echo
-cancellation (docs/endpoint-free.md). On a device without it the assistant's own voice
+cancellation. On a device without it the assistant's own voice
 reaches the detector while it speaks; use the voice check against the assistant's voice,
 or a device score, there.
 """
@@ -71,7 +71,7 @@ class LearnedEnd:
     model's scores in this silence, and the voice check of the newest sound against the
     request's own voice. It proposes when the silence has lasted `min_silence` and
     P >= `threshold`, or when the silence reaches `cap`. Fitted on recorded
-    requests (experiments/eos_free/fit_learned.py, docs/endpoint-free.md)."""
+    requests."""
 
     names: tuple
     mean: tuple
@@ -90,7 +90,7 @@ class LearnedEnd:
 
 
 # Fitted on 714 development recordings (75070 silence blocks); 239 held-out recordings were
-# kept for the test (docs/endpoint-free.md, round 3). Threshold and minimum silence were
+# kept for the test. Threshold and minimum silence were
 # chosen by cross-validation on the development recordings.
 LEARNED_MODEL = LearnedEnd(
     names=(

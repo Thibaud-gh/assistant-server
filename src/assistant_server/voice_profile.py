@@ -4,7 +4,7 @@ A continuation is compared with the words just spoken (often one or two, too
 short to match reliably) and with this profile, and the better score counts.
 It is coarse voice consistency, not identification of a person. The profile is
 a local file built from the household's own recordings; it never leaves the
-desktop. See docs/speaker-id-study.md.
+desktop.
 """
 
 import json
@@ -18,8 +18,8 @@ RATE = 16000
 MINIMUM_TURN = int(0.8 * RATE)  # voiced audio a turn needs to contribute
 MODEL = "wespeaker-resnet34"
 # Named voices: up to three people of the household, each a
-# profile built from requests a human or the nightly review assigned to them
-# (docs/voices.md). A request is given a name only when it is long enough, close
+# profile built from requests a human or the nightly review assigned to them.
+# A request is given a name only when it is long enough, close
 # enough to one profile and clearly closer to it than to the next; otherwise the
 # speaker is unknown and everything behaves as with one household voice.
 PEOPLE_LIMIT = 3

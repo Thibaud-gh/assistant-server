@@ -33,7 +33,7 @@ class ResumeRules:
     # CPU-confirmed voiced time, and new words from a second (streaming) recogniser. A
     # part that is not available (no device, no second recogniser, or after the commit)
     # leaves the average. weight_device was tuned with a device that reports a speech
-    # onset and a turn-taking score (docs/desktop-endpointing.md, "Fused resume rule").
+    # onset and a turn-taking score.
     weight_device: float = 1.5
     weight_voice: float = 0.5
     weight_words: float = 2.0
@@ -229,7 +229,6 @@ class EndRules:
     `min_silence_s` of silence, and in any case after `max_silence_s`. The resume rule
     (ResumeRules) then decides whether the person went on. Without a device score
     (`device_weight` 0) the endpoint uses the learned end instead (free.LEARNED).
-    Study: docs/desktop-endpointing.md, "One end-of-speech rule for every pause".
     """
 
     # How much this device's detector counts, for both the end of speech and the resume

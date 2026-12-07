@@ -13,7 +13,6 @@ device's own detector read as one score with one weight per device.
 - free.py: `SpeechEnd`, `ResumeEvidence` and `OnsetTracker`, a second device-free design
   (a silence ladder on a turn-end score; acoustic onset and loudness for resume).
 
-See docs/desktop-endpointing.md.
 """
 
 from .desktop import ASSISTANT_HEARD, ASSISTANT_VOICE, PLAYBACK_TAIL, RATE, DesktopEndpoint

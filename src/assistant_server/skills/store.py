@@ -52,8 +52,8 @@ FORBIDDEN_HTML = re.compile(
     r"|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts|sendBeacon)\b|\bimport\s*\(",
     re.I,
 )
-# App 75+ carries three.js r160 for skill screens (docs/custom-skills.md "three.js"): this
-# one script tag is the only external load a screen may have (app SkillPanel.THREE_JS_URL).
+# A device may carry three.js r160 for skill screens at this address: this one script tag
+# is the only external load a screen may have.
 THREE_JS_URL = "https://appassets.androidplatform.net/three.min.js"
 THREE_JS_TAG = re.compile(
     r"<script\s+src\s*=\s*([\"'])%s\1\s*>\s*</script\s*>" % re.escape(THREE_JS_URL), re.I

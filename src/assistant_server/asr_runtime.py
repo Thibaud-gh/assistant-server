@@ -150,7 +150,7 @@ class LocalASR:
         self.cache_reclaims = 0
         self.compact_cache = compact_cache
         if not (self.directory / "download-manifest.json").is_file():
-            raise RuntimeError("Run scripts/download_asr_models.py first")
+            raise RuntimeError("No downloaded model in %s (download-manifest.json)" % self.directory)
         torch.cuda.synchronize()
         started = time.perf_counter()
         self.processor = AutoProcessor.from_pretrained(
