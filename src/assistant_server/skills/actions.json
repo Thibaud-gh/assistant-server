@@ -1,0 +1,518 @@
+{
+ "version": 1,
+ "name": "custom_skills",
+ "actions": [
+  {
+   "name": "skill.draft",
+   "description": "Skill builder: create or revise the draft of a custom skill and show its screen as a preview. Null fields keep their current value. A change to the screen that is there is sent as edits, with html null. Nothing is saved yet. interactive: true for a back-and-forth skill (a quiz, a game, practice with questions), false for one to look at or touch; null keeps it.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "triggers": {
+      "anyOf": [
+       {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+         "type": "string",
+         "minLength": 3,
+         "maxLength": 40
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "instructions": {
+      "anyOf": [
+       {
+        "type": "string",
+        "minLength": 10,
+        "maxLength": 1500
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "html": {
+      "anyOf": [
+       {
+        "type": "string",
+        "minLength": 20,
+        "maxLength": 16000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The complete screen: for a first draft, or when most of it is redesigned. null for a change sent as edits, and to keep the screen as it is."
+     },
+     "edits": {
+      "anyOf": [
+       {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+         "type": "object",
+         "properties": {
+          "find": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 3000
+          },
+          "replace": {
+           "type": "string",
+           "maxLength": 8000
+          },
+          "all": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "find",
+          "replace"
+         ],
+         "additionalProperties": false
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A change to the screen you were given (draft.html), instead of writing its html again: each edit replaces one piece of that html and the rest stays exactly as it is. find: a piece copied from it character for character, as short as it can be while occurring only once (the start of a tag, one attribute, one CSS rule). replace: what stands there instead; an empty string removes it. To add something, find the tag it goes next to (</svg>, </style>, the start of the thing it sits beside) and replace it with the new markup and that tag. all: true replaces every occurrence of find (a colour used in several places). Edits are made in order, each on the result of the one before; if one cannot be made, none is. Use edits for every change that leaves most of the screen as it is: adding, removing, recolouring, moving or resizing things, a season, the time of day. What the screen draws from data (its list of items, its boats) is changed in data, not here. null when html is sent, and when the screen does not change."
+     },
+     "data": {
+      "anyOf": [
+       {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 4000
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "interactive": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     },
+     "actions": {
+      "anyOf": [
+       {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string",
+           "pattern": "^[a-z][a-z0-9_]{1,23}$"
+          },
+          "description": {
+           "type": "string",
+           "minLength": 3,
+           "maxLength": 200
+          },
+          "arguments": {
+           "type": "array",
+           "maxItems": 4,
+           "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,23}$"
+           }
+          },
+          "example": {
+           "type": "object",
+           "maxProperties": 4,
+           "additionalProperties": {
+            "type": [
+             "string",
+             "number",
+             "boolean"
+            ]
+           }
+          },
+          "code": {
+           "type": "string",
+           "minLength": 10,
+           "maxLength": 3000
+          }
+         },
+         "required": [
+          "name",
+          "description",
+          "arguments",
+          "example",
+          "code"
+         ],
+         "additionalProperties": false
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The skill's own actions, each a change its use makes to data (a right answer, the next round, a new game, watering the plant), so that using the skill only picks one: skill.act. Each: name (snake_case), description (when to use it), arguments (names of the values it takes, often none), example (those values, used to test it), and code: Python defining run(data, args) that changes data and returns the whole data object (args is a dict with those names; no files, network or imports beyond random and math). The complete list each time; null keeps the current actions."
+     }
+    },
+    "required": [
+     "name",
+     "description",
+     "triggers",
+     "instructions",
+     "html",
+     "data",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "skill.save",
+   "description": "Save the current draft as a named skill, only when the user asked to save it. Its screen closes once your reply has been spoken.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "skill.open",
+   "description": "Open a saved custom skill by name and show its screen.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "name",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "skill.update",
+   "description": "Replace the open skill's data with the complete new JSON object (as a JSON string); its screen redraws.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "data": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 4000
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "data",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "skill.act",
+   "description": "Use one of the open skill's own actions (or the draft's, while it is built): the host runs it on the skill's data and its screen redraws. Prefer it to skill.update whenever an action does what is needed.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,23}$"
+     },
+     "arguments": {
+      "type": "object",
+      "maxProperties": 4,
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean"
+       ]
+      }
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "name",
+     "arguments",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "skill.close",
+   "description": "Close the open skill, picture or gallery, or leave the builder (an unsaved draft is kept for later).",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "skill.delete",
+   "description": "Permanently delete a saved custom skill, only after the user explicitly confirmed.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "name",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "picture.draft",
+   "description": "Make or change a picture and show it; nothing is saved yet. A picture is a name and one animated screen, nothing else. A new picture sends html; a change sends edits. With both null an unsaved picture comes back on screen as it was.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40,
+      "description": "One or two plain words for what it shows (Garden, Night City). The name of the draft or of a saved picture means changing that one; a new picture takes a name no saved picture or skill has (Garden 2 beside Garden)."
+     },
+     "html": {
+      "anyOf": [
+       {
+        "type": "string",
+        "minLength": 20,
+        "maxLength": 16000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The complete screen: for a new picture, or when most of it is drawn again. null for a change sent as edits."
+     },
+     "edits": {
+      "anyOf": [
+       {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+         "type": "object",
+         "properties": {
+          "find": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 3000
+          },
+          "replace": {
+           "type": "string",
+           "maxLength": 8000
+          },
+          "all": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "find",
+          "replace"
+         ],
+         "additionalProperties": false
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A change to the screen you were given (draft.html while it is being made, picture.html for the saved picture on screen), instead of writing its html again: each edit replaces one piece of that html and the rest stays exactly as it is. find: a piece copied from it character for character, as short as it can be while occurring only once (the start of a tag, one attribute, one CSS rule). replace: what stands there instead; an empty string removes it. To add something, find the tag it goes next to (</svg>, </style>, the start of the thing it sits beside) and replace it with the new markup and that tag. all: true replaces every occurrence of find (a colour used in several places). Edits are made in order, each on the result of the one before; if one cannot be made, none is. Use edits for every change that leaves most of the screen as it is: adding, removing, recolouring, moving or resizing things, a season, the time of day. What the screen draws from data (its list of items, its boats) is changed in data, not here. null when html is sent, and when the screen does not change."
+     },
+     "data": {
+      "anyOf": [
+       {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 4000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "null, unless the picture you were given has data (its screen draws from it) and the change is to that content: then the complete new JSON object. A new picture has none."
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "name",
+     "html",
+     "data",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "picture.save",
+   "description": "Put the unsaved picture in the gallery, only when the user asked to save or keep it. Its screen closes once your reply has been spoken.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "picture.open",
+   "description": "Show a saved picture full screen, by its name in custom_skill.pictures.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "name",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "picture.gallery",
+   "description": "Show the gallery: every saved picture, small and moving, to touch (\"open the gallery\", \"show my pictures\"). A touch opens one; the arrows on a picture go to the next.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "picture.delete",
+   "description": "Permanently delete a saved picture, only after the user explicitly confirmed.",
+   "arguments_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40
+     },
+     "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646
+     }
+    },
+    "required": [
+     "name",
+     "expected_revision"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ]
+}

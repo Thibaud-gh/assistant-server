@@ -1,0 +1,1029 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant Lines</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght%4062..125,400..800&display=swap" rel="stylesheet">
+<!--
+  Live view of one request as a metro map, for following what the pipeline does.
+
+  Lines move only when something happens; the length of a stretch is not time. Every stretch
+  carries its own timer instead. Nothing is drawn ahead of time.
+
+  The main line carries the request: listening (solid while speech is heard, ending in a
+  pulsing dot), its planner, the answer, the reply's voice. At a pause it stops (a station); if
+  speech goes on, or the wake word is said again, it restarts a bit further on, the white stretch
+  between being the quiet time, with its timer. The first planner of a request runs straight on
+  there. A planner that starts while another still works gets a line of its own: the second
+  below the main line, a third above (further below while the held voice's siding is up there).
+  The speech that started it bends off with it. Restarts on the same words (a better hearing)
+  stay on their line as small ticks. Whichever planner answers bends back and merges into the
+  main line, where "answer" and the voice go on; the line it replaced ends where it stopped.
+  When the rules answer, they take the place of the planner they made unneeded.
+  The judge is a diamond by a resume, from when it is asked (the next pause, or 3 s with none),
+  between that resume's line and the main line. It only says continue (the newest planner
+  answers: it merges, and the first stops) or ignore (the first planner answers, the newest
+  line ends there, dropped, in grey); it never writes an answer.
+  Speech over the reply pauses its voice (a barge-in): the speaking stretch stops at a pause
+  point, and the held voice runs on a siding above the main line, with its timer, while the
+  speech heard over it goes on along the main line with its own "barge-in" station, hearing and
+  planner. The barge judge is a diamond under that station, linked to the pause point. "ignore":
+  the siding comes back down after the new request (which ends "dropped", in grey) and the
+  reply goes on; "continue": the siding ends in a red cut, "interrupted", and the new request
+  answers.
+
+  Data: model.js (live from /stream, or ?history=FROM/TO: any stretch of the log, epoch seconds
+  or ISO UTC times, with &t=SECONDS to freeze one moment). ?wake=NAME names the wake word.
+-->
+<style>
+:root {
+  --paper: #f3f4f0; --grid: #e6e8e2; --ink: #161616; --ink2: #3c3d3b; --dim: #6f726c; --pending: #b9bdb5;
+  --sign: #161616; --sign-text: #f6f6f2; --sign-dim: #a9aca5; --rule: #d6d9d2;
+  --asr: #0a5cad; --fast: #3f9b2a; --voice: #8e2c86; --stop: #c8102e; --judge: #00857a;
+  --p1: #ec6418; --p2: #c8317a; --p3: #8a5a2b;
+  --son-tint: #f6b48c; --asr-tint: #8fb6dd;
+  --rest: #8b8e88;
+  --skill: #f2b100; --skill-ink: #1d1600;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); overflow: hidden;
+  font-family: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif; }
+#wrap { width: 100vw; height: 100vh; display: flex; align-items: flex-start; justify-content: center; }
+#stage { width: 1080px; height: 675px; flex: none; transform-origin: top center; position: relative; background: var(--paper);
+  font-variant-numeric: tabular-nums; overflow: hidden; }
+#sign { position: absolute; left: 0; top: 0; width: 1080px; height: 60px; background: var(--sign); color: var(--sign-text);
+  display: flex; align-items: center; padding: 0 26px; gap: 16px; }
+#bullet { width: 30px; height: 30px; border-radius: 50%; background: var(--rest); flex: none; position: relative; }
+#bullet::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: var(--sign); }
+#stateText { font-size: 27px; font-weight: 700; letter-spacing: -.005em; white-space: nowrap; }
+#stateText em { font-style: normal; font-weight: 500; color: var(--son-tint); font-stretch: 90%; }
+#since { margin-left: auto; display: flex; align-items: baseline; gap: 10px; color: var(--sign-dim); font-size: 17px; white-space: nowrap; }
+#since b { color: var(--sign-text); font-size: 28px; font-weight: 700; min-width: 86px; text-align: right; }
+#mode { font-size: 15px; font-weight: 600; letter-spacing: .12em; color: var(--sign-dim); border-left: 1px solid #44463f;
+  padding-left: 16px; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+#mode i { width: 9px; height: 9px; border-radius: 50%; background: var(--sign-dim); display: inline-block; }
+#mode.live i { background: #ff4b4b; }
+#heard { position: absolute; left: 26px; top: 70px; width: 1028px; height: 74px; }
+.k { font-size: 14px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); font-stretch: 95%; }
+#heardText { font-size: 28px; line-height: 1.15; font-weight: 600; margin-top: 2px; letter-spacing: -.01em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#heardText.tentative { color: var(--ink2); font-weight: 500; }
+#heardText.empty { color: var(--pending); font-weight: 500; }
+#heard.replied #heardText { -webkit-line-clamp: 1; font-size: 25px; }
+#replyText { font-size: 19px; font-weight: 600; color: var(--voice); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#replyText b { font-weight: 800; letter-spacing: .08em; font-size: 13px; text-transform: uppercase; margin-right: 8px; }
+#map { position: absolute; left: 0; top: 146px; width: 1080px; height: 384px; }
+#map svg { display: block; }
+svg text { font-family: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
+#bottom { position: absolute; left: 0; top: 530px; width: 1080px; height: 145px; border-top: 3px solid var(--ink);
+  display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); }
+#cands { padding: 8px 26px 0; min-width: 0; }
+.cand { display: grid; grid-template-columns: 86px 1fr; gap: 10px; align-items: baseline; margin-top: 4px; }
+.cand .src { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); font-stretch: 92%; }
+.cand .txt { font-size: 17px; font-weight: 500; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cand.chosen .txt { color: var(--ink); font-weight: 700; }
+.cand.chosen .src { color: var(--ink); }
+.cand.chosen .src::before { content: "✓ "; color: var(--fast); }
+.none { color: var(--pending); font-size: 17px; margin-top: 8px; }
+#logBox { border-left: 3px solid var(--ink); padding: 8px 22px 0; min-width: 0; }
+.log { display: grid; grid-template-columns: 58px 14px 1fr; gap: 6px; align-items: baseline; margin-top: 3px; }
+.log .t { font-size: 15px; font-weight: 700; color: var(--ink2); text-align: right; }
+.log .dot { width: 10px; height: 10px; border-radius: 50%; align-self: center; }
+.log .txt { font-size: 16px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log .txt b { font-weight: 800; }
+.log.old .txt, .log.old .t { color: var(--dim); }
+#skillFrame { position: absolute; left: 10px; top: 140px; width: 1060px; height: 390px; border: 4px solid var(--skill); border-radius: 10px; pointer-events: none; }
+#skillTag { position: absolute; right: 26px; top: -17px; background: var(--skill); color: var(--skill-ink); font-size: 16px; font-weight: 800;
+  letter-spacing: .06em; text-transform: uppercase; padding: 4px 12px; border-radius: 4px; white-space: nowrap; }
+#skillTag b { font-weight: 800; text-transform: none; letter-spacing: 0; font-size: 18px; margin-left: 4px; }
+#stage.faded #map, #stage.faded #heard, #stage.faded #bottom { opacity: .55; }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+  <div id="sign">
+    <div id="bullet"></div>
+    <div id="stateText">Resting</div>
+    <div id="since"></div>
+    <div id="mode"><i></i><span id="modeText">…</span></div>
+  </div>
+  <div id="heard"><div class="k" id="heardK">Heard</div><div id="heardText" class="empty">Say the wake word…</div><div id="replyText"></div></div>
+  <div id="map"></div>
+  <div id="skillFrame" hidden><div id="skillTag"></div></div>
+  <div id="bottom">
+    <div id="cands"><div class="k">Heard as</div><div id="candList"></div></div>
+    <div id="logBox"><div class="k">What happened</div><div id="logList"></div></div>
+  </div>
+</div></div>
+<script src="settings.js"></script>
+<script src="model.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+function fit() { $("stage").style.transform = `scale(${Math.min(innerWidth / 1080, innerHeight / 675)})`; }
+addEventListener("resize", fit); fit();
+
+// ---------- The request: listening spans, planner lines, rules, judges ----------
+// The wake word, as the page names it: ?wake=NAME, else the server's --wake-word, else none.
+const WAKE = new URLSearchParams(location.search).get("wake") || (window.DASH_SETTINGS || {}).wake_word || "";
+const WAKE_Q = WAKE ? `“${WAKE}”` : "wake word", WAKE_CAP = WAKE ? WAKE_Q : "Wake word";
+const norm = s => (s || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+const STOP_WHY = {
+  transcript_replaced: "heard differently", speech_resumed: "more speech", first_plan_kept: "judge: ignore",
+  judge_continued: "judge: continue", new_wake: `${WAKE_Q} again`, disconnect: "device disconnected",
+  superseded: "replaced", stop: "stopped", cancelled: "cancelled", speech_barge_in: "interrupted",
+  rules_answered: "not needed: the rules answered", not_needed: "not needed", barge_ignored: "dropped",
+};
+const why = r => STOP_WHY[r] || (r || "stopped").replace(/_/g, " ");
+// What ended a pause of the reply's voice: the barge judge's verdict, or what decided without it.
+const BARGE_WHY = {
+  nothing_heard: "nothing heard, ignore", cap: "no verdict in 8 s, continue", no_handoff: "no request began, continue",
+  new_wake: `${WAKE_Q} again, continue`, disconnect: "device disconnected", show_not_playing: "nothing to pause", device_not_playing: "nothing to pause",
+  continuation_rejected: "handoff refused, ignore", no_request: "no request, continue",
+};
+const bargeSaid = v => v.why === "judge" ? (v.error ? "no verdict, continue" : v.verdict)
+  : (BARGE_WHY[v.why] || (/^(show|device)_/.test(v.why || "") ? "request ended, continue" : v.verdict));
+
+// One map per conversation: a turn joins the one before when the wake word was said again
+// mid-request ("Continuing your request"), when less than 10 s without activity separate them
+// (the reply ended, or the turn stopped), or while a custom skill stays open or is being built.
+// ?join=SECONDS widens the 10 s. A turn after one that never answered is a "new try".
+const JOIN_S = Math.max(10, parseFloat(new URLSearchParams(location.search).get("join") || "0"));
+const endOf = turn => turn.t + Math.max(0, ...turn.events.map(e => e.stage === "speculation.cancelled" ? 0 : (e.elapsed_ms || 0))) / 1000;
+function chainOf(D, T) {
+  const turns = ((D && D.turns) || []).filter(t => t.t <= T);
+  if (!turns.length) return [];
+  const chain = [turns[turns.length - 1]];
+  chain.kind = new Map();
+  const skills = (D && D.skills) || [], device = (D && D.device) || [];
+  const skillOn = x => { const k = skills.filter(v => v.t <= x).pop(); return !!k && k.status !== "closed"; };
+  const closedIn = (a, b) => skills.some(v => v.status === "closed" && v.t > a && v.t <= b);
+  const activeUntil = turn => Math.max(endOf(turn), ...device.filter(d => d.session === turn.session &&
+    /^(playback\.complete|session\.cancel|assistant\.cancelled)$/.test(d.kind) && d.t < turn.t + 300).map(d => d.t));
+  for (let i = turns.length - 2; i >= 0 && chain.length < 16; i--) {
+    const next = chain[0], prev = turns[i], idle = next.t - activeUntil(prev);
+    const goesOn = next.events.some(e => e.stage === "endpoint" && /continuing your request/i.test(e.label || "") && (e.elapsed_ms || 0) < 2000);
+    const inSkill = skillOn(endOf(prev)) && !closedIn(endOf(prev), next.t);
+    if (!goesOn && !inSkill && idle > JOIN_S) break;
+    const answered = prev.events.some(e => e.stage === "commit" && e.state === "complete");
+    chain.kind.set(next, goesOn ? "again" : (answered ? "next" : "retry"));
+    chain.unshift(prev);
+  }
+  return chain;
+}
+
+function eventsOf(turn, T) {
+  // Steps without a time of their own: a plan's input is logged just before its first timed
+  // step (it takes that step's time); a cancellation's elapsed_ms is the plan's age (it takes
+  // the previous step's time here, and linesOf works out the real one). An answered attempt's
+  // "cancelled" (the reply cut) carries its age as well.
+  const evs = turn.events, times = [];
+  let last = 0;
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i];
+    let ms;
+    if (e.stage === "cancelled" && e.elapsed_ms != null && e.elapsed_ms < last) {
+      // an attempt's own cancellation carries its age too (logged before its turn's): it is
+      // not earlier than the step before it, and takes the turn's cancellation's time
+      const next = evs.slice(i + 1).find(x => x.stage === "cancelled" && x.elapsed_ms != null && x.elapsed_ms >= last);
+      ms = next ? next.elapsed_ms : last;
+    } else if (e.elapsed_ms != null && e.stage !== "speculation.cancelled") ms = e.elapsed_ms;
+    else if (e.stage === "speculation.input") {
+      const next = evs.slice(i + 1).find(x => x.elapsed_ms != null && x.stage !== "speculation.cancelled");
+      ms = next ? Math.max(last, next.elapsed_ms) : last;
+    } else ms = last;
+    last = Math.max(last, e.stage === "speculation.input" ? last : ms);
+    times.push(ms);
+  }
+  const out = [];
+  evs.forEach((e, i) => { const t = turn.t + times[i] / 1000; if (t <= T) out.push({ ...e, _t: t }); });
+  return out;
+}
+
+function linesOf(chain, device, T) {
+  const L = { spans: [], rows: [], judges: [], rules: null, rulesList: [], answers: [], chosen: null, commit: null,
+              keptFirst: null, ended: null, base: null, log: [], stamps: [], t0: chain[0].t, tries: 0 };
+  const say = (t, text, color) => L.log.push({ t: t - L.t0, text, color });
+  const stamp = t => L.stamps.push(t);
+  const open = () => { const s = L.spans[L.spans.length - 1]; return s && s.end == null ? s : null; };
+  const rowColor = i => ["var(--p1)", "var(--p2)", "var(--p3)"][i % 3];
+  const lastT = row => { const e = row.events[row.events.length - 1]; return e ? Math.max(e.t, e.done || 0) : -1e18; };
+  const push = (row, ev) => { ev.t = Math.max(ev.t, lastT(row)); row.events.push(ev); stamp(ev.t); };
+  const running = [];
+  let lastStop = null;
+  let wakeAt = null;  // when the desktop stopped the turn for a new wake word
+  // Barge-ins that paused the reply's voice (log: barge.paused, barge.verdict, barge.resumed or
+  // barge.stopped; the device's playback.resumed is when the voice is heard again).
+  const inChain = new Set(chain.map(t => t.session)), seen = device.filter(d => d.t <= T);
+  const pauses = seen.filter(d => d.kind === "barge.paused" && inChain.has(d.session));
+  L.barges = pauses.map((p, n) => {
+    const np = pauses.slice(n + 1).find(x => x.session === p.session), until = np ? np.t : Infinity;
+    const of = k => seen.find(d => d.kind === k && d.session === p.session && d.t >= p.t - 0.05 && d.t < until && !d.late) || null;
+    const v = of("barge.verdict"), hr = of("barge.resumed"), sr = of("playback.resumed"), hs = of("barge.stopped"), ss = of("playback.stopped");
+    const over = chain.find(t => t.source === "bargein" && t.t >= p.t - 0.3 && t.t < Math.min(until, p.t + 3));
+    const next = (v && v.next_session) || (hr && hr.dropped_session) || (hs && hs.next_session) || (over && over.session) || null;
+    const resumed = hr || sr ? Math.max(hr ? hr.t : 0, sr ? sr.t : 0) : null;  // the device plays on
+    const stopped = resumed == null && (hs || ss) ? (hs || ss).t : null;
+    const end = resumed != null ? resumed : stopped;
+    return { owner: p.session, t: p.t, next, v, resumed, stopped, dropped: hr ? hr.t : resumed,
+             held: end != null ? end - p.t : null, first: null, eos: null, after: null, ans: null };
+  });
+  chain.forEach((turn, ti) => {
+    const lastTurn = ti === chain.length - 1;
+    const kind = ti ? chain.kind.get(turn) : "wake", fresh = kind === "next" || kind === "retry";
+    // Stations are decisions: the wake word again is placed where the desktop acted on it (it stopped
+    // the turn for the new wake), not where the new turn's wake event was logged.
+    const t0 = kind === "again" && wakeAt != null && wakeAt <= turn.t ? wakeAt : turn.t;
+    wakeAt = null;
+    const o = open();
+    if (o) { o.end = t0; o.endKind = "again"; }
+    if (fresh) { L.base = null; L.keptFirst = null; L.rules = null; L.chosen = null; L.commit = null; L.tries++; }  // its own judge, rules and answer
+    // stations say only what started the listening: the wake word, a resume (more speech, or the
+    // follow-up window after a reply) or a barge-in (speech over the reply's voice)
+    const trigger = { followup: "resume", bargein: "barge-in" }[turn.source] || "wake";
+    L.spans.push({ kind, trigger, t: t0, end: null, endKind: null, try: L.tries }); stamp(t0);
+    const said = { wake: WAKE_CAP, resume: "Resume", "barge-in": "Barge-in" }[trigger];
+    if (kind === "retry") say(t0, `${said}: <b>a new try</b>`, "var(--asr)");
+    else if (kind === "next") say(t0, `${said}: <b>next request</b>`, "var(--asr)");
+    else if (ti) say(t0, `${said}: <b>the request goes on</b>`, "var(--asr)");
+    let ans = null, droppedSaid = false;  // this turn's answer on the main line
+    const played = device.find(d => d.session === turn.session && d.kind === "playback.complete" && d.t <= T);
+    const evs = eventsOf(turn, T);
+    const over = L.barges.find(b => b.next === turn.session);  // the speech heard over the paused voice
+    if (over) {
+      over.first = L.spans.length - 1; L.spans[over.first].trigger = "barge-in";
+      const eos = evs.find(e => e.stage === "endpoint" && /possible ending/i.test(e.label || ""));
+      over.eos = eos ? eos._t : null;
+      // "ignore" drops it whole: its own cancellation is the record, else the resume is
+      if (over.dropped != null && !evs.some(e => e.stage === "cancelled" && e.reason === "barge_ignored"))
+        evs.push({ stage: "cancelled", reason: "barge_ignored", _t: over.dropped });
+    }
+    for (const e of evs) {
+      const st = e.stage, lab = e.label || "";
+      if (st === "endpoint") {
+        if (/possible ending/i.test(lab)) {
+          const s = open();
+          if (s) { s.end = e._t; s.endKind = "eos"; stamp(e._t); say(e._t, "You paused", "var(--asr)"); }
+        } else if (/more speech/i.test(lab)) {
+          if (!open()) { L.spans.push({ kind: "resume", trigger: "resume", t: e._t, end: null, endKind: null, try: L.tries }); stamp(e._t); }
+          const a = !L.base && running.find(x => !x.end && !x.answered);  // not a previous turn's answer
+          if (a) { L.base = a; a.row.setAside = e._t; say(e._t, `More speech: <b>plan ${a.row.i + 1}</b> set aside, the judge will decide`, "var(--judge)"); }
+          else say(e._t, "More speech", "var(--asr)");
+        } else if (/nothing new/i.test(lab)) {
+          L.keptFirst = e._t; stamp(e._t); say(e._t, `<b>Plan ${L.base ? L.base.row.i + 1 : 1}</b> answers: nothing new was added`, "var(--judge)");
+        }
+      } else if (st === "speculation.input") {
+        const key = norm(e.request);
+        let row = L.rows.find(r => r.key === key);
+        const fresh = !row;
+        if (fresh) {
+          row = { key, text: e.request, i: L.rows.length, color: rowColor(L.rows.length), attempts: [], events: [],
+                  span: L.spans.length - 1, start: e._t, try: L.tries };
+          L.rows.push(row);
+          push(row, { kind: "start", t: e._t });
+        } else {
+          const prev = row.events[row.events.length - 1];
+          let cause = null;
+          if (prev && prev.kind === "stop") { row.events.pop(); cause = prev.why; }
+          push(row, { kind: "restart", t: e._t, why: cause });
+        }
+        const a = { row, rev: e.revision, start: e._t, end: null, why: null, ready: null, first: null, label: "" };
+        row.attempts.push(a); running.push(a);
+        const replaced = lastStop === "transcript_replaced" && fresh && L.rows.length > 1;
+        say(e._t, fresh ? `<b>Plan ${row.i + 1}</b>${replaced ? " (heard differently)" : ""} starts on “${esc(e.request)}”` : `<b>Plan ${row.i + 1}</b> restarts (same words${lastStop === "transcript_replaced" ? ", better hearing" : ""})`, row.color);
+        lastStop = null;
+      } else if (st === "nlu") {
+        if (e.state === "complete" && !L.rules) {
+          L.rules = { t: e._t, answer: /^needs\b/i.test(lab) ? null : lab, span: L.spans.length - 1, try: L.tries }; stamp(e._t);
+          L.rulesList.push(L.rules);
+        }
+      } else if (st === "gpt" || st === "tool") {
+        const a = [...running].reverse().find(x => x.rev === e.revision && !x.end) || [...running].reverse().find(x => !x.end);
+        if (!a) continue;
+        if (st === "tool") {
+          if (e.state === "complete") {
+            const tv = [...a.row.events].reverse().find(v => v.kind === "tool" && v.name === lab && v.done == null);
+            if (tv) { tv.done = Math.max(e._t, tv.t); tv.seconds = e.duration_ms != null ? e.duration_ms / 1000 : tv.done - tv.t; stamp(tv.done); }
+          } else push(a.row, { kind: "tool", t: e._t, name: lab, done: null });
+        } else {
+          a.label = lab;
+          if (/first token/i.test(lab) && !a.first) { a.first = e._t; push(a.row, { kind: "token", t: e._t }); }
+          if (e.state === "complete" && !a.ready) { a.ready = e._t; push(a.row, { kind: "ready", t: e._t }); say(e._t, `<b>Plan ${a.row.i + 1}</b> ready`, a.row.color); }
+        }
+      } else if (st === "speculation.cancelled") {
+        // Which plan stopped: its elapsed_ms is that plan's age, so start + age is when it
+        // stopped, which is not before the step logged just ahead of it.
+        const age = (e.elapsed_ms || 0) / 1000;
+        let pick = null, best = 1e9;
+        for (const a of running) if (!a.end && !a.answered && a.start + age >= e._t - 0.3) {
+          const d = Math.abs(a.start + age - e._t); if (d < best) { best = d; pick = a; } }
+        if (pick && pick.start + age <= T) {
+          const t = pick.start + age;
+          pick.end = t; pick.why = e.reason; lastStop = e.reason;
+          push(pick.row, { kind: "stop", t, why: e.reason });
+          if (!/^(transcript_replaced|barge_ignored)$/.test(e.reason)) say(t, `<b>Plan ${pick.row.i + 1}</b> stopped: ${why(e.reason)}`, "var(--stop)");
+        }
+      } else if (st === "commit" && e.state === "complete") {
+        // revisions start again with each turn: an earlier try's plan is not the one answering
+        const mine = running.filter(x => x.row.try === L.tries).reverse();
+        // "nothing new was added": the plan set aside answers, whatever revision the commit names
+        const kept = L.keptFirst && L.base && !L.base.end && L.base.row.try === L.tries ? L.base : null;
+        let a = kept || mine.find(x => x.rev === e.revision && !x.end) || mine.find(x => x.rev === e.revision);
+        if (a && !a.ready && !a.label && L.rules && L.rules.answer) a = null;  // the rules answered; the planner was not needed
+        L.chosen = a || null; L.commit = e._t; stamp(e._t);
+        if (a) { a.answered = e._t; a.row.answered = e._t; }
+        for (const x of running) if (!x.end && !x.answered && x !== a) { x.end = e._t; x.why = L.chosen ? "not_needed" : "rules_answered"; push(x.row, { kind: "stop", t: e._t, why: x.why }); }
+        const s = open(); if (s) { s.end = e._t; s.endKind = "eos"; }
+        const pause = L.spans.filter(x => x.endKind === "eos" && x.end <= e._t).pop();
+        ans = { t: e._t, row: a ? a.row : null, rules: a ? null : L.rules, after: L.spans.length - 1, voice: null, end: null,
+                cut: null, pause: pause ? pause.end : null, try: L.tries };
+        if (ans.rules) ans.rules.used = true;
+        L.answers.push(ans);
+        say(e._t, L.chosen ? `Answer ready from <b>plan ${L.chosen.row.i + 1}</b>` : "Answer ready (rules)", "var(--ink)");
+      } else if (st === "tts" && /speaking/i.test(lab)) {
+        if (ans && !ans.voice) { ans.voice = Math.max(e._t, ans.t); stamp(ans.voice); }
+        say(e._t, "Voice starts", "var(--voice)");
+      } else if (st === "done" && ans && !ans.voice && !turn.events.some(x => x.stage === "tts")) {
+        ans.end = Math.max(e._t, ans.t); ans.silent = true; stamp(ans.end);  // an answer without words (an action)
+      } else if (st === "cancelled") {
+        if (e.reason === "new_wake") wakeAt = e._t;
+        const drop = e.reason === "barge_ignored";  // the barge judge said the speech was not for the assistant
+        for (const a of running) if (!a.end && !a.answered) { a.end = e._t; a.why = e.reason; push(a.row, { kind: "stop", t: e._t, why: e.reason }); }
+        const s = open(); if (s) { s.end = e._t; s.endKind = e.reason === "new_wake" ? "again" : (drop ? "dropped" : "cancel"); stamp(e._t); }
+        const cuts = ans && !ans.end && !ans.cut && !(played && played.t <= e._t);
+        if (cuts) { ans.cut = { t: Math.max(e._t, ans.voice || ans.t), why: e.reason }; stamp(ans.cut.t); }
+        if (lastTurn && !ans && !L.ended) {
+          L.ended = { t: e._t, why: e.reason };
+          if (!drop) say(e._t, `Turn cancelled: ${why(e.reason)}`, "var(--stop)");
+        }
+        if (drop && !droppedSaid) { droppedSaid = true; say(e._t, "Request dropped: <b>not for the assistant</b>", "var(--dim)"); }
+        else if (cuts) say(e._t, `Voice interrupted: ${why(e.reason)}`, "var(--stop)");
+      }
+    }
+    if (ans && !ans.end && !ans.cut && played) { ans.end = Math.max(played.t, ans.voice || ans.t); stamp(ans.end); say(played.t, "Voice finished", "var(--voice)"); }
+    const paused = L.barges.filter(b => b.owner === turn.session && ans && ans.voice != null && b.t >= ans.voice);
+    if (paused.length) { ans.barges = paused; for (const b of paused) b.ans = ans; }
+  });
+
+  // The barge judge: asked at the first end of speech heard over the reply, or 3 s after the pause
+  // (the verdict's took_ms gives it in a replay). Some verdicts come without a question:
+  // nothing heard ("ignore"), or the pause ended otherwise (a new wake word, the 8 s cap...).
+  L.barges = L.barges.filter(b => b.ans);
+  for (const b of L.barges) {
+    const v = b.v, by = Math.min(b.eos != null ? b.eos : Infinity, b.t + 3);
+    if (v && v.took_ms != null) b.asked = v.t - v.took_ms / 1000;
+    else if (v && v.why === "judge") b.asked = v.t - 4.0;  // no verdict in time
+    else if (v) b.asked = v.why === "cap" && by <= v.t ? by : null;
+    else b.asked = by <= T && b.resumed == null && b.stopped == null ? by : null;
+    b.deciding = !v && b.asked != null && b.resumed == null && b.stopped == null;
+    if (b.resumed != null) b.after = L.spans.reduce((m, s, i) => s.t <= b.resumed ? i : m, b.first != null ? b.first : -1);
+    [b.t, b.asked, v && v.t, b.resumed, b.stopped].forEach(x => { if (x != null) stamp(x); });
+    say(b.t, `Speech over the reply: <b>voice paused</b>`, "var(--voice)");
+    if (v) say(v.t, `Barge judge: <b>${bargeSaid(v)}</b>${v.took_ms != null ? " (" + fmtS(v.took_ms / 1000) + ")" : ""}${v.verdict === "ignore" ? " → the reply goes on" : " → the reply stops"}`, "var(--judge)");
+    if (b.resumed != null) say(b.resumed, `Speaks on after <b>${fmtS(b.held)}</b> held`, "var(--voice)");
+  }
+  L.held = L.barges.find(b => b.resumed == null && b.stopped == null && !b.ans.cut && !b.ans.end) || null;
+  L.bargeDeciding = L.barges.some(b => b.deciding);
+  L.speaksOn = L.barges.find(b => b.resumed != null && !b.ans.end && !b.ans.cut && !L.barges.some(x => x.ans === b.ans && x.t > b.t)) || null;
+
+  // The judge: one per resume, from when it was asked. Its verdict's took_ms gives that time
+  // in a replay; live, the question is not logged until the verdict, so it is taken to be the
+  // next pause or 3 s after the resume, as the host does.
+  const sessions = new Set(chain.map(t => t.session));
+  const verdicts = device.filter(d => d.kind === "judge.verdict" && sessions.has(d.session))
+    .map(d => ({ ...d, asked: d.t - (d.took_ms != null ? d.took_ms / 1000 : 4.0) }));
+  const resumes = L.spans.map((s, i) => ({ s, i })).filter(o => o.s.kind === "resume");
+  resumes.forEach((o, n) => {
+    const next = resumes[n + 1] ? resumes[n + 1].s.t : Infinity;
+    const vs = verdicts.filter(v => v.asked >= o.s.t - 0.25 && v.asked < next && v.asked <= T);
+    const heard = vs.filter(v => v.t <= T), used = heard.filter(v => !v.stale);
+    const settled = L.keptFirst || L.chosen || L.ended;
+    let asked = vs.length ? Math.min(...vs.map(v => v.asked)) : null;
+    if (asked == null && L.base && L.base.row.setAside <= o.s.t + 0.01 && !settled) {
+      const at = Math.min(o.s.end != null ? o.s.end : Infinity, o.s.t + 3);
+      if (at <= T) asked = at;
+    }
+    if (asked == null) return;
+    const v = used[used.length - 1] || null;
+    const row = (v && L.rows.find(r => r.key === norm(v.now))) || L.rows.filter(r => r.start >= o.s.t && r.start < next).pop() || null;
+    L.judges.push({ span: o.i, asked, v, row, late: heard.length - used.length,
+                    deciding: !v && (vs.some(x => x.t > T) || !settled) });
+    stamp(asked);
+    for (const x of heard) {
+      const what = x.error ? "no verdict in 4 s, so continue" : x.verdict;
+      say(x.t, `Judge: <b>${what}</b>${x.took_ms != null ? " (" + fmtS(x.took_ms / 1000) + ")" : ""}${x.stale ? " · late, not used" : (x.verdict === "ignore" ? ` → plan ${L.base ? L.base.row.i + 1 : 1}` : (x.ended ? " → newest plan" : " → keep listening"))}`, x.stale ? "var(--pending)" : "var(--judge)");
+    }
+  });
+  L.log.sort((a, b) => a.t - b.t);
+  L.rulesOnly = !!(L.rules && L.rules.answer) && !L.rows.some(r => r.try === L.tries && r.attempts.some(a => a.label || a.ready));
+  for (const r of L.rows) {
+    r.last = r.attempts[r.attempts.length - 1];
+    r.restarts = r.attempts.length - 1;
+    r.status = r.answered ? "chosen" : (r.last.end ? "stopped" :
+      (L.base && L.base.row === r && !L.keptFirst ? "aside" : (r.last.ready ? "ready" : "running")));
+  }
+  L.deciding = L.judges.some(j => j.deciding);
+  return L;
+}
+
+// ---------- Layout: in steps, not seconds ----------
+// Units along the lines (one unit = one pixel); a request too long to fit slides left.
+// The request runs on the main line: listening, its planner, the answer, the voice. A planner
+// that starts while another still works gets a line of its own: the second below the main line,
+// a third above (or further below while the held voice's siding is up there, so the two do not
+// cross). The speech that started it bends off with it. Whichever answers bends back up (or
+// down) and merges into the main line, where the reply goes on; the line it replaced ends where
+// it stopped. Things are placed in the order they happened: what happens later on one line is
+// never drawn left of what happened before on another.
+const U = { hear: 112, again: 100, gap: 64, corner: 40, step: 74, tick: 40, head: 40, held: 44, peel: 64, merge: 76, rules: 46 };
+const H = 384, MY = 152, LD = 114, YH = MY - 48, X0 = 44, XMAX = 1036, BR = 18;  // YH: the held voice's siding; BR: bend radius
+const LANE_Y = [MY, MY + LD, MY - LD, MY + 1.55 * LD];  // main, below, above, further below
+const moot = r => r.events.some(e => e.why === "rules_answered");  // the rules answered: they take its place
+const activeAt = (r, t) => r.attempts.some(a => a.start < t - 0.02 && (a.end == null || a.end > t) && (a.answered == null || a.answered > t));
+
+function layoutOf(L) {
+  const G = { spans: [], rows: new Map(), answers: new Map(), barges: new Map(), rules: new Map(), nodes: LANE_Y.map(() => []), extent: 0 };
+  const last = LANE_Y.map(() => null);  // each line's latest node {u, t, kind, row}
+  let gu = 0, quiet = null;  // gu: the furthest node so far; quiet: when speech, or the reply's voice, last stopped
+  const doneT = a => a.end || (a.cut && a.cut.t) || a.voice || a.t;
+  const after = (k, du) => Math.max(last[k] ? last[k].u + du : 0, gu);
+  const put = (k, u, t, kind, row = null) => {
+    last[k] = { u, t, kind, row }; G.nodes[k].push(last[k]); gu = Math.max(gu, u); return u;
+  };
+  // a line is taken while what runs on it goes on (a pause keeps it a moment for its planner)
+  const members = LANE_Y.map(() => []);
+  const endOfRow = r => r.answered || (r.last && r.last.end) || null;
+  const taken = (k, t) => members[k].some(m => { const e = m.row ? endOfRow(m.row) : m.end(); return e == null || e > t; });
+  const held = t => L.barges.some(b => b.t <= t && !(b.resumed != null && b.resumed <= t) && !(b.stopped != null && b.stopped <= t));
+  const freeLane = t => [1, 2, 3].find(k => !taken(k, t) && !(k === 2 && held(t))) || 3;
+  const fork = (k, u, to) => G.nodes[k].push({ u, t: null, kind: "fork", down: LANE_Y[to] > LANE_Y[k] });  // a line leaves here
+
+  const items = [];
+  L.spans.forEach((s, i) => { items.push({ t: s.t, o: 1, s0: i }); if (s.end != null) items.push({ t: s.end, o: 2, s1: i }); });
+  for (const r of L.rows) if (!moot(r)) r.events.forEach((ev, j) => {
+    // a stop logged just after the speech that caused it (the wake word again, more speech) comes first
+    let t = ev.t;
+    if (ev.kind === "stop") { const s = L.spans.find(x => x.t <= t && x.t > t - 0.5); if (s) t = s.t - 0.001; }
+    items.push({ t, o: 3, r, j });
+  });
+  for (const a of L.answers) items.push({ t: a.t, o: 4, a });
+  for (const b of L.barges) if (b.resumed != null) items.push({ t: b.resumed, o: 5, b });
+  items.sort((x, y) => x.t - y.t || x.o - y.o);
+
+  for (const it of items) {
+    if (it.s0 != null) {
+      const i = it.s0, s = L.spans[i];
+      const act = L.rows.filter(r => r.try === s.try && G.rows.has(r) && activeAt(r, s.t));  // an earlier try's are over
+      const aside = act.find(r => r.setAside != null && Math.abs(r.setAside - s.t) < 0.05);
+      // more speech for the newest planner goes on its line when that planner stops for it
+      const newest = act.length ? act.reduce((m, r) => r.start > m.start ? r : m) : null;
+      const yields = newest && newest.attempts.some(a => a.start < s.t && a.end != null && a.end <= s.t + 0.6);
+      let k = 0, entry = null, u0;
+      if (aside || (newest && !yields)) {
+        // more speech while a planner works: it bends off on a line of its own, off the planner it
+        // set aside (or the oldest still working: the judge weighs it against that one)
+        const base = aside || act.reduce((m, r) => r.start < m.start ? r : m);
+        const pk = G.rows.get(base).lane, ux = after(pk, 24);
+        k = freeLane(s.t); entry = { kind: "bend", lane: pk, u: ux }; fork(pk, ux, k);
+        u0 = Math.max(ux + U.peel, gu);
+      } else {
+        if (newest) k = G.rows.get(newest).lane;
+        const p = last[k];
+        if (p) entry = { kind: p.row && activeAt(p.row, s.t) ? "line" : "quiet", u: p.u, row: p.row, t: quiet };
+        u0 = p ? after(k, U.gap) : after(k, 0);
+      }
+      const len = i ? U.again : U.hear;
+      G.spans[i] = { lane: k, u0, u1: null, len, entry };
+      members[k].push({ end: () => s.end == null ? null : s.end + (s.endKind === "eos" ? 1 : 0) });
+      put(k, u0, s.t, "s0");
+    } else if (it.s1 != null) {
+      const g = G.spans[it.s1], s = L.spans[it.s1];
+      g.u1 = Math.max(g.u0 + g.len, gu);
+      put(g.lane, g.u1, s.end, "s1");
+      quiet = s.end;
+    } else if (it.r) {
+      const r = it.r, ev = r.events[it.j];
+      if (it.j === 0) {
+        // the first planner of a request stays on its line; one that starts while another works
+        // gets a line of its own
+        const sp = G.spans[r.span], spLane = sp ? sp.lane : 0;
+        const others = L.rows.filter(o => o !== r && o.try === r.try && G.rows.has(o) && activeAt(o, r.start));
+        let k = others.length ? spLane : 0;
+        if (others.some(o => G.rows.get(o).lane === k)) k = freeLane(r.start);
+        let entry, u;
+        if (sp && spLane !== k) {
+          const ub = sp.u1 != null ? sp.u1 : sp.u0 + sp.len;
+          entry = { kind: "bend", lane: spLane, u: ub }; fork(spLane, ub, k);
+          u = Math.max(ub + U.peel, after(k, U.gap));
+        } else {
+          const p = last[k];
+          entry = { kind: "line", u: p ? p.u : 0 };
+          u = after(k, p && p.kind === "stop" ? U.step : U.corner);
+        }
+        G.rows.set(r, { lane: k, entry, pos: [u], from: [entry.u], head: null });
+        members[k].push({ row: r });
+        put(k, u, ev.t, "start", r);
+      } else {
+        const g = G.rows.get(r), p = last[g.lane];
+        const du = p && p.row === r ? (ev.kind === "restart" ? U.tick : (ev.kind === "stop" ? U.head : U.step)) : U.corner;
+        g.from[it.j] = p ? p.u : g.pos[it.j - 1];
+        g.pos[it.j] = put(g.lane, after(g.lane, du), ev.t, ev.kind, r);
+      }
+    } else if (it.a) {
+      // the answer, on the main line: straight on past the plan (or rules) that gave it, or merging
+      const a = it.a;
+      let ua = after(0, U.gap), from = null;
+      if (a.row && G.rows.has(a.row)) {
+        const g = G.rows.get(a.row), lu = g.pos[g.pos.length - 1];
+        from = { u: lu, lane: g.lane };
+        ua = Math.max(ua, lu + (g.lane ? U.merge : U.gap), g.lane ? 0 : g.pos[0] + 230);  // straight on: room for its name
+      } else if (a.rules && G.spans[a.rules.span]) {
+        const sp = G.spans[a.rules.span], ub = sp.u1 != null ? sp.u1 : sp.u0 + sp.len, ur = ub + U.rules;
+        G.rules.set(a.rules, { lane: sp.lane, u0: ub, u: ur });
+        from = { u: ur, lane: sp.lane };
+        ua = Math.max(ua, ur + (sp.lane ? U.merge : 190));  // room for its name
+      }
+      // answer → (preparing) → voice station at the first sound → speaking → end (or a cut)
+      let uv = null, ue;
+      const paused = a.voice != null && a.barges ? a.barges[0] : null;
+      if (paused) { uv = ua + U.step; ue = uv + U.hear; G.barges.set(paused, { up: ue }); }  // to where a barge-in paused it
+      else if (a.voice != null) { uv = ua + U.step; ue = uv + (a.end || a.cut ? U.hear : U.head); }
+      else ue = ua + (a.silent ? U.step : U.head);
+      G.answers.set(a, { ua, uv, ue, from });
+      G.nodes[0].push({ u: ua, t: a.t, kind: "answer" });
+      quiet = paused ? paused.t : doneT(a);
+      put(0, ue, quiet, "end");
+    } else if (it.b) {
+      // the voice back after a barge-in "ignore": on the main line, past the dropped request
+      const b = it.b, gb = G.barges.get(b), a = b.ans;
+      if (!gb) continue;
+      const p = last[0], ur = Math.max(after(0, U.gap), gb.up + U.held + 2 * BR + 10);
+      const nb = a.barges.find(x => x.t > b.t);  // paused again
+      const ue = nb ? ur + U.hear : ur + (a.end || a.cut ? U.hear : U.head);
+      if (nb) G.barges.set(nb, { up: ue });
+      Object.assign(gb, { from: p ? { u: p.u, t: p.t } : null, ur, ue });
+      G.nodes[0].push({ u: ur, t: b.resumed, kind: "answer" });
+      put(0, ue, nb ? nb.t : (a.end || (a.cut && a.cut.t) || b.resumed), "end");
+    }
+  }
+  // what still goes on reaches "now", past everything else
+  for (const g of G.spans) if (g && g.u1 == null) g.u1 = Math.max(g.u0 + g.len, gu);
+  for (const [r, g] of G.rows) {
+    const lastEv = r.events[r.events.length - 1], busy = lastEv && lastEv.kind === "tool" && lastEv.done == null;
+    const lu = g.pos[g.pos.length - 1], tl = last[g.lane];
+    if ((r.status === "running" || r.status === "aside") && !busy && tl && tl.row === r && tl.u === lu) g.head = Math.max(lu + U.head, gu);
+  }
+  let ext = gu + 125;  // room for the live timer after the main line
+  for (const g of G.spans) if (g) ext = Math.max(ext, g.u1 + 125);
+  for (const [r, g] of G.rows) ext = Math.max(ext, (g.head != null ? g.head : g.pos[g.pos.length - 1]) + (r.status === "chosen" ? 20 : (r.status === "aside" ? 300 : 90)));
+  for (const j of L.judges) if (G.spans[j.span]) ext = Math.max(ext, G.spans[j.span].u0 + 200);
+  for (const b of L.barges) if (G.barges.has(b) && (b.asked != null || b.v)) ext = Math.max(ext, G.barges.get(b).up + U.gap + 200);
+  for (const n of G.nodes) n.sort((a, b) => a.u - b.u);
+  G.extent = ext;
+  return G;
+}
+// the next node on a line past u (what a label there must keep clear of), or Infinity
+const nextOn = (G, k, u, skip) => { for (const n of G.nodes[k]) if (n.u > u + 0.5 && !(skip && skip(n))) return n.u; return Infinity; };
+
+// Too long to fit: the map keeps its size and slides left, so the newest steps stay in view
+// and the oldest go off the left edge.
+function panAt(D, T) {
+  const chain = chainOf(D, T);
+  if (!chain.length) return 0;
+  return Math.max(0, layoutOf(linesOf(chain, D.device || [], T)).extent - (XMAX - X0));
+}
+
+function frameOf(D, T) {
+  const chain = chainOf(D, T);
+  if (!chain.length) return null;
+  const L = linesOf(chain, D.device || [], T);
+  const G = layoutOf(L);
+  let pan = Math.max(0, G.extent - (XMAX - X0));
+  // the slide glides from where it was before the latest event
+  const last = L.stamps.reduce((m, t) => t <= T && t > m ? t : m, -Infinity);
+  if (last > -Infinity && grow(last, 0.45, T) < 1) { const p0 = panAt(D, last - 0.001); pan = p0 + (pan - p0) * grow(last, 0.45, T); }
+  return { L, G, pan };
+}
+
+// ---------- Drawing ----------
+const att = o => Object.entries(o).map(([k, v]) => `${k}="${v}"`).join(" ");
+const text = (x, y, s, o = {}) => `<text ${att({ x: (+x).toFixed(1), y: (+y).toFixed(1), ...o })}>${esc(s)}</text>`;
+const ease = x => x <= 0 ? 0 : (x >= 1 ? 1 : x * x * (3 - 2 * x));
+const grow = (t0, dur, T) => t0 == null ? 1 : ease((T - t0) / dur);
+const f1 = v => (+v).toFixed(1);
+// A stretch of line, drawn up to frac of its length (it grows when its event happens).
+function gpath(d, color, w, frac = 1, opacity = 1, extra = "") {
+  if (frac <= 0.001) return "";
+  const dash = frac >= 0.999 ? "" : ` pathLength="1000" stroke-dasharray="${(frac * 1000).toFixed(1)} 3000"`;
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${dash}${opacity < 1 ? ` opacity="${opacity.toFixed(2)}"` : ""}${extra}/>`;
+}
+const hline = (x1, x2, y) => `M ${f1(x1)} ${f1(y)} L ${f1(x2)} ${f1(y)}`;
+// A metro bend from one line to another: level, a rounded corner, straight up or down at x = at,
+// another corner, level again. A branch turns at once (at = x0 + BR), a merge late (x1 - BR).
+function bend(x0, y0, x1, y1, at) {
+  if (Math.abs(y1 - y0) < 0.5) return hline(x0, x1, y0);
+  const s = y1 > y0 ? 1 : -1, xc = Math.max(x0 + BR, Math.min(x1 - BR, at));
+  return `M ${f1(x0)} ${f1(y0)} L ${f1(xc - BR)} ${f1(y0)} Q ${f1(xc)} ${f1(y0)} ${f1(xc)} ${f1(y0 + s * BR)} ` +
+    `L ${f1(xc)} ${f1(y1 - s * BR)} Q ${f1(xc)} ${f1(y1)} ${f1(xc + BR)} ${f1(y1)} L ${f1(x1)} ${f1(y1)}`;
+}
+const LY = k => LANE_Y[k];
+function rowSeg(x1, x2, y, color, frac, opacity, pale) {
+  const d = hline(x1, x2, y);
+  if (!pale) return gpath(d, color, 10, frac, opacity);
+  return gpath(d, color, 10, frac, 0.35 * opacity) + gpath(d, color, 3, frac, opacity, ' stroke-dasharray="2 9"');
+}
+function station(x, y, st, color, T, r = 10) {
+  let s = "";
+  if (st === "active") {
+    const p = (T * 1.25) % 1;
+    s += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${(r + 4 + p * 13).toFixed(1)}" fill="none" stroke="${color}" stroke-width="3" opacity="${(0.6 * (1 - p)).toFixed(2)}"/>`;
+  }
+  const fill = st === "active" ? color : "#fff";
+  const ring = st === "pending" ? "var(--pending)" : (st === "cancelled" ? "var(--stop)" : "var(--ink)");
+  s += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="${fill}" stroke="${ring}" stroke-width="${r > 8 ? 4.5 : 3.5}"/>`;
+  if (st === "active") s += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r > 8 ? 3.5 : 2.5}" fill="#fff"/>`;
+  return s;
+}
+const bar = (x, y, color = "var(--stop)") => `<line x1="${f1(x)}" y1="${f1(y - 13)}" x2="${f1(x)}" y2="${f1(y + 13)}" stroke="${color}" stroke-width="5" stroke-linecap="round"/>`;
+const clip = (s, n) => s.length > n ? s.slice(0, Math.max(1, n - 1)) + "…" : s;
+const tail = (s, n) => s.length > n ? "…" + s.slice(s.length - n + 1) : s;
+const small = (o = {}) => ({ "font-size": 13, "font-weight": 600, fill: "var(--dim)", "text-anchor": "middle", ...o });
+
+function drawMap(m, F, T) {
+  const out = [], over = [];
+  let grid = "";
+  for (let gx = 0; gx <= 1080; gx += 36) grid += `<line x1="${gx}" y1="0" x2="${gx}" y2="${H}" stroke="var(--grid)" stroke-width="1"/>`;
+  for (let gy = 14; gy <= H; gy += 36) grid += `<line x1="0" y1="${gy}" x2="1080" y2="${gy}" stroke="var(--grid)" stroke-width="1"/>`;
+
+  if (F) {
+    const { L, G, pan } = F;
+    const xs = u => X0 + u - pan;
+    const settled = L.commit || L.ended;
+    const fadeOf = r => r.status === "stopped" ? 1 - 0.55 * grow(r.last.end, 0.35, T) : 1;
+
+    // The reply, on the main line: answer → voice (first sound) → speaking → end, or cut.
+    function drawAnswer(a) {
+      const g = G.answers.get(a), xa = xs(g.ua), fa = grow(a.t, 0.45, T);
+      if (fa < 0.85) return;
+      const V = "var(--voice)";
+      const toSound = a.voice != null ? a.voice - a.t : null;
+      if (g.uv != null) {
+        const xv = xs(g.uv), f = Math.min(1, U.head / U.step) + (1 - Math.min(1, U.head / U.step)) * grow(a.voice, 0.3, T);
+        out.push(gpath(hline(xa, xv, MY), V, 10, f));
+        if (f > 0.85) {
+          over.push(text((xa + xv) / 2, MY - 10, fmtS(toSound), small({ fill: "var(--ink2)" })));
+          over.push(station(xv, MY, "done", V, T, 8));
+          over.push(text(xv, MY - 26, "speaks", { "font-size": 14, "font-weight": 700, "text-anchor": "middle", fill: V }));
+          const xe = xs(g.ue), endT = a.end || (a.cut && a.cut.t);
+          if (a.barges) {
+            // speaking until a barge-in paused it; the held time and what follows: the siding
+            const tp = a.barges[0].t, f2 = U.head / U.hear + (1 - U.head / U.hear) * grow(tp, 0.3, T);
+            out.push(gpath(hline(xv, xe, MY), V, 10, f2));
+            if (f2 > 0.85) over.push(text((xv + xe) / 2, MY - 10, fmtS(tp - a.voice), small({ fill: "var(--ink2)" })));
+          } else if (endT) {
+            const f2 = U.head / U.hear + (1 - U.head / U.hear) * grow(endT, 0.3, T);
+            out.push(gpath(hline(xv, xe, MY), V, 10, f2));
+            if (f2 > 0.85) {
+              over.push(text((xv + xe) / 2, MY - 10, fmtS(endT - a.voice), small({ fill: "var(--ink2)" })));
+              if (a.cut) {
+                over.push(bar(xe, MY));
+                over.push(text(xe - 8, MY + 24, why(a.cut.why), { "font-size": 13, "font-weight": 700, fill: "var(--stop)", "text-anchor": "end" }));
+              } else over.push(station(xe, MY, "done", V, T, 7));
+            }
+          } else {
+            out.push(gpath(hline(xv, xe, MY), V, 10, grow(a.voice, 0.3, T)));
+            over.push(station(xe, MY, "active", V, T, 8));
+            over.push(text(xe + 16, MY + 5, "speaking " + fmtS(T - a.voice), { "font-size": 14, "font-weight": 800, fill: V }));
+          }
+        }
+      } else {
+        // no sound yet: preparing the voice, cut before it, or an answer without words
+        const xe = xs(g.ue);
+        out.push(gpath(hline(xa, xe, MY), V, 10, grow(a.t + 0.3, 0.3, T)));
+        if (a.cut) { over.push(bar(xe, MY)); over.push(text(xe + 10, MY + 5, why(a.cut.why), { "font-size": 13, "font-weight": 700, fill: "var(--stop)" })); }
+        else if (a.silent) over.push(station(xe, MY, "done", V, T, 7));
+        else { over.push(station(xe, MY, "active", V, T, 8)); over.push(text(xe + 16, MY + 5, "voice " + fmtS(T - a.t), { "font-size": 14, "font-weight": 800, fill: V })); }
+      }
+      over.push(station(xa, MY, "done", "var(--ink)", T, 11));
+      over.push(text(xa, MY - 26, "answer", { "font-size": 14, "font-weight": 800, "text-anchor": "middle", fill: "var(--ink)" }));
+      if (a.pause != null) over.push(text(xa + 14, MY + 24, fmtS(a.t - a.pause) + " after you stopped", small({ "text-anchor": "start" })));
+    }
+
+    // Planner lines: the first straight on, one that starts while another works on its own line.
+    for (const [r, gr] of G.rows) {
+      const y = LY(gr.lane), k = gr.lane;
+      const first = L.rows.find(x => x.try === r.try && !moot(x));  // the try's first plan: later ones show what was added
+      const x0 = xs(gr.pos[0]);
+      const stopped = r.status === "stopped", aside = r.status === "aside";
+      const fade = fadeOf(r), fb = grow(r.start, 0.35, T);
+      // its way in: on from the pause that started it, or bending off to a line of its own
+      const e = gr.entry, xe0 = xs(e.u);
+      if (e.kind === "bend") out.push(gpath(bend(xe0, LY(e.lane), x0, y, xe0 + BR), r.color, 10, fb, fade));
+      else if (x0 - xe0 > 1) out.push(gpath(hline(xe0, x0, y), r.color, 10, fb, fade));
+      if (fb < 0.85) continue;
+      const evs = r.events, at = j => evs[j].kind === "tool" && evs[j].done != null ? evs[j].done : evs[j].t;
+      for (let j = 1; j < evs.length; j++) {
+        const ev = evs[j], xa = xs(gr.from[j]), xe = xs(gr.pos[j]);
+        const f0 = Math.min(1, U.head / Math.max(1, gr.pos[j] - gr.from[j])), f = f0 + (1 - f0) * grow(ev.t, 0.3, T);
+        out.push(rowSeg(xa, xe, y, r.color, f, fade, aside && ev.t >= r.setAside));
+        if (ev.kind !== "restart" && f > 0.85 && xe - xa > 34) over.push(text((xa + xe) / 2, y - 9, fmtS(ev.t - at(j - 1)), small({ "font-size": 12 })));
+      }
+      const lastI = evs.length - 1, xl = xs(gr.pos[lastI]);
+      if (gr.head != null) {
+        const from = at(lastI), xh = xs(gr.head);
+        const f = grow(lastI ? from : r.start + 0.3, 0.3, T);
+        out.push(rowSeg(xl, xh, y, r.color, f, 1, aside));
+        if (f > 0.85) {
+          over.push(aside ? `<circle cx="${f1(xh)}" cy="${f1(y)}" r="7" fill="#fff" stroke="${r.color}" stroke-width="3.5"/>` : station(xh, y, "active", r.color, T, 7));
+          const doing = (r.last.first ? "writing " : "thinking ") + fmtS(T - from);
+          over.push(aside ? `<text x="${f1(xh + 14)}" y="${f1(y + 5)}" font-size="14" font-weight="700" fill="var(--judge)">set aside${L.deciding ? " · judge deciding" : ""}<tspan dx="6" font-weight="600" fill="var(--dim)">· ${doing}</tspan></text>`
+            : text(xh + 14, y + 5, doing, { "font-size": 14, "font-weight": 800, fill: r.color }));
+        }
+      }
+      // stations
+      let restartsShown = 0;
+      evs.forEach((ev, j) => {
+        const x = xs(gr.pos[j]);
+        if (j && grow(ev.t, 0.3, T) < 0.85) return;
+        if (ev.kind === "start") over.push(station(x, y, stopped ? "cancelled" : "done", r.color, T, 8));
+        else if (ev.kind === "restart") {
+          over.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="3.4" fill="#fff"/>`);
+          if (++restartsShown === r.restarts) over.push(text(x, y + 22, r.restarts > 1 ? `restarted ×${r.restarts}` : "restarted", small({ "font-size": 12 })));
+        } else if (ev.kind === "token") {
+          over.push(station(x, y, "done", r.color, T, 6));
+          over.push(text(x, y + 22, "writes", small({ "font-size": 12 })));
+        } else if (ev.kind === "tool") {
+          const busy = ev.done == null && !r.last.end;
+          over.push(station(x, y, busy ? "active" : (ev.done == null ? "cancelled" : "done"), r.color, T, 7));
+          over.push(text(x, y + 22, clip(ev.name.split(" · ")[0], 13), small({ fill: "var(--ink2)", "font-stretch": "88%" })));
+          over.push(text(x, y + 36, fmtS(ev.done != null ? ev.done - ev.t : (r.last.end || T) - ev.t), small({ "font-size": 12, fill: busy ? r.color : "var(--dim)", "font-weight": busy ? 800 : 600 })));
+        } else if (ev.kind === "ready") {
+          over.push(station(x, y, "done", r.color, T, 9));
+          if (r.status === "ready") over.push(text(x + 16, y + 5, "ready, waiting", { "font-size": 14, "font-weight": 600, fill: "var(--dim)" }));
+          else if (!aside) over.push(text(x, y + 24, "ready", small({ "font-size": 12 })));
+        } else if (ev.kind === "stop") {
+          // the judge's "ignore" drops a line (grey); its "continue" stops the one it replaces
+          const byJudge = /^(first_plan_kept|judge_continued)$/.test(ev.why);
+          const moot = /^(not_needed|rules_answered|barge_ignored|first_plan_kept)$/.test(ev.why);
+          const said = ev.why === "first_plan_kept" ? "dropped · " + why(ev.why) : why(ev.why);
+          over.push(bar(x, y, moot ? "var(--dim)" : "var(--stop)"));
+          const o = { "font-size": 14, "font-weight": 700, fill: byJudge ? "var(--judge)" : (moot ? "var(--dim)" : "var(--stop)") };
+          // beside the bar when its line leaves room, else underneath
+          if (xs(nextOn(G, k, gr.pos[j])) - x > 60 + said.length * 7.4) over.push(text(x + 10, y + 5, said, o));
+          else over.push(text(x, y + 32, said, { ...o, "font-size": 13, "text-anchor": "middle" }));
+        }
+      });
+      // the chosen plan goes on to its answer: straight on, or merging into the main line
+      const ra = L.answers.find(a => a.row === r), ga = ra && G.answers.get(ra);
+      if (ga) {
+        const xr = xs(gr.pos[lastI]), xA = xs(ga.ua);
+        out.push(gpath(bend(xr, y, xA, MY, y < MY ? xA - 42 : xA - BR - 4), r.color, 10, grow(ra.t, 0.45, T)));  // from above: clear of "answer"
+      }
+      // name, time since its line began, the words it works on
+      const secs = (r.last.ready || r.last.end || (L.ended && L.ended.t) || T) - r.start;
+      let words = r.text;
+      if (r !== first && first && norm(r.text).startsWith(norm(first.text)) && r.text.length > first.text.length)
+        words = "+ “" + r.text.slice(first.text.length).trim() + "”";
+      else words = "“" + words + "”";
+      const hx = x0 + 14;
+      let limit = Math.min(1056, xs(nextOn(G, k, gr.pos[0], n => n.row === r || (n.kind === "fork" && (k === 2 ? !n.down : n.down)))) - 34);
+      if (ga && !k) limit = Math.min(limit, xs(ga.ua) - 46);  // clear of "answer"
+      if (ga && k) limit = Math.min(limit, xs(ga.ua) - BR - 12);
+      // as much as fits before what comes next on its line: the words, then the time, go first
+      const room = Math.floor((limit - hx - 115) / 7.4);
+      if (limit - hx >= 50) over.push(`<text x="${f1(hx)}" y="${f1(y - 27)}" font-size="15"><tspan font-weight="800" letter-spacing="1.2" fill="${r.color}">PLAN ${r.i + 1}</tspan>` +
+        (limit - hx >= 112 ? `<tspan dx="8" font-weight="600" fill="var(--dim)">${fmtS(secs)}</tspan>` : "") +
+        (room >= 6 ? `<tspan dx="10" font-weight="${r === first ? 600 : 700}" fill="${stopped ? "var(--dim)" : "var(--ink)"}">${esc(clip(words, room))}</tspan>` : "") + `</text>`);
+    }
+    // Listening: solid while hearing (pulsing at its end), stopped at a pause; the white stretch
+    // before a restart is the quiet time. Speech that sets a working planner aside bends off.
+    L.spans.forEach((s, i) => {
+      const gs = G.spans[i];
+      if (!gs) return;
+      const y = LY(gs.lane), xa = xs(gs.u0), xb = xs(gs.u1), e = gs.entry;
+      let from = s.t;
+      if (e) {
+        const xp = xs(e.u), f = grow(s.t, 0.25, T);
+        if (e.kind === "bend") out.push(gpath(bend(xp, LY(e.lane), xa, y, xp + BR), "var(--asr)", 10, grow(s.t, 0.4, T)));
+        else if (e.kind === "line") out.push(gpath(hline(xp, xa, y), e.row.color, 10, 1, fadeOf(e.row)));  // its planner ran on until the speech
+        else {
+          out.push(gpath(hline(xp, xa, y), "var(--asr)", 10, f, 0.5) + gpath(hline(xp, xa, y), "#fff", 4.5, f));
+          if (f > 0.6 && e.t != null && xa - xp > 44) over.push(text((xp + xa) / 2, y - 10, fmtS(Math.max(0, s.t - e.t)), small()));
+        }
+        from = s.t + 0.2;
+      }
+      const f = grow(from, 0.4, T);
+      out.push(gpath(hline(xa, xb, y), "var(--asr)", 10, f));
+      over.push(station(xa, y, "done", "var(--asr)", T, i ? 8 : 10));
+      // a line below the main one has its station names underneath: its judge hangs above
+      const ly = gs.lane === 1 || gs.lane === 3 ? y + 30 : y - 26;
+      over.push(text(xa, ly, { wake: WAKE_Q, resume: "resume", "barge-in": "barge-in" }[s.trigger || "wake"],
+        { "font-size": i ? 14 : 17, "font-weight": 700, "text-anchor": "middle", fill: i ? "var(--asr)" : "var(--ink)" }));
+      if (f < 0.85) return;
+      const live = s.end == null;
+      if (live) {
+        over.push(station(xb, y, "active", "var(--asr)", T, 8));
+        over.push(text(xb + 16, y + 5, "hearing " + fmtS(T - s.t), { "font-size": 14, "font-weight": 800, fill: "var(--asr)" }));
+      } else {
+        over.push(text((xa + xb) / 2, y - 10, fmtS(s.end - s.t), small({ fill: "var(--ink2)" })));
+        over.push(s.endKind === "cancel" ? bar(xb, y) : (s.endKind === "dropped" ? bar(xb, y, "var(--dim)") : station(xb, y, "done", "var(--asr)", T, 7)));
+      }
+      if (i === L.spans.length - 1 && !live && s.endKind === "eos" && !settled && nextOn(G, gs.lane, gs.u1) === Infinity)
+        over.push(text(xb + 28, y + 5, "quiet " + fmtS(T - s.end), small({ "text-anchor": "start" })));
+    });
+    for (const a of G.answers.keys()) drawAnswer(a);
+
+    // Rules, when they answer: on the line where the planner they made unneeded would be (that
+    // planner is not drawn), on to the answer like a plan.
+    for (const rl of L.rulesList) {
+      const ra = L.answers.find(a => a.rules === rl), gr = G.rules.get(rl);
+      if (!ra || !gr || !G.answers.has(ra)) continue;
+      const y = LY(gr.lane), x1 = xs(gr.u0), xst = xs(gr.u), xA = xs(G.answers.get(ra).ua), f = grow(rl.t, 0.3, T);
+      out.push(gpath(hline(x1, xst, y), "var(--fast)", 10, f));
+      out.push(gpath(bend(xst, y, xA, MY, y < MY ? xA - 42 : xA - BR - 4), "var(--fast)", 10, grow(ra.t, 0.45, T)));
+      if (f > 0.85) {
+        over.push(station(xst, y, "done", "var(--fast)", T, 8));
+        const room = Math.floor((xA - 14 - x1 - 120) / 7.4), ny = y === MY ? y + 30 : y - 27;  // under the main line: clear of "answer"
+        over.push(`<text x="${f1(x1)}" y="${f1(ny)}" font-size="15"><tspan font-weight="800" letter-spacing="1.2" fill="var(--fast)">RULES</tspan><tspan dx="8" font-weight="600" fill="var(--dim)">${fmtS(ra.t - rl.t)}</tspan>` +
+          (room >= 4 ? `<tspan dx="10" font-weight="700" fill="var(--ink)">${esc(clip(rl.answer, room))}</tspan>` : "") + `</text>`);
+      }
+    }
+
+    // The voice held at a barge-in: a pause point on its speaking stretch and a siding above the
+    // main line for the held time (its timer runs while the judge decides). "ignore": the siding
+    // comes back down past the dropped request and it speaks on; "continue": it ends in a red cut.
+    const pauseMark = (x, y, r) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="#fff" stroke="var(--voice)" stroke-width="3.5"/>` +
+      `<rect x="${f1(x - r * 0.42)}" y="${f1(y - r * 0.5)}" width="${f1(r * 0.28)}" height="${f1(r)}" fill="var(--voice)" style="stroke:none"/>` +
+      `<rect x="${f1(x + r * 0.14)}" y="${f1(y - r * 0.5)}" width="${f1(r * 0.28)}" height="${f1(r)}" fill="var(--voice)" style="stroke:none"/>`;
+    const heldPath = (d, f) => gpath(d, "var(--paper)", 16, f) + gpath(d, "var(--voice)", 10, f, 0.35) + gpath(d, "var(--voice)", 3, f, 1, ' stroke-dasharray="2 9"');
+    for (const b of L.barges) {
+      const a = b.ans, g = G.answers.get(a), gb = G.barges.get(b);
+      if (!g || !gb || g.uv == null || grow(b.t, 0.3, T) < 0.85) continue;
+      const V = "var(--voice)", xP = xs(gb.up), xh = xP + U.held, R = 14;
+      const fs = grow(b.t + 0.15, 0.3, T);
+      out.push(heldPath(`M ${f1(xP)} ${MY} L ${f1(xP)} ${YH + R} Q ${f1(xP)} ${YH} ${f1(xP + R)} ${YH} L ${f1(xh)} ${YH}`, fs));
+      over.push(pauseMark(xP, MY, 9));
+      over.push(text(xP - 9, MY - 26, "paused", { "font-size": 14, "font-weight": 700, "text-anchor": "end", fill: V }));
+      if (fs < 0.85) continue;
+      const heldLabel = () => over.push(text(xP + 16, YH - 12, "held " + fmtS(b.held), small({ "text-anchor": "start", fill: "var(--ink2)" })));
+      if (b.resumed != null && gb.ur != null) {
+        // it speaks on: the siding comes back down past the dropped request
+        const xR = xs(gb.ur), fr = grow(b.resumed, 0.45, T);
+        out.push(heldPath(`M ${f1(xh)} ${YH} L ${f1(xR - R)} ${YH} Q ${f1(xR)} ${YH} ${f1(xR)} ${YH + R} L ${f1(xR)} ${MY}`, fr));
+        heldLabel();
+        if (fr < 0.85) continue;
+        if (gb.from) {  // listening on the main line meanwhile (as over any reply)
+          const xq = xs(gb.from.u), fq = grow(b.resumed, 0.25, T);
+          out.push(gpath(hline(xq, xR, MY), "var(--asr)", 10, fq, 0.5) + gpath(hline(xq, xR, MY), "#fff", 4.5, fq));
+          if (gb.from.t != null && xR - xq > 40) over.push(text((xq + xR) / 2, MY - 10, fmtS(b.resumed - gb.from.t), small()));
+        }
+        const nb = a.barges.find(x => x.t > b.t), xE = xs(gb.ue);
+        const endT = nb ? nb.t : (a.end || (a.cut && a.cut.t));
+        if (endT != null) {
+          const f2 = U.head / U.hear + (1 - U.head / U.hear) * grow(endT, 0.3, T);
+          out.push(gpath(hline(xR, xE, MY), V, 10, f2));
+          if (f2 > 0.85) {
+            over.push(text((xR + xE) / 2, MY - 10, fmtS(endT - b.resumed), small({ fill: "var(--ink2)" })));
+            if (!nb && a.cut) { over.push(bar(xE, MY)); over.push(text(xE - 8, MY + 24, why(a.cut.why), { "font-size": 13, "font-weight": 700, fill: "var(--stop)", "text-anchor": "end" })); }
+            else if (!nb) over.push(station(xE, MY, "done", V, T, 7));
+          }
+        } else {
+          out.push(gpath(hline(xR, xE, MY), V, 10, grow(b.resumed + 0.2, 0.3, T)));
+          over.push(station(xE, MY, "active", V, T, 8));
+          over.push(text(xE + 16, MY + 5, "speaking " + fmtS(T - b.resumed), { "font-size": 14, "font-weight": 800, fill: V }));
+        }
+        over.push(station(xR, MY, "done", V, T, 7));
+        over.push(text(xR + 10, MY - 26, "speaks on", { "font-size": 14, "font-weight": 700, "text-anchor": "start", fill: V }));
+      } else if (b.stopped != null || a.cut) {
+        // stopped for good: the barge-in was for the assistant, and its request takes over the main line
+        heldLabel();
+        over.push(`<line x1="${f1(xh)}" y1="${YH - 10}" x2="${f1(xh)}" y2="${YH + 10}" stroke="var(--stop)" stroke-width="5" stroke-linecap="round"/>`);
+        over.push(text(xh + 10, YH + 5, "interrupted", { "font-size": 13, "font-weight": 700, fill: "var(--stop)" }));
+      } else {
+        over.push(pauseMark(xh, YH, 7));
+        over.push(text(xh + 13, YH + 5, "held " + fmtS(T - b.t), { "font-size": 14, "font-weight": 800, fill: V }));
+      }
+    }
+
+    if (pan > 1) {
+      // older steps are off the left edge: fade them out there
+      over.push(`<defs><linearGradient id="lfade" x1="0" x2="1"><stop offset="0" stop-color="#f3f4f0" stop-opacity="1"/><stop offset="1" stop-color="#f3f4f0" stop-opacity="0"/></linearGradient></defs>` +
+        `<rect x="0" y="0" width="64" height="${H}" fill="url(#lfade)"/>`);
+      over.push(text(18, 20, "◂ earlier", { "font-size": 13, "font-weight": 600, fill: "var(--dim)" }));
+    }
+
+    // The judge: a diamond by its resume, from when it is asked, between that resume's line and
+    // the main line, linked to the planner of the longer words. ✓ continue: that planner goes on.
+    // ✗ ignore: its line is dropped, the first planner answers.
+    for (const j of L.judges) {
+      const gs = G.spans[j.span];
+      if (!gs) continue;
+      const ly = LY(gs.lane), xr = xs(gs.u0), xd = xr + 30, yd = gs.lane ? (ly + MY) / 2 : MY + 56, sy = yd > ly ? 1 : -1;
+      const f = grow(j.asked, 0.35, T), v = j.v, ok = v && v.verdict !== "ignore", no = v && v.verdict === "ignore";
+      const c = no ? "var(--stop)" : "var(--judge)", lit = v || j.deciding;
+      out.push(gpath(`M ${f1(xr)} ${f1(ly + sy * 9)} L ${f1(xd)} ${f1(yd - sy * 9)}`, "var(--judge)", 4, f, lit ? 1 : 0.45));
+      if (f < 0.85) continue;
+      const gr = j.row && G.rows.get(j.row);
+      if (gr) {
+        // linked to the planner of the longer words; an ignore drops it (dashed, to its stop)
+        const ry = LY(gr.lane), x0r = xs(gr.pos[0]), xe = xs(gr.head != null ? gr.head : gr.pos[gr.pos.length - 1]);
+        const tx = x0r >= xd ? x0r : Math.min(xd, xe), ty = ry > yd ? ry - 12 : ry + 12;
+        out.push(gpath(`M ${f1(xd)} ${f1(yd)} L ${f1(tx)} ${f1(yd)} L ${f1(tx)} ${f1(ty)}`, "var(--judge)", 3, grow(Math.max(j.asked, j.row.start), 0.35, T), lit ? 1 : 0.45));
+        const si = j.row.events.findIndex(e => e.kind === "stop" && e.why === "first_plan_kept");
+        if (no && si >= 0 && v.t <= j.row.events[si].t + 1)
+          out.push(gpath(`M ${f1(xd)} ${f1(yd)} L ${f1(xs(gr.pos[si]))} ${f1(ry > yd ? ry - 14 : ry + 14)}`, "var(--stop)", 3, grow(v.t, 0.3, T), 1, ' stroke-dasharray="5 5"'));
+      }
+      if (j.deciding) { const ph = (T * 1.25) % 1; over.push(`<circle cx="${f1(xd)}" cy="${f1(yd)}" r="${(11 + ph * 12).toFixed(1)}" fill="none" stroke="var(--judge)" stroke-width="3" opacity="${(0.6 * (1 - ph)).toFixed(2)}"/>`); }
+      over.push(`<rect x="${f1(xd - 9)}" y="${f1(yd - 9)}" width="18" height="18" transform="rotate(45 ${f1(xd)} ${f1(yd)})" fill="${j.deciding ? "var(--judge)" : (v ? c : "#fff")}" stroke="${lit ? c : "var(--pending)"}" stroke-width="3.5"/>`);
+      if (v) over.push(`<text x="${f1(xd)}" y="${f1(yd + 4.5)}" font-size="12" font-weight="900" fill="#fff" text-anchor="middle" style="stroke:none">${ok ? "✓" : "✗"}</text>`);
+      const said = j.deciding ? "judge deciding" : (!v ? "judge: no verdict used" :
+        (v.error ? "judge: no verdict, continue" : "judge: " + (no ? "ignore" : (v.ended ? "continue" : "continue, listen"))));
+      // one line, above its links (an ignore's dashed link runs down from the diamond)
+      const more = [j.deciding ? fmtS(T - j.asked) : (v && v.took_ms != null ? fmtS(v.took_ms / 1000) : ""), j.late ? `${j.late} late` : ""].filter(Boolean).join(" · ");
+      over.push(`<text x="${f1(xd + 14)}" y="${f1(yd - 7)}" font-size="13" font-weight="700" fill="${lit ? c : "var(--dim)"}">${esc(said)}` +
+        (more ? `<tspan dx="6" font-size="12" font-weight="600" fill="var(--dim)">· ${esc(more)}</tspan>` : "") + `</text>`);
+    }
+
+    // The barge judge: a diamond under the "barge-in" station, from when it is asked, linked to
+    // the pause point of the reply. ✓ continue: it stops, the new request answers. ✗ ignore:
+    // it speaks on, the new request is dropped.
+    for (const b of L.barges) {
+      const gb = G.barges.get(b), at = b.asked != null ? b.asked : (b.v ? b.v.t : null);
+      if (!gb || at == null || at > T) continue;
+      const xP = xs(gb.up), xB = b.first != null && G.spans[b.first] ? xs(G.spans[b.first].u0) : xP + U.gap, xd = xB + 30, yd = MY + 56;
+      const v = b.v, f = grow(at, 0.35, T), no = v && v.verdict === "ignore", ok = v && !no;
+      const c = no ? "var(--stop)" : "var(--judge)", lit = v || b.deciding;
+      out.push(gpath(`M ${f1(xP)} ${MY} L ${f1(xP)} ${yd} L ${f1(xd)} ${yd}`, "var(--judge)", 4, f, lit ? 1 : 0.45));
+      if (f < 0.85) continue;
+      if (b.deciding) { const ph = (T * 1.25) % 1; over.push(`<circle cx="${f1(xd)}" cy="${yd}" r="${(11 + ph * 12).toFixed(1)}" fill="none" stroke="var(--judge)" stroke-width="3" opacity="${(0.6 * (1 - ph)).toFixed(2)}"/>`); }
+      over.push(`<rect x="${f1(xd - 9)}" y="${yd - 9}" width="18" height="18" transform="rotate(45 ${f1(xd)} ${yd})" fill="${b.deciding ? "var(--judge)" : (v ? c : "#fff")}" stroke="${lit ? c : "var(--pending)"}" stroke-width="3.5"/>`);
+      if (v) over.push(`<text x="${f1(xd)}" y="${yd + 4.5}" font-size="12" font-weight="900" fill="#fff" text-anchor="middle" style="stroke:none">${ok ? "✓" : "✗"}</text>`);
+      over.push(text(xd + 14, yd - 7, b.deciding ? "barge judge deciding" : (v ? "barge judge: " + bargeSaid(v) : "barge judge"), { "font-size": 13, "font-weight": 700, fill: lit ? c : "var(--dim)" }));
+      const more = b.deciding ? fmtS(T - at) : (v ? [v.took_ms != null ? fmtS(v.took_ms / 1000) : "", no ? "reply goes on" : "reply stops"].filter(Boolean).join(" · ") : "");
+      if (more) over.push(text(xd + 14, yd + 17, more, { "font-size": 12, "font-weight": 600, fill: "var(--dim)" }));
+    }
+  } else over.push(text(X0 - 10, MY + 5, `Lines start at ${WAKE ? WAKE_Q : "the wake word"}`, { "font-size": 16, fill: "var(--dim)" }));
+
+  // key
+  const key = [["var(--asr)", "listening"], ["var(--p1)", "planners"], ["var(--judge)", "judge"], ["var(--voice)", "voice"]];
+  over.push(key.map(([c, s], i) => `<circle cx="${560 + i * 76}" cy="${H - 12}" r="5" fill="${c}"/>` + text(568 + i * 76, H - 7.5, s, { "font-size": 12, "font-weight": 600, fill: "var(--dim)" })).join(""));
+  over.push(text(1052, H - 8, "lengths are steps, not time", { "font-size": 12, fill: "var(--dim)", "text-anchor": "end", "font-style": "italic" }));
+
+  return `<svg width="1080" height="${H}" viewBox="0 0 1080 ${H}">${grid}${out.join("")}${over.join("")}</svg>`;
+}
+
+// ---------- Render ----------
+function render(m, T) {
+  const has = !!m.session;
+  const D = window.__dashData || null;
+  const F = D ? frameOf(D, T) : null;
+  const L = F ? F.L : { rows: [], log: [], deciding: false };
+  if (L.speaksOn) {
+    // the request heard over the reply was dropped (the latest turn, which model.js follows): it speaks on
+    const turn = D.turns.find(t => t.session === L.speaksOn.owner), evs = turn ? turn.events : [];
+    const last = st => [...evs].reverse().find(e => e.stage === st);
+    const req = last("speculation.input"), rep = last("reply");
+    m = { ...m, state: "talking", tts: { ...m.tts, speaking: true }, reply: rep ? rep.label : m.reply,
+          heard: req ? { text: req.request, tentative: false } : m.heard };
+  } else if (L.held) m = { ...m, state: "listening" };  // the voice paused: the device listens to the speech over it
+  else if (L.barges && L.barges.some(b => b.next === m.session && b.dropped != null) && m.state === "listening")
+    m = { ...m, state: "resting", heard: { ...m.heard, tentative: false } };  // the request heard over the reply was dropped, and the reply has finished
+  const stateC = { resting: "var(--rest)", listening: "var(--asr)", thinking: "var(--p1)", talking: "var(--voice)" }[m.state];
+  $("bullet").style.background = stateC;
+  const deciding = L.deciding ? ` <em>· judge deciding</em>` : "";
+  const held = L.held ? ` <em>· voice held${L.bargeDeciding ? ", judge deciding" : ""}</em>` : "";
+  const running = L.rows.filter(r => r.status === "running" || r.status === "aside" || r.status === "ready").length;
+  $("stateText").innerHTML = held ? "Listening" + held
+    : (m.state === "listening" && m.thinkingAhead ? `Listening <em>· ${running > 1 ? running + " plans" : "thinking"} ahead</em>`
+    : { resting: "Resting", listening: "Listening", thinking: "Thinking", talking: "Talking" }[m.state]) + (m.state !== "listening" ? deciding : "");
+  $("since").innerHTML = has && !(m.state === "resting" && m.since > 30) ? `since ${WAKE_Q} <b>${m.since.toFixed(1)} s</b>` : "";
+  $("modeText").textContent = m.mode === "live" ? "LIVE" : "REPLAY";
+  $("mode").className = m.mode === "live" ? "live" : "";
+  $("stage").className = (m.state === "resting" && m.since > 60 && m.mode === "live" ? "faded" : "");
+  const ht = $("heardText");
+  if (m.heard.text) { ht.textContent = m.heard.text; ht.className = m.heard.tentative ? "tentative" : ""; }
+  else { ht.textContent = has && m.state === "listening" ? "…" : (WAKE ? `Say ${WAKE_Q}…` : "Say the wake word…"); ht.className = "empty"; }
+  $("heardK").textContent = m.heard.text && m.heard.tentative ? "Hearing" : "Heard";
+  $("heard").className = m.reply ? "replied" : "";
+  $("replyText").innerHTML = m.reply ? `<b>${m.tts.speaking ? "Says" : "Reply"}</b>${esc(m.reply)}` : "";
+  const src = { main: "main", second: "2nd ear", maybe: "maybe", "re-heard": "re-heard" };
+  $("candList").innerHTML = m.candidates.length ? m.candidates.slice(0, 4).map(c =>
+    `<div class="cand${c.chosen ? " chosen" : ""}"><span class="src">${src[c.source] || c.source}</span><span class="txt">${esc(c.text)}</span></div>`).join("")
+    : `<div class="none">${has && m.state === "listening" ? "…" : "nothing yet"}</div>`;
+  const log = L.log.slice(-5);
+  $("logList").innerHTML = log.length ? log.map((x, i) =>
+    `<div class="log${i < log.length - 3 ? " old" : ""}"><span class="t">${x.t.toFixed(1)} s</span><span class="dot" style="background:${x.color}"></span><span class="txt">${x.text}</span></div>`).join("")
+    : `<div class="none">nothing yet</div>`;
+  const sk = m.skill;
+  $("skillFrame").hidden = !sk;
+  if (sk) $("skillTag").innerHTML = sk.name ? `${sk.status === "building" ? "Building" : "Open"} · <b>${esc(sk.name)}</b>` : (sk.status === "building" ? "Building a skill" : (sk.status === "saved" ? "Skill saved" : "Skill open"));
+  $("map").innerHTML = drawMap(m, F, T);
+}
+
+// model.js shares the data it loaded as window.__dashData (the turns and the judges' verdicts).
+startDash((m, T) => render(m, T));
+</script>
+</body>
+</html>

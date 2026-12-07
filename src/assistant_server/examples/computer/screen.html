@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2329; --muted: #67727e; --line: #dde2e7;
+  --idle: #8a96a3; --listening: #1f8a5b; --thinking: #b57a12; --speaking: #2f6fd1;
+  --busy: #b2453b; --offline: #8a96a3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161a; --panel: #1b2026; --text: #e7ecf0; --muted: #98a4af; --line: #2c343c;
+    --idle: #7d8a96; --listening: #3cc187; --thinking: #e0a63a; --speaking: #6aa0ff;
+    --busy: #ec6f62; --offline: #7d8a96;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px;
+  grid-template-columns: minmax(0, 1fr); }
+main.with-page { grid-template-columns: minmax(0, 380px) minmax(0, 1fr); }
+@media (max-width: 760px) { main.with-page { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+#state { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 20px; }
+#dot { width: 14px; height: 14px; border-radius: 50%; background: var(--idle); }
+#state[data-state="listening"] #dot { background: var(--listening); animation: pulse 1s infinite; }
+#state[data-state="thinking"] #dot { background: var(--thinking); animation: pulse .6s infinite; }
+#state[data-state="speaking"] #dot { background: var(--speaking); }
+#state[data-state="busy"] #dot { background: var(--busy); }
+@keyframes pulse { 50% { opacity: .35; } }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  border-radius: 999px; padding: 8px 18px; cursor: pointer; }
+button.primary { background: var(--listening); border-color: var(--listening); color: #fff; font-weight: 600; }
+#talk { margin-left: auto; }
+.label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; margin: 14px 0 4px; }
+.words { min-height: 1.45em; font-size: 20px; overflow-wrap: anywhere; }
+#heard.partial { color: var(--muted); }
+#note { color: var(--muted); min-height: 1.2em; margin-top: 12px; }
+footer { color: var(--muted); font-size: 13px; margin-top: 16px; display: grid; gap: 2px; }
+#pagebox { display: none; flex-direction: column; gap: 8px; min-height: 420px; }
+main.with-page #pagebox { display: flex; }
+#pagebar { display: flex; align-items: center; gap: 8px; }
+#pagename { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+iframe { flex: 1; width: 100%; min-height: 400px; border: 0; border-radius: 8px; background: #0f1c26; }
+</style>
+</head>
+<body>
+<main id="main">
+  <section class="panel">
+    <header>
+      <div id="state" data-state="idle"><span id="dot"></span><span id="statename">Idle</span></div>
+      <button id="talk" class="primary" type="button">Talk</button>
+    </header>
+    <div class="label">Heard</div>
+    <div id="heard" class="words"></div>
+    <div class="label">Reply</div>
+    <div id="reply" class="words"></div>
+    <div id="note"></div>
+    <footer>
+      <span id="wake"></span>
+      <span id="echo"></span>
+    </footer>
+  </section>
+  <section class="panel" id="pagebox">
+    <div id="pagebar"><span id="pagename"></span><button id="close" type="button">Close</button></div>
+    <iframe id="page" sandbox="allow-scripts" title="Assistant screen"></iframe>
+  </section>
+</main>
+<script>
+const TOKEN = __TOKEN__;
+const NAMES = {idle: "Idle", listening: "Listening", thinking: "Thinking", speaking: "Speaking",
+  busy: "Busy", offline: "Not connected"};
+const $ = (id) => document.getElementById(id);
+let page = null;
+
+function post(path, body) {
+  return fetch(path + "?k=" + encodeURIComponent(TOKEN), {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+}
+
+// The assistant's screens run in a sandboxed frame with no network. The bridge they call
+// (post: new data after a touch, save: their own state) is given to them here.
+const BRIDGE = "<script>(function(){var P=parent;window.EchoBridge={" +
+  "post:function(t){P.postMessage({kind:'tap',data:t},'*')}," +
+  "save:function(t){P.postMessage({kind:'save',state:t},'*')}};" +
+  "window.addEventListener('message',function(e){var m=e.data;" +
+  "if(m&&m.kind==='show'&&window.__echoShow){window.__echoShow(m.data,m.state)}});})();<\/script>";
+
+function withBridge(html) {
+  const at = html.search(/<head[^>]*>/i);
+  if (at < 0) return BRIDGE + html;
+  const end = html.indexOf(">", at) + 1;
+  return html.slice(0, end) + BRIDGE + html.slice(end);
+}
+
+function showPage(screen) {
+  const frame = $("page");
+  if (!screen || !screen.page) {
+    page = null;
+    $("main").classList.remove("with-page");
+    frame.removeAttribute("srcdoc");
+    return;
+  }
+  const same = page && page.page === screen.page;
+  page = screen;
+  $("pagename").textContent = screen.name || "";
+  $("main").classList.add("with-page");
+  const draw = () => frame.contentWindow && frame.contentWindow.postMessage(
+    {kind: "show", data: page.data || {}, state: page.state === undefined ? undefined : page.state}, "*");
+  if (same) { draw(); return; }
+  frame.onload = draw;
+  frame.srcdoc = withBridge(screen.page);
+}
+
+window.addEventListener("message", (event) => {
+  if (!page || event.source !== $("page").contentWindow) return;
+  const m = event.data || {};
+  if (m.kind === "tap") post("/tap", {name: page.name, data: m.data});
+  else if (m.kind === "save") post("/tap", {name: page.name, state: m.state});
+});
+
+function apply(update) {
+  if ("state" in update) {
+    $("state").dataset.state = update.state;
+    $("statename").textContent = NAMES[update.state] || update.state;
+  }
+  if ("heard" in update) {
+    $("heard").textContent = update.heard || "";
+    $("heard").classList.toggle("partial", update.final === false);
+  }
+  if ("reply" in update) $("reply").textContent = update.reply || "";
+  if ("note" in update) $("note").textContent = update.note || "";
+  if ("wake" in update) $("wake").textContent = update.wake
+    ? "Wake word: “" + update.wake + "” · or press Talk / Enter"
+    : "No wake word · press Talk or Enter";
+  if ("echo" in update && update.echo) {
+    const e = update.echo;
+    $("echo").textContent = !e.backend ? "Microphone echo canceller: off"
+      : "Microphone echo canceller: " + e.backend + (e.cancelling ? (e.settled ? " (settled, you can talk over replies)"
+        : " (learning the room)") : " (weak: replies are not interrupted by voice)")
+        + (e.delay_ms != null ? " · delay " + e.delay_ms + " ms" : "");
+  }
+  if ("page" in update) showPage(update.page);
+}
+
+$("talk").onclick = () => post("/press");
+$("close").onclick = () => post("/close");
+
+function connect() {
+  const source = new EventSource("/events?k=" + encodeURIComponent(TOKEN));
+  source.onmessage = (event) => apply(JSON.parse(event.data));
+  source.onerror = () => {
+    apply({state: "offline", note: "The device program is not running."});
+    source.close();
+    setTimeout(connect, 2000);
+  };
+}
+connect();
+</script>
+</body>
+</html>

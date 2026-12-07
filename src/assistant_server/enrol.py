@@ -1,0 +1,228 @@
+"""Enrol a person's voice, so the pipeline can name them when they speak.
+
+  python -m assistant_server.enrol "Name" CLIP...      from recordings: WAV files (any rate,
+                                                       mono or stereo) or the pipeline's own
+                                                       recording folders
+  python -m assistant_server.enrol "Name" --record 6   a short guided recording from the
+                                                       microphone (needs the optional
+                                                       `sounddevice` package)
+
+Each clip should hold one person speaking, a few seconds long; at least three clips with
+half a second of speech each are needed. A clip's speech is kept as the pipeline keeps it
+when it names a speaker (voice_profile): the 32 ms chunks the speech detector calls speech,
+or clearly louder than the clip's quiet. Recording folders use the pipeline's own decisions.
+
+The signature is the unit mean of the clips' speaker vectors (WeSpeaker ResNet34, the
+pipeline's speaker model, from the first seconds of each clip's speech). It is saved with
+the person's name in the data folder's people file (Config.people), the file the pipeline
+reads to name speakers (voice_profile.load_people, voice_profile.identify). Enrolling the
+same person again replaces their signature. At most voice_profile.PEOPLE_LIMIT people.
+
+Needs the pipeline's CPU models (Config.turn_models, or --models) and its speech detector
+(Config.vad: TEN VAD from Config.ten_vad of ASSISTANT_SERVER_DATA, or
+ASSISTANT_SERVER_TEN_VAD_DIR; ASSISTANT_SERVER_VAD=silero uses the Silero model among the
+CPU models instead).
+"""
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+import numpy as np
+
+from . import voice_profile
+from .config import Config, current
+from .defaults import prepare
+
+RATE = 16000
+SECONDS = 3  # speech embedded per clip
+MIN_SPEECH = RATE // 2
+MIN_CLIPS = 3
+CHUNK = 512  # the speech detector's block (32 ms)
+SPEECH = 0.6  # a block is speech at this probability, as in voice_profile.voiced_before_endpoint
+PROMPTS = (
+    "What's the weather like tomorrow morning?",
+    "Play some relaxing music in the kitchen.",
+    "Set a timer for twelve minutes, please.",
+    "Remind me to call the dentist on Friday.",
+    "How long does it take to get to the station?",
+    "Turn it down a little, thanks.",
+    "What's on my calendar this afternoon?",
+    "Tell me something interesting about octopuses.",
+)
+
+
+def read_wav(path):
+    """16 kHz mono int16 audio from a WAV file at any rate."""
+    import soundfile
+    from scipy.signal import resample_poly
+
+    audio, rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+    audio = audio.mean(axis=1)
+    if rate != RATE:
+        from math import gcd
+
+        step = gcd(int(rate), RATE)
+        audio = resample_poly(audio, RATE // step, int(rate) // step)
+    return np.clip(np.round(audio * 32767), -32768, 32767).astype(np.int16)
+
+
+def voiced(pcm, vad=None):
+    """The speech of one clip: its 32 ms blocks that the speech detector (a fresh stream
+    from `vad`, with feed(pcm) -> [(samples, probability)]) calls speech, or that are
+    clearly louder than the clip's quiet (voice_profile.loud)."""
+    pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
+    blocks = [pcm[i : i + CHUNK] for i in range(0, len(pcm) - CHUNK + 1, CHUNK)]
+    probabilities = [p for _, p in vad().feed(pcm)] if vad else []
+    probabilities += [0.0] * (len(blocks) - len(probabilities))
+    levels = [voice_profile.chunk_level(block) for block in blocks]
+    kept = [
+        block
+        for block, probability, level in zip(blocks, probabilities, levels)
+        if probability >= SPEECH or voice_profile.loud(level, levels)
+    ]
+    return np.concatenate(kept) if kept else np.empty(0, dtype=np.int16)
+
+
+def read_clip(path, vad=None):
+    """The speech of a WAV file (voiced) or of a recording folder of the pipeline (its
+    voiced audio before the end of speech)."""
+    path = Path(path)
+    if path.is_dir():
+        return voice_profile.voiced_before_endpoint(path)
+    return voiced(read_wav(path), vad)
+
+
+def record(count, say=print):
+    """Guided recording from the desktop microphone: one prompt per clip."""
+    try:
+        import sounddevice
+    except ImportError:
+        raise SystemExit(
+            "--record needs the sounddevice package (pip install sounddevice), or pass recordings"
+        )
+    clips = []
+    for number, prompt in enumerate(PROMPTS[:count], 1):
+        input(f'{number}/{count}  Press Enter, then say: "{prompt}"')
+        audio = sounddevice.rec(int(4.5 * RATE), samplerate=RATE, channels=1, dtype="int16")
+        sounddevice.wait()
+        clips.append(audio.reshape(-1))
+        say("   recorded")
+    return clips
+
+
+def vectors(clips, speaker):
+    """The speaker vectors of the clips with enough speech. speaker: int16 PCM -> vector."""
+    found = []
+    for pcm in clips:
+        pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
+        if len(pcm) >= MIN_SPEECH:
+            found.append(np.asarray(speaker(pcm[: SECONDS * RATE]), dtype=np.float32))
+    return found
+
+
+def profile(clips, speaker):
+    """(unit mean vector, clips used). speaker: int16 PCM -> speaker vector."""
+    found = vectors(clips, speaker)
+    if len(found) < MIN_CLIPS:
+        raise ValueError(
+            f"{len(found)} usable clips; at least {MIN_CLIPS} with half a second of speech are needed"
+        )
+    mean = np.mean(found, axis=0)
+    return mean / np.linalg.norm(mean), len(found)
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "person"
+
+
+class Models:
+    """The pipeline's speaker model and speech detector (turn_models.TurnModels)."""
+
+    def __init__(self, directory):
+        from .turn_models import TurnModels
+
+        self.models = TurnModels(directory)
+
+    def speaker(self, pcm):
+        return self.models.speaker(pcm)[0]
+
+    def vad(self):
+        return self.models.vad_stream()
+
+
+def enrol(name, clips, person_id=None, config=None, speaker=None):
+    """Save `name`'s signature from clips of their speech (int16 PCM arrays); returns the
+    person row. speaker: int16 PCM -> speaker vector (default: the pipeline's model)."""
+    config = config or current()
+    prepare(config)
+    if speaker is None:
+        speaker = Models(config.turn_models).speaker
+    vector, used = profile(clips, speaker)
+    people = voice_profile.load_people(config.people)
+    person_id = person_id or slug(name)
+    found = next((p for p in people if p["id"] == person_id), None)
+    if found is None:
+        found = {"id": person_id}
+        people.append(found)
+    found.update(name=name.strip(), vector=vector, turns=used)
+    voice_profile.save_people(config.people, people)
+    return found
+
+
+def check(clips, speaker, people):
+    """How many clips the pipeline's naming rule gives each name (None: unknown), as a
+    check that the signature is usable: {name: count}."""
+    named = {}
+    for pcm in clips:
+        if len(pcm) < MIN_SPEECH:
+            continue
+        who, _, _ = voice_profile.identify(np.asarray(speaker(pcm[: SECONDS * RATE])), people, len(pcm))
+        key = who["name"] if who else None
+        named[key] = named.get(key, 0) + 1
+    return named
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="python -m assistant_server.enrol",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("name", help="the person's name, as the assistant should say it")
+    parser.add_argument("clips", nargs="*", help="WAV files or recording folders of this person speaking")
+    parser.add_argument(
+        "--record", type=int, metavar="N", help="record N short prompts from the microphone instead"
+    )
+    parser.add_argument("--id", help="a fixed id for the person (default: from the name)")
+    parser.add_argument(
+        "--data", type=Path, help="the data folder (default: ASSISTANT_SERVER_DATA, else ./build)"
+    )
+    parser.add_argument("--models", type=Path, help="the CPU models' folder (default: the data folder's)")
+    args = parser.parse_args(argv)
+    if bool(args.clips) == bool(args.record):
+        parser.error("give recordings or --record N, not both")
+    config = Config(args.data) if args.data else current()
+    models = Models(args.models or config.turn_models)
+    if args.record:
+        clips = [voiced(pcm, models.vad) for pcm in record(min(args.record, len(PROMPTS)))]
+    else:
+        clips = [read_clip(path, models.vad) for path in args.clips]
+    try:
+        person = enrol(args.name, clips, person_id=args.id, config=config, speaker=models.speaker)
+    except ValueError as error:
+        raise SystemExit(str(error))
+    named = check(clips, models.speaker, voice_profile.load_people(config.people))
+    print(
+        f"{person['name']} ({person['id']}): signature from {person['turns']} clips, saved to {config.people}"
+    )
+    print(
+        f"  the clips are named {person['name']} {named.get(person['name'], 0)} times of {sum(named.values())}"
+        + "".join(f", {who or 'unknown'} {n}" for who, n in named.items() if who != person["name"])
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
