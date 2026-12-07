@@ -187,7 +187,8 @@ def plan_schema(slots, typed=None, compact=True, catalog=None):
         # slots let an end operation accidentally carry non-null start fields, even under
         # constrained generation.
         schema = plan_schema(slots, None, True, catalog)
-        choices = [schema["properties"]["actions"]["items"]]
+        native = schema["properties"]["actions"].get("items")
+        choices = [native] if native else []
         for name, action in typed.items():
             choices.append(
                 {
@@ -200,9 +201,12 @@ def plan_schema(slots, typed=None, compact=True, catalog=None):
                     "additionalProperties": False,
                 }
             )
-        schema["properties"]["actions"]["items"] = {"anyOf": choices}
+        schema["properties"]["actions"] = {"type": "array", "items": {"anyOf": choices}}
         return schema
     actions = {**slots, **typed}
+    if not actions:
+        # No action is offered: an empty list (an enum may not be empty).
+        return _plan(None, catalog)
     if compact:
         # A small fixed slot object avoids repeating every action schema in each prompt.
         # The catalog still validates each action.
@@ -246,7 +250,7 @@ def _plan(item, catalog):
         "type": "object",
         "properties": {
             "speech": {"type": "string"},
-            "actions": {"type": "array", "items": item},
+            "actions": {"type": "array", "items": item} if item else {"type": "array", "maxItems": 0},
             "memory_updates": memory_schema(catalog),
             "follow_up": {"type": "boolean"},
             "voice": {"type": "string", "enum": list(catalog.voices)},
@@ -268,7 +272,9 @@ def tolerate_mixed_slots(schema):
     slots (calendar.show with view and date) is accepted too, the absent slots read as null:
     validate_action checks what each action itself requires. Not for strict output schemas,
     which have no patternProperties."""
-    items = schema["properties"]["actions"]["items"]
+    items = schema["properties"]["actions"].get("items")
+    if items is None:
+        return schema
     choices = items.get("anyOf")
     native = (choices[0] if choices else items)["properties"]["arguments"]
     native["required"] = []
