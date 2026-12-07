@@ -17,6 +17,7 @@ _EXPORTS = {
     "Decision": "rules",
     "DeviceAdapter": "session",
     "DeviceSession": "session",
+    "Rule": "rules",
     "TurnEngine": "session",
     "Trigger": "session",
 }

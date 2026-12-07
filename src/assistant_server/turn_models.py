@@ -5,7 +5,7 @@ The speech detector is chosen by `Config.vad` (ASSISTANT_SERVER_VAD):
 - "ten" (default): TEN VAD, from its runtime folder (`Config.ten_vad`). It hears quiet and
   high voices, a child's included, that Silero misses: on the resume benchmark it reopened
   15 of 17 continuations where Silero reopened 12, with the same refusals.
-- "silero": Silero VAD, one of the pinned CPU models (turn_model_assets). It needs nothing
+- "silero": Silero VAD, one of the pinned CPU models (assistant_server.models). It needs nothing
   but onnxruntime, so it is the fallback where TEN VAD's native runtime is not installed.
 
 State is per audio stream for the detector. The other two ONNX graphs are stateless.
@@ -16,13 +16,17 @@ import time
 import threading
 import numpy as np
 from .config import current
-from .turn_model_assets import verified_paths, DIRECTORY
+from .models import require
+
+# The pinned model (assistant_server.models) of each graph.
+MODEL_NAMES = {"speaker": "speaker", "end": "end", "vad": "silero-vad"}
+FILES = {"speaker": "wespeaker-resnet34.onnx", "end": "smart-turn-3.2-cpu.onnx", "vad": "silero-vad.onnx"}
 
 VADS = ("ten", "silero")
 
 
 class TurnModels:
-    def __init__(self, directory=DIRECTORY, vad=None):
+    def __init__(self, directory=None, vad=None):
         import onnxruntime as ort
         from transformers import WhisperFeatureExtractor
 
@@ -32,7 +36,9 @@ class TurnModels:
         # Silero's graph is loaded only when it is the detector.
         names = ("speaker", "end", "vad") if self.vad == "silero" else ("speaker", "end")
         self.sessions = {}
-        for name, path in verified_paths(directory, names).items():
+        directory = directory or current().turn_models
+        for name in names:
+            path = require(MODEL_NAMES[name], folder=directory) / FILES[name]
             options = ort.SessionOptions()
             options.intra_op_num_threads = 1 if name == "vad" else 2
             options.inter_op_num_threads = 1
@@ -164,7 +170,14 @@ class TenVadStream:
     BLOCK = 512
 
     def __init__(self):
-        self.vad = load_ten_vad()(hop_size=self.HOP, threshold=0.5)
+        try:
+            self.vad = load_ten_vad()(hop_size=self.HOP, threshold=0.5)
+        except (ImportError, OSError) as error:
+            raise RuntimeError(
+                "TEN VAD, the default speech detector, does not load (%s). Install it and the "
+                "system's libc++ (pip install ten-vad; apt install libc++1), or use Silero: "
+                "ASSISTANT_SERVER_VAD=silero" % error
+            ) from error
         self.pending = np.empty(0, dtype=np.int16)
         self.samples = 0
 

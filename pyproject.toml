@@ -18,11 +18,14 @@ dependencies = [
 
 [project.optional-dependencies]
 # Speech recognition on the GPU (Qwen3-ASR, and Nemotron streaming as the second hearing).
-asr = ["torch", "transformers>=5", "accelerate"]
+asr = ["torch>=2.11,<2.12", "transformers>=5", "accelerate"]
 # The CPU models of the session's own end of speech and resume: the speech detector
 # (TEN VAD, or Silero with ASSISTANT_SERVER_VAD=silero), the end-of-turn models and the
-# speaker model the resume rule checks the voice with.
-endpoint = ["onnxruntime", "transformers>=5", "torch", "torchaudio", "huggingface_hub", "ten-vad"]
+# speaker model the resume rule checks the voice with. torchaudio 2.11.0 is the release built
+# for torch 2.11 (2.11.1 is not, and torchaudio breaks with a newer torch), hence the pins.
+endpoint = ["onnxruntime", "transformers>=5", "torch>=2.11,<2.12", "torchaudio==2.11.0", "ten-vad"]
+# The CPU voice, the default (tts.pocket: Pocket TTS; its model is downloaded separately).
+voice = ["pocket-tts>=4,<5"]
 # Naming speakers and enrolling voices (python -m assistant_server.enrol).
 speaker = ["assistant-server[endpoint]", "soundfile"]
 # The reference device on this computer's microphone and speakers (devices.LocalDevice),

@@ -781,10 +781,7 @@ class AssistantTurn:
                 plan = {"actions": [] if repeated else decision.actions, "speech": speech}
             else:
                 effort = None
-                recognize_tool = getattr(self.assistant.planner, "fixed_tool_route", None)
-                fixed_tool = (
-                    recognize_tool(text, state) if lane.fixed_tools and callable(recognize_tool) else None
-                )
+                fixed_tool = self.assistant.rule_route(text, state) if lane.fixed_tools else None
                 if fixed_tool not in ("weather", "clock", "thanks", "repeat"):
                     fixed_tool = None
                 if fixed_tool is None and self.root is not None and not self.asr_alternatives:
@@ -831,7 +828,7 @@ class AssistantTurn:
                         # final transcript is the same, unless another hearing is a command.
                         self.rule_check = ([], state)
                 try:
-                    plan, timing = self.assistant.planner.ask(
+                    plan, timing = self.assistant.ask(
                         text,
                         state,
                         self.cancelled,

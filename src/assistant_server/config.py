@@ -8,8 +8,11 @@ with it empty (assistant_server.defaults.prepare creates the folders and starter
 """
 
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
+import threading
+import time
 
 
 @dataclass(frozen=True)
@@ -25,13 +28,18 @@ class Config:
 
     @property
     def turn_models(self):
-        """Pinned CPU models: VAD, end of turn, speaker embedding (turn_model_assets)."""
+        """Pinned CPU models: VAD, end of turn, speaker embedding (assistant_server.models)."""
         return self.data / "desktop-endpoint/models"
 
     @property
     def streaming_turn(self):
         """The optional streaming end-of-turn model (streaming_turn)."""
         return self.turn_models / "streaming-turn"
+
+    @property
+    def tts_models(self):
+        """The CPU voice's model and voices (tts.pocket)."""
+        return self.data / "tts/models"
 
     @property
     def ten_vad(self):
@@ -95,3 +103,21 @@ def current():
     """The configuration of this process (read when called, so tests may set the variables):
     the data folder, and the speech detector (ASSISTANT_SERVER_VAD, default "ten")."""
     return Config(data_dir(), vad=os.environ.get("ASSISTANT_SERVER_VAD") or "ten")
+
+
+class EventLog:
+    """`log(event, **fields)` that appends one JSON object per line to the data folder's event
+    log (Config.event_log), which the dashboard reads. Give the same one to the Assistant and
+    to each DeviceSession: `log = EventLog()`, `Assistant(log=log)`,
+    `DeviceSession(assistant, play=..., log=log)`."""
+
+    def __init__(self, config=None):
+        self.path = (config or current()).event_log
+        self.lock = threading.Lock()
+
+    def __call__(self, event, **fields):
+        line = json.dumps({"at": time.time(), "event": event, **fields}, default=str)
+        with self.lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a") as out:
+                out.write(line + "\n")
