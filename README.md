@@ -23,6 +23,11 @@ It runs a real home assistant every day, but as a library it is young: read
 - For the actions of skills built by voice: `bubblewrap` (`bwrap`) and `/usr/bin/python3`.
   Each action runs in a fresh sandbox with no network, no home folder and no project.
 
+- For this computer's microphone and speakers (the `audio` extra): PortAudio
+  (`apt install libportaudio2` on Debian and Ubuntu).
+- For the default speech detector, TEN VAD: the system's libc++ (`apt install libc++1`).
+  Without it, set `ASSISTANT_SERVER_VAD=silero`.
+
 The voice, the speech detector and the end-of-turn models run on the CPU.
 
 ## Install
