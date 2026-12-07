@@ -180,6 +180,7 @@ class DeviceSession:
         # heard to the end, waiting for their turn's end to be reported.
         self._unplayed, self._windows, self._questions, self._ended = set(), set(), set(), set()
         self._drains = {}
+        self._interim = 0  # interim speech (an answer given at once) still being heard
 
         self.engine = _Engine(
             _Adapter(self),
@@ -381,7 +382,7 @@ class DeviceSession:
         )
         if engine.session is not None:
             self._set_state("listening")
-        elif self._unplayed:
+        elif self._unplayed or self._interim:
             self._set_state("speaking")
         elif engine.monitor_owner is not None and engine.interactive_waiting:
             self._set_state("listening")
@@ -449,6 +450,14 @@ class DeviceSession:
 
     def _speaking(self):
         self._set_state("speaking")
+
+    def _interim_sent(self, delay):
+        self._interim += 1
+        self._later(delay, self._interim_played)
+
+    def _interim_played(self):
+        self._interim -= 1
+        self._settle()
 
     def _reply_sent(self, turn, follow_up, listen_ms, delay):
         self._unplayed.add(turn)
@@ -574,8 +583,10 @@ class _Adapter:
             # Interim speech is followed at once by more: reported played now.
             data = {"session": turn, "intermediate": True, "speech_id": speech.speech_id}
             session._queue(session.engine.playback_done, turn, data)
-            return True
         delay = max(0.0, session.engine.audible_until - time.monotonic())
+        if speech.interim:
+            session._queue(session._interim_sent, delay)
+            return True
         session._queue(session._reply_sent, turn, bool(follow_up), int(listen_ms or 0), delay)
         return True
 
