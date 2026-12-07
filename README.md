@@ -29,7 +29,7 @@ The voice, the speech detector and the end-of-turn models run on the CPU.
 ## Install
 
 ```bash
-git clone https://github.com/Thibaud-gh/assistant-server && cd assistant-server
+git clone <this repository> assistant-server && cd assistant-server
 pip install -e .
 ```
 
