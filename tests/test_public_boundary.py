@@ -54,7 +54,7 @@ def files():
             if (
                 path.is_file()
                 and path.suffix in TEXT
-                and not parts & {".git", "__pycache__", "build", ".venv"}
+                and not parts & {".git", ".claude", "__pycache__", "build", ".venv"}
                 and not any(part.endswith(".egg-info") for part in parts)
                 and path.resolve() != Path(__file__).resolve()
             ):
