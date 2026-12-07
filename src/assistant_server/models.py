@@ -413,15 +413,12 @@ def describe(model):
 def ten_vad_line():
     """The default speech detector comes from the ten-vad package, not a download."""
     try:
-        from .turn_models import load_ten_vad
+        from .turn_models import TenVadStream
 
-        load_ten_vad()
-        found = "installed"
+        TenVadStream()
+        found = "ok"
     except Exception as error:
-        found = "not usable (%s: %s); pip install ten-vad, or set ASSISTANT_SERVER_VAD=silero" % (
-            type(error).__name__,
-            str(error)[:80],
-        )
+        found = "does not load: %s" % str(error)[:300]
     return (
         "ten-vad: speech detector (CPU, the default), from the ten-vad package: "
         + found

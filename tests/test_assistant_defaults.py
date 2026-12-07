@@ -158,5 +158,22 @@ class SetupErrorTests(unittest.TestCase):
         self.assertEqual(defaults.recogniser_names(self.config), ("qwen", "nemotron"))
 
 
+class EventLogTests(unittest.TestCase):
+    def test_it_writes_the_lines_the_dashboard_reads(self):
+        import json
+
+        from assistant_server.config import EventLog
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = Config(Path(folder))
+            log = EventLog(config)
+            log("turn.started", trigger="button")
+            log("reply.started", text="Hi.")
+            rows = [json.loads(line) for line in config.event_log.read_text().splitlines()]
+        self.assertEqual([row["event"] for row in rows], ["turn.started", "reply.started"])
+        self.assertEqual(rows[0]["trigger"], "button")
+        self.assertIsInstance(rows[0]["at"], float)
+
+
 if __name__ == "__main__":
     unittest.main()

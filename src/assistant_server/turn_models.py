@@ -170,7 +170,14 @@ class TenVadStream:
     BLOCK = 512
 
     def __init__(self):
-        self.vad = load_ten_vad()(hop_size=self.HOP, threshold=0.5)
+        try:
+            self.vad = load_ten_vad()(hop_size=self.HOP, threshold=0.5)
+        except (ImportError, OSError) as error:
+            raise RuntimeError(
+                "TEN VAD, the default speech detector, does not load (%s). Install it and the "
+                "system's libc++ (pip install ten-vad; apt install libc++1), or use Silero: "
+                "ASSISTANT_SERVER_VAD=silero" % error
+            ) from error
         self.pending = np.empty(0, dtype=np.int16)
         self.samples = 0
 
