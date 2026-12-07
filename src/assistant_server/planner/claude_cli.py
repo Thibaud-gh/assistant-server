@@ -7,9 +7,11 @@ plan (--json-schema); the host validates every action before anything is carried
 
 Each request runs in a CLI process started when listening starts (stream-json input keeps
 an idle process waiting), so the CLI's start-up and tool connections are paid while the
-request is spoken. Each process is a fork of a core session holding the stable context
-(Core), and of the conversation so far when its last answer was used (committed), so
-both are read from the prompt cache instead of being written again.
+request is spoken. Each process is a fork of a core session holding the stable context,
+and of the conversation so far when its last answer was used (committed), so both are
+read from the prompt cache instead of being written again. Which session a process forks
+from, and when each saved session is deleted, is decided by sessions.SavedSessions; this
+module starts the processes and runs the requests.
 
 An integration subclasses ClaudeCLIPlanner and overrides its plug-in points: the
 standing rules and the skills' instructions, the tool servers and account connectors it
@@ -21,8 +23,6 @@ validation (_finish).
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import itertools
 import json
 import os
 from pathlib import Path
@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import threading
 import time
-import uuid
+from typing import NamedTuple
 
 from ..clock_tool import fast_answer
 from ..config import current
@@ -49,6 +49,7 @@ from .contract import (
     stable_context,
     turn_input,
 )
+from .sessions import SavedSessions, exchange_key, forget_session, removed, session_folder, sweep_sessions
 
 CLAUDE_MODELS = ("sonnet", "haiku", "opus", "fable", "claude")
 # A change to a screen is sent as edits, and a find text that is not exactly in the page
@@ -263,13 +264,19 @@ class Worker:
         threading.Thread(target=reap, daemon=True).start()
 
 
-# A core session: one saved conversation per planner command holding the stable context
-# (contract.STABLE_KEYS); each request's process is a fork of it (--resume --fork-session),
+class Key(NamedTuple):
+    """The shape of a request, which decides its process's command (and so its core)."""
+
+    mode: object = False  # the integration's own request shape (mode_of)
+    read_only: bool = False  # an information-only lookup: no actions, no memory updates
+    custom: object = False  # custom skills take part
+
+
+# The first message of a core session (sessions.py), holding the stable context
+# (contract.STABLE_KEYS): each request's process is a fork of it (--resume --fork-session),
 # so that context is read from the prompt cache instead of written again, and a turn
 # carries only what changed (measured: about 0.1 s faster and half the uncached input of
-# a fresh process). A fork reuses the system prompt recorded in its core, so a core
-# belongs to one exact command (rule book, schema, tools) and is rebuilt by code whenever
-# that command or the stable context changes: never by hand.
+# a fresh process).
 CORE_NOTE = (
     "Household context for every request in this conversation. Requests below leave out "
     "user_profile, long_term_memory and saved_skills while they are as here, and carry them when they "
@@ -278,77 +285,6 @@ CORE_NOTE = (
     'that are not already here. This is not a request: answer with speech "OK", no actions '
     "and no memory updates."
 )
-
-
-class Core:
-    """One saved core session: its id, the command it was made for, its stable context."""
-
-    made = itertools.count()
-
-    def __init__(self, command, stable):
-        self.id = str(uuid.uuid4())
-        self.fingerprint = core_fingerprint(command)
-        self.stable = stable
-        # Newer cores replace older ones, whichever finishes first.
-        self.generation = next(Core.made)
-
-
-def core_fingerprint(command):
-    return hashlib.sha256(json.dumps(command).encode()).hexdigest()[:16]
-
-
-def exchange_key(entry):
-    """What identifies one exchange of the history: when it happened (whole seconds) and
-    what was answered, so two exchanges of the same second stay apart."""
-    return (entry.get("at"), str(entry.get("reply") or "")[:400])
-
-
-# Every request's process saves its session in the CLI's project folder of the planner's
-# folder (a fork must be saved for the next request to fork from it). The planner deletes
-# each one it no longer needs; at start, what an earlier run left behind is swept away.
-SESSION_NAME = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-SWEEP_AGE_S = 3600
-
-
-def session_folder(cwd):
-    """The folder where the CLI saves the sessions of processes started in `cwd`."""
-    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    return base / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(cwd).resolve()))
-
-
-def forget_session(session_id, folder):
-    """Delete one saved session of the planner's folder."""
-    if not SESSION_NAME.match(str(session_id)):
-        return
-    (folder / (session_id + ".jsonl")).unlink(missing_ok=True)
-    shutil.rmtree(folder / session_id, ignore_errors=True)
-
-
-def sweep_sessions(folder, older_than=SWEEP_AGE_S, now=None):
-    """Delete the saved sessions of the planner's folder not written for `older_than`
-    seconds (a session in use is touched each time a process starts from it). Only that
-    folder, and only files named as the CLI names sessions. Returns how many went."""
-    now = time.time() if now is None else now
-    swept = 0
-    try:
-        found = list(folder.iterdir())
-    except OSError:
-        return 0
-    for path in found:
-        name = path.name[: -len(".jsonl")] if path.name.endswith(".jsonl") else path.name
-        if not SESSION_NAME.match(name):
-            continue
-        try:
-            if now - path.stat().st_mtime < older_than:
-                continue
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
-            swept += 1
-        except OSError:
-            continue
-    return swept
 
 
 class ClaudeCLIPlanner(CloudLimit):
@@ -363,14 +299,6 @@ class ClaudeCLIPlanner(CloudLimit):
     WARM_MAX_AGE_S = 600
     # How long a new core waits for the account's connectors before its first request.
     CORE_SETTLE_S = 2.5
-    # Each request is forked from the conversation so far (its last answered request's
-    # session), so earlier turns are read from the cache too. After this many turns, or
-    # this long without one, the next request starts again from the core with the
-    # history sent as data.
-    THREAD_TURNS = 10
-    THREAD_IDLE_S = 600
-    # A request's answer not known to be used within this time is not (its session goes).
-    PENDING_S = 60
 
     def __init__(self, model="sonnet", effort="medium", directory=None, log=lambda *a, **kw: None):
         if effort not in {"low", "medium", "high"}:
@@ -387,9 +315,8 @@ class ClaudeCLIPlanner(CloudLimit):
         self.start_lock = threading.Lock()
         self.warm_lock = threading.Lock()
         self.pool = []
-        # The shape the next request most likely has: (the integration's mode, read only,
-        # custom skills taking part).
-        self.pool_key = (False, False, False)
+        # The shape the next request most likely has.
+        self.pool_key = Key()
         self.in_turn = False
         self.release_timer = None
         self.closed = False
@@ -397,23 +324,23 @@ class ClaudeCLIPlanner(CloudLimit):
         # Filled at start(): the claude.ai connectors connected on the CLI's account.
         self.connectors = []
         self._started = False
-        # The core session of each planner command (core_fingerprint), the stable context
-        # of the latest request, and the cores being made.
-        self.cores = {}
-        self.building = {}
-        self.stable = None
-        self.core_lock = threading.Lock()
-        # The conversation each core's command is in (its last answered request's session),
-        # and the sessions of requests answered but not yet known to be used.
-        self.threads = {}
-        self.pending = {}
-        # The saved sessions processes are started from (id -> live processes), and those
-        # no longer needed, deleted once no live process reads them.
-        self.readers = {}
-        self.retired = set()
-        # The sessions of processes still running (they may still write them).
-        self.live = set()
+        # Which saved session each process forks from, and when each may be deleted.
+        self.saved = SavedSessions(self._on_disk)
+        # The timers that expire answers not used (cancelled at close).
         self.timers = set()
+
+    # What the saved sessions hold, for tests and benchmarks.
+    @property
+    def cores(self):
+        return self.saved.cores
+
+    @property
+    def building(self):
+        return self.saved.building
+
+    @property
+    def threads(self):
+        return self.saved.threads
 
     @property
     def label(self):
@@ -450,7 +377,7 @@ class ClaudeCLIPlanner(CloudLimit):
 
     def active(self, key, variant=None):
         """The optional action sets a request of this shape is offered."""
-        return {"custom"} if key[2] else set()
+        return {"custom"} if key.custom else set()
 
     def skill_instructions(self, key, variant=None):
         return CATALOG.developer_instructions(self.active(key, variant))
@@ -462,7 +389,7 @@ class ClaudeCLIPlanner(CloudLimit):
     def schema(self, key, variant=None):
         """The response schema of a request of this shape."""
         schema = CATALOG.plan_schema(self.active(key, variant))
-        if key[1]:
+        if key.read_only:
             for name in ["actions", "memory_updates"]:
                 schema["properties"][name] = {**schema["properties"][name], "maxItems": 0}
         return tolerate_mixed_slots(schema)
@@ -569,51 +496,34 @@ class ClaudeCLIPlanner(CloudLimit):
             and getattr(worker, "variant", None) == self.variant()
         )
 
-    def _worker(self, key, thread=True):
+    def _worker(self, key, drop=None):
         """A process for one request of shape `key`: a fork of the conversation so far, else
-        of the core session, else (no core yet) a fresh process that saves nothing."""
+        of the core session, else (no core yet) a fresh process that saves nothing. `drop`:
+        a conversation's session that must not be used again (SavedSessions.fork)."""
         variant = self.variant()
         command = self._command(key, variant)
-        fingerprint = core_fingerprint(command)
-        gone = None
-        with self.core_lock:
-            core = self.cores.get(fingerprint)
-            if core is not None and not self._saved(core.id):
-                # Swept by another planner's start (unused for an hour): made again.
-                del self.cores[fingerprint]
-                core = None
-            conversation = None
-            if core is not None and thread:
-                conversation, gone = self._thread_locked(fingerprint, core)
-            source = conversation["base"] if conversation else core.id if core else None
-            session = None
-            if source:
-                # Counted before the process starts, so it is not deleted under it.
-                self.readers[source] = self.readers.get(source, 0) + 1
-                # Its own session is saved under an id chosen here: when its answer is
-                # used, the next request forks from it; otherwise it goes when it exits.
-                session = str(uuid.uuid4())
-                self.live.add(session)
-            stable = self.stable
-        self._forget(gone)
-        if core is None and stable is not None:
-            self._make_core(command, stable)
+        fork = self.saved.fork(command, drop)
+        self._forget(*fork.forget)
+        if fork.build is not None:
+            self._build_in_background(fork.build, command)
         line = command
-        if source:
+        if fork.source:
+            # Its own session is saved under the id chosen for it: when its answer is used,
+            # the next request forks from it; otherwise it goes when it exits.
             line = [part for part in command if part != "--no-session-persistence"]
-            line += ["--resume", source, "--fork-session", "--session-id", session]
-            self._touch(source)
+            line += ["--resume", fork.source, "--fork-session", "--session-id", fork.session]
+            self._touch(fork.source)
         try:
             worker = Worker(line, self.cwd, key)
         except BaseException:
-            self._exited(source, session)
+            self._exited(fork.source, fork.session)
             raise
-        worker.variant, worker.command, worker.core, worker.thread = variant, command, core, conversation
-        worker.source, worker.session = source, session
+        worker.variant, worker.command, worker.core, worker.thread = variant, command, fork.core, fork.thread
+        worker.source, worker.session = fork.source, fork.session
         return worker
 
-    # ---- saved sessions ------------------------------------------------------------
-    def _saved(self, session_id):
+    # ---- saved sessions (which one each process forks from: SavedSessions) --------
+    def _on_disk(self, session_id):
         return (self.sessions / (session_id + ".jsonl")).exists()
 
     def _touch(self, session_id):
@@ -623,8 +533,7 @@ class ClaudeCLIPlanner(CloudLimit):
 
     def _forget(self, *session_ids):
         for session_id in session_ids:
-            if session_id:
-                forget_session(session_id, self.sessions)
+            forget_session(session_id, self.sessions)
 
     def _end(self, worker, kill=False):
         """End a process; its session goes once it has exited, unless its answer is in use."""
@@ -635,38 +544,7 @@ class ClaudeCLIPlanner(CloudLimit):
 
     def _exited(self, source, session):
         """A process started from `source` that saved `session` has exited."""
-        gone = []
-        with self.core_lock:
-            if session:
-                self.live.discard(session)
-                if session not in self.pending and not self._kept_locked(session):
-                    self.retired.add(session)
-            if source:
-                left = self.readers.get(source, 1) - 1
-                if left > 0:
-                    self.readers[source] = left
-                else:
-                    self.readers.pop(source, None)
-            for done in (source, session):
-                if done in self.retired and not self.readers.get(done) and done not in self.live:
-                    self.retired.discard(done)
-                    gone.append(done)
-        self._forget(*gone)
-
-    def _kept_locked(self, session_id):
-        """A conversation's or a core's session (core_lock held)."""
-        return any(t["base"] == session_id for t in self.threads.values()) or any(
-            c.id == session_id for c in self.cores.values()
-        )
-
-    def _retire_locked(self, session_id):
-        """No longer needed: deleted now, or once the process writing it and the last one
-        started from it have exited. Returns it when it can go now (core_lock held; delete
-        it after releasing the lock)."""
-        if self.readers.get(session_id) or session_id in self.live:
-            self.retired.add(session_id)
-            return None
-        return session_id
+        self._forget(*self.saved.exited(source, session))
 
     def _later(self, delay, action):
         def run():
@@ -679,82 +557,15 @@ class ClaudeCLIPlanner(CloudLimit):
         timer.start()
 
     def _expire_pending(self):
-        """Answers not used within PENDING_S are not: their sessions go."""
-        now = time.time()
-        with self.core_lock:
-            stale = [s for s, p in self.pending.items() if now - p["made"] >= self.PENDING_S]
-            for session in stale:
-                del self.pending[session]
-            gone = [self._retire_locked(s) for s in stale]
-        self._forget(*gone)
-
-    # ---- the conversation's session ------------------------------------------------
-    def _thread_locked(self, fingerprint, core):
-        """(the conversation to fork the next request from, or None; a session to delete
-        once core_lock is released). One no longer worth it is retired."""
-        thread = self.threads.get(fingerprint)
-        if thread is None:
-            return None, None
-        if (
-            thread["core"] == core.id
-            and thread["turns"] < self.THREAD_TURNS
-            and time.time() - thread["at"] < self.THREAD_IDLE_S
-            and self._saved(thread["base"])
-        ):
-            return dict(thread), None
-        del self.threads[fingerprint]
-        return None, self._retire_locked(thread["base"])
-
-    def _drop_thread(self, fingerprint, base):
-        """The conversation's session `base` must not be used again."""
-        with self.core_lock:
-            thread = self.threads.get(fingerprint)
-            if thread is None or thread["base"] != base:
-                return
-            del self.threads[fingerprint]
-            gone = self._retire_locked(base)
-        self._forget(gone)
-
-    @staticmethod
-    def removed(thread, history):
-        """Whether an exchange the conversation's session holds left the history (a
-        forgotten memory takes its exchange with it, an integration may clear it): that
-        session must not be used. Exchanges only aged out of the window do not count."""
-        held = [tuple(key) for key in thread["covered"]]
-        keys = {exchange_key(entry) for entry in history if isinstance(entry, dict)}
-        times = [at for at, _ in keys if at is not None]
-        if not times:
-            return bool(held)
-        oldest = min(times)
-        return any(key not in keys and key[0] >= oldest for key in held)
+        """Answers not used within SavedSessions.PENDING_S are not: their sessions go."""
+        self._forget(*self.saved.expire())
 
     def committed(self, session=None, at=None, speech=None):
         """The pipeline used this request's answer (the same speech) and kept its exchange
         in the history at `at`: the next request forks from its session."""
-        gone = []
-        with self.core_lock:
-            done = self.pending.pop(session, None) if session else None
-            if done is None:
-                return
-            if done["speech"] != (speech or "") or at is None or self.closed:
-                # Not this answer, or an exchange that cannot be told apart: not used.
-                gone.append(self._retire_locked(session))
-                done = None
-            else:
-                old = self.threads.get(done["fingerprint"])
-                self.threads[done["fingerprint"]] = {
-                    "base": session,
-                    "core": done["core"],
-                    "covered": done["covered"] + [exchange_key({"at": at, "reply": speech})],
-                    "turns": done["turns"],
-                    "stable": done["stable"],
-                    "at": time.time(),
-                }
-                if old:
-                    gone.append(self._retire_locked(old["base"]))
+        fingerprint, gone = self.saved.commit(session, at, speech)
         self._forget(*gone)
-        self._expire_pending()
-        if done is None:
+        if fingerprint is None:
             return
         # The processes waiting for the next request of this command were forked from the
         # conversation before this answer: forks of this one take their place (the next
@@ -764,7 +575,7 @@ class ClaudeCLIPlanner(CloudLimit):
                 w
                 for w in self.pool
                 if getattr(w, "core", None)
-                and w.core.fingerprint == done["fingerprint"]
+                and w.core.fingerprint == fingerprint
                 and (w.thread or {}).get("base") != session
             ]
             for worker in stale_workers:
@@ -777,20 +588,12 @@ class ClaudeCLIPlanner(CloudLimit):
     # ---- core sessions -------------------------------------------------------------
     def _refresh_core(self, command, stable):
         """After a request: when its stable context is not its core's, make the core again."""
-        with self.core_lock:
-            self.stable = stable
-            core = self.cores.get(core_fingerprint(command))
-        if core is None or core.stable != stable:
-            self._make_core(command, stable)
+        core = self.saved.refresh(command, stable)
+        if core is not None:
+            self._build_in_background(core, command)
 
-    def _make_core(self, command, stable):
-        """Make a core session in the background; it replaces the one before when ready."""
-        fingerprint = core_fingerprint(command)
-        with self.core_lock:
-            making = self.building.get(fingerprint)
-            if self.closed or (making is not None and making.stable == stable):
-                return
-            core = self.building[fingerprint] = Core(command, stable)
+    def _build_in_background(self, core, command):
+        """Make a core session; it replaces the one before when ready (SavedSessions.core_made)."""
         threading.Thread(
             target=self._build_core, args=(core, command), daemon=True, name="claude-core"
         ).start()
@@ -820,19 +623,7 @@ class ClaudeCLIPlanner(CloudLimit):
             worker.finish(kill=result is None)
         made_ok = bool(result) and result.get("type") == "result" and not result.get("is_error")
         usage = (result or {}).get("usage") or {}
-        gone = []
-        with self.core_lock:
-            if self.building.get(core.fingerprint) is core:
-                del self.building[core.fingerprint]
-            held = self.cores.get(core.fingerprint)
-            # A core made for an older stable context than the one in place is not used.
-            used = made_ok and not self.closed and (held is None or held.generation < core.generation)
-            if used:
-                self.cores[core.fingerprint] = core
-                if held is not None:
-                    gone.append(self._retire_locked(held.id))
-            else:
-                gone.append(core.id)
+        used, gone = self.saved.core_made(core, made_ok)
         self.log(
             "claude.core_ready" if made_ok else "claude.core_failed",
             core=core.fingerprint,
@@ -871,7 +662,7 @@ class ClaudeCLIPlanner(CloudLimit):
                 self.release_timer = None
             self.in_turn = True
             if custom is not None:
-                self.pool_key = (self.pool_key[0], False, custom)
+                self.pool_key = self.pool_key._replace(read_only=False, custom=custom)
             key = self.pool_key
             discard = [w for w in self.pool if not self._usable(w, key)]
             self.pool = [w for w in self.pool if self._usable(w, key)]
@@ -971,7 +762,7 @@ class ClaudeCLIPlanner(CloudLimit):
                 raise Cancelled()
             mode = self.mode_of(state)
             custom = custom_mode_of(state)
-            key = (mode, bool(read_only), custom)
+            key = Key(mode, bool(read_only), custom)
             worker, prewarmed = self._take(key)
             self._before_send(worker, state, cancel, request)
             self._claim(worker, request)
@@ -993,12 +784,11 @@ class ClaudeCLIPlanner(CloudLimit):
                 stable = stable_context(state)
                 history = [e for e in state.get("recent_interactions") or [] if isinstance(e, dict)]
                 thread = getattr(worker, "thread", None)
-                if thread and self.removed(thread, history):
+                if thread and removed(thread, history):
                     # The conversation's session holds an exchange that is gone: a fork of
                     # the core instead, with the history as data.
                     self._end(worker, kill=True)
-                    self._drop_thread(worker.core.fingerprint, thread["base"])
-                    worker, prewarmed, thread = self._worker(key, thread=False), False, None
+                    worker, prewarmed, thread = self._worker(key, drop=thread["base"]), False, None
                     self._claim(worker, request)
                 core = getattr(worker, "core", None)
                 covered = {tuple(k) for k in thread["covered"]} if thread else set()
@@ -1102,19 +892,8 @@ class ClaudeCLIPlanner(CloudLimit):
                     plan, extra = self._finish(plan, state, request)
                     session_id = event.get("session_id")
                     if core and session_id and session_id == getattr(worker, "session", None):
-                        held = covered | {exchange_key(e) for e in history if e.get("at") is not None}
-                        with self.core_lock:
-                            if not self.closed:
-                                self.pending[session_id] = {
-                                    "fingerprint": core.fingerprint,
-                                    "core": core.id,
-                                    "covered": sorted(held, key=repr),
-                                    "turns": (thread["turns"] if thread else 0) + 1,
-                                    "speech": plan.get("speech", ""),
-                                    "stable": stable,
-                                    "made": time.time(),
-                                }
-                        self._later(self.PENDING_S + 1, self._expire_pending)
+                        self.saved.answered(session_id, core, thread, history, plan.get("speech", ""), stable)
+                        self._later(self.saved.PENDING_S + 1, self._expire_pending)
                     return plan, {
                         **extra,
                         "gpt_first_token_ms": round(first, 2) if first is not None else None,
@@ -1146,7 +925,7 @@ class ClaudeCLIPlanner(CloudLimit):
             finally:
                 self._end(worker, kill=not finished)
                 # A skill conversation usually continues; anything else returns to plain.
-                self.pool_key = (mode, False, custom) if not read_only else (False, False, False)
+                self.pool_key = Key(mode, False, custom) if not read_only else Key()
 
     @staticmethod
     def _tool_started(block, tools, open_tools, counts, progress):
@@ -1176,12 +955,8 @@ class ClaudeCLIPlanner(CloudLimit):
         being answered deletes its own when its process exits."""
         self.closed = True
         self._release()
-        with self.core_lock:
-            kept = [c.id for c in self.cores.values()] + [t["base"] for t in self.threads.values()]
-            kept += list(self.pending) + [s for s in self.retired if s not in self.live]
-            self.cores, self.threads, self.pending = {}, {}, {}
-            self.retired = {s for s in self.retired if s in self.live}
-            timers, self.timers = list(self.timers), set()
+        kept = self.saved.close()
+        timers, self.timers = list(self.timers), set()
         for timer in timers:
             timer.cancel()
         self._forget(*kept)

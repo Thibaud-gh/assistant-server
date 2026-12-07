@@ -264,7 +264,7 @@ def as_heard(state):
 
 
 # What stays the same from one request to the next: kept in a core session the
-# planner's processes are forked from (claude_cli.Core), and left out of a turn
+# planner's processes are forked from (planner.sessions), and left out of a turn
 # while it is unchanged.
 STABLE_KEYS = ("user_profile", "long_term_memory", "saved_skills")
 # What saved_skills lists of every saved skill; the full entries (instructions, data,
@@ -277,7 +277,7 @@ def turn_input(text, state, read_only=False, known=None, history=None):
     known: the stable parts the planner already has (its core session): those that
     are unchanged are left out, those that changed are sent.
     history: the exchanges to send when the planner's session already holds the others
-    (claude_cli, a conversation's session): only those, and none when it holds all."""
+    (planner.sessions, a conversation's session): only those, and none when it holds all."""
     message = _turn_input(text, state, read_only)
     if history is not None:
         if history:
