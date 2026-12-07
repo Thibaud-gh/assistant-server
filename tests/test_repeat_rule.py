@@ -28,9 +28,7 @@ class RepeatRuleTests(unittest.TestCase):
             self.assertEqual(plan["speech"], "Tomorrow will be sunny and 18 degrees.", text)
             self.assertEqual(plan["actions"], [])
         # A question is asked again, and listened for again.
-        self.assertTrue(
-            repeat.direct_plan("Say that again", state("Want the live version?"))["follow_up"]
-        )
+        self.assertTrue(repeat.direct_plan("Say that again", state("Want the live version?"))["follow_up"])
 
     def test_the_whole_reply_and_its_voice_not_the_historys_400_characters(self):
         full = "Here is the recipe. " * 40

@@ -1,6 +1,6 @@
 """The end-of-speech and resume rules: the evidence arithmetic.
 
-One definition, shared by the live endpoint (`DesktopEndpoint`) and the offline
+One definition, shared by the live endpoint (`SpeechEndpoint`) and the offline
 benchmarks, so a study can never drift from what runs. Each rule merges the parts of
 its evidence that are present as a weighted mean (a missing part leaves the mean; it
 never counts as 0). A device's own detector is one part, `device`, whose weight is

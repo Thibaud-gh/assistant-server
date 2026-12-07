@@ -15,9 +15,7 @@ class ThanksRuleTests(unittest.TestCase):
         self.addCleanup(text_norm.set_wake_words, ())
 
     def test_a_whole_thanks_or_compliment_gets_a_short_warm_reply(self):
-        plan = thanks.direct_plan(
-            "Thank you, Computer, that was awesome!", choose=lambda options: options[0]
-        )
+        plan = thanks.direct_plan("Thank you, Computer, that was awesome!", choose=lambda options: options[0])
         self.assertEqual(
             plan,
             {"speech": "Anytime! That was fun.", "actions": [], "memory_updates": [], "follow_up": False},

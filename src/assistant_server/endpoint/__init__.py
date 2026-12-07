@@ -5,7 +5,7 @@ alone decides when the request is done and whether the person went on after a pa
 It decides from the audio and its own CPU models, plus, when the device has one, the
 device's own detector read as one score with one weight per device.
 
-- `DesktopEndpoint` (speech.py): one capture's end-of-speech proposals, resume and
+- `SpeechEndpoint` (speech.py): one capture's end-of-speech proposals, resume and
   voice checks, on its own thread.
 - `EndRules`, `ResumeRules` (rules.py): the evidence arithmetic both use, shared with
   the benchmarks. `ResumeSettings`: a per-install voice floor read from a file.
@@ -15,7 +15,7 @@ device's own detector read as one score with one weight per device.
 
 """
 
-from .speech import ASSISTANT_HEARD, ASSISTANT_VOICE, PLAYBACK_TAIL, RATE, DesktopEndpoint
+from .speech import ASSISTANT_HEARD, ASSISTANT_VOICE, PLAYBACK_TAIL, RATE, SpeechEndpoint
 from .device import Continuation, DeviceScore, ScoreStream
 from .rules import EndRules, ResumeRules, ResumeSettings
 
@@ -25,10 +25,10 @@ __all__ = [
     "PLAYBACK_TAIL",
     "RATE",
     "Continuation",
-    "DesktopEndpoint",
     "DeviceScore",
     "EndRules",
     "ResumeRules",
     "ResumeSettings",
     "ScoreStream",
+    "SpeechEndpoint",
 ]

@@ -130,7 +130,7 @@ Assistant(
   assistant = Assistant(rules=[*default_rules(), Dice()])
   ```
 
-- **Recogniser.** The default is `asr_compare.Comparison` with Qwen3-ASR on the GPU, plus
+- **Recogniser.** The default is `asr.recognisers.Recognisers` with Qwen3-ASR on the GPU, plus
   Nemotron when its model is downloaded. A `DeviceSession` uses `assistant.asr` unless it
   is given `asr=`.
 - **Voice.** The default is `tts.pocket.PocketVoice` (Pocket TTS on the CPU, the voice

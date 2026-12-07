@@ -24,7 +24,7 @@ Sample positions count 16 kHz samples since the start of the stream. `models` pr
 `vad_stream()` (whose `feed(int16)` returns `[(samples, probability)]` per 512-sample block),
 `end(int16) -> (probability, milliseconds)` and `speaker(int16) -> (unit embedding,
 milliseconds)`, as `turn_models.TurnModels` does; `turn` is a
-`..streaming_turn.StreamingTurn` (push(int16) -> [(samples, score)]).
+`streaming_turn.StreamingTurn` (push(int16) -> [(samples, score)]).
 
 Defaults were chosen on recorded requests from a device with hardware echo
 cancellation. On a device without it the assistant's own voice
@@ -236,7 +236,7 @@ class SpeechEnd:
     def share(self, audio):
         """Read the audio from another stream's buffer (the same sample clock) instead of
         feed(): then call turn_audio(pcm) with each chunk and block() per voice detector
-        block (DesktopEndpoint does, with its own buffer and detector)."""
+        block (SpeechEndpoint does, with its own buffer and detector)."""
         self.audio = audio
 
     def turn_audio(self, pcm):

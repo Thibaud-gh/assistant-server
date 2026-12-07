@@ -138,7 +138,7 @@ def slug(name):
 
 
 class Models:
-    """The pipeline's speaker model and speech detector (turn_models.TurnModels)."""
+    """The pipeline's speaker model and speech detector (endpoint.turn_models.TurnModels)."""
 
     def __init__(self, directory):
         from .endpoint.turn_models import TurnModels

@@ -5,7 +5,7 @@ import time
 import unittest
 
 import numpy as np
-from assistant_server.asr.recognisers import AudioTurn, Comparison, MAX_SAMPLES, MODELS
+from assistant_server.asr.recognisers import AudioTurn, Recognisers, MAX_SAMPLES, MODELS
 from assistant_server.gpu_handoff import HandoffCancelled
 
 OLD = "00112233-4455-4677-8899-aabbccddeeff"
@@ -26,7 +26,7 @@ class Model:
         return self.transcribe(audio)
 
 
-class TestComparison(Comparison):
+class TestRecognisers(Recognisers):
     @staticmethod
     def _native(turn, model, publish):
         audio, final = turn.snapshot(MAX_SAMPLES)
@@ -65,7 +65,7 @@ class ComparisonTests(unittest.TestCase):
             def park(self):
                 movements.append(("speech", "parked"))
 
-        service = TestComparison({name: Movable(name) for name in MODELS})
+        service = TestRecognisers({name: Movable(name) for name in MODELS})
         service.set_speech_backend(Backend())
         rows = []
 
@@ -140,7 +140,7 @@ class ComparisonTests(unittest.TestCase):
             def park(self):
                 moves.append(("speech", "parked"))
 
-        service = TestComparison({name: SlowMovable(name) for name in MODELS})
+        service = TestRecognisers({name: SlowMovable(name) for name in MODELS})
         service.set_speech_backend(Backend())
         first = service.begin(OLD, lambda row: None, lambda owner: None)
         first.feed(np.zeros(16000, dtype=np.int16))
@@ -184,7 +184,7 @@ class ComparisonTests(unittest.TestCase):
         rows = []
         done = threading.Event()
         completions = []
-        service = TestComparison({n: Model(n, n == "nemotron") for n in MODELS})
+        service = TestRecognisers({n: Model(n, n == "nemotron") for n in MODELS})
         turn = service.begin(OLD, rows.append, lambda owner: (completions.append(owner), done.set()))
         turn.feed(np.zeros(320, dtype=np.int16))
         turn.finish()
@@ -198,7 +198,7 @@ class ComparisonTests(unittest.TestCase):
     def test_streaming_words_carry_their_stream_position_through_the_live_wrapper(self):
         # The live wrapper once did not accept audio_samples, so the second
         # recogniser failed at its first word in every turn (no word evidence, no second hearing).
-        class Streaming(TestComparison):
+        class Streaming(TestRecognisers):
             @staticmethod
             def _native(turn, model, publish):
                 audio, final = turn.snapshot(MAX_SAMPLES)
@@ -235,7 +235,7 @@ class ComparisonTests(unittest.TestCase):
         rows = []
         done = threading.Event()
         completed = []
-        service = TestComparison({n: Slow(n) if n == "qwen" else Model(n) for n in MODELS})
+        service = TestRecognisers({n: Slow(n) if n == "qwen" else Model(n) for n in MODELS})
         first = service.begin(OLD, rows.append, lambda owner: completed.append(owner))
         first.feed(np.zeros(16000, dtype=np.int16))
         self.assertTrue(entered.wait(1))

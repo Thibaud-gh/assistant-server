@@ -1,4 +1,4 @@
-"""Wake-gated three-model ASR comparison; optional recording belongs to the host."""
+"""The recognisers one session feeds a capture to (`Recognisers`); optional recording belongs to the host."""
 
 from __future__ import annotations
 import threading
@@ -138,7 +138,7 @@ class AudioTurn:
             return audio
 
 
-class Comparison:
+class Recognisers:
     """One bounded live turn, three workers. Superseded work never publishes."""
 
     def __init__(self, models, log=lambda *a, **kw: None, primary="qwen"):
@@ -281,7 +281,7 @@ class Comparison:
             def prepare():
                 try:
                     # Joining and GPU transfers happen off the socket reader
-                    # and outside Comparison.lock. Audio can already be fed.
+                    # and outside Recognisers.lock. Audio can already be fed.
                     for thread in previous:
                         thread.join()
                     with self.gpu.asr_lease(generation, turn.cancelled):
@@ -360,12 +360,12 @@ class Comparison:
             index += 1
             if final:
                 if name == primary:
-                    turn.final_extra = Comparison._hypotheses(turn, model, audio, previous)
+                    turn.final_extra = Recognisers._hypotheses(turn, model, audio, previous)
                 return previous
             metrics = {"compute_ms": result["total_ms"]} if "total_ms" in result else {}
             if name == primary:
                 if turn.wants_hypotheses(count):
-                    metrics.update(Comparison._hypotheses(turn, model, audio, previous))
+                    metrics.update(Recognisers._hypotheses(turn, model, audio, previous))
                 publish(previous, endpoint_revision=revision, audio_samples=count, **metrics)
             else:
                 publish(previous, **metrics)

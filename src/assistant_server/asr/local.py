@@ -175,7 +175,7 @@ class LocalASR:
         )
 
     def move_to(self, device):
-        """Move an idle adapter only; Comparison's GPU lease excludes inference.
+        """Move an idle adapter only; the Recognisers' GPU lease excludes inference.
 
         Streaming attention/conv caches belong to generate()'s local model_kwargs,
         not the adapter. Worker joins discard those before a model can move.

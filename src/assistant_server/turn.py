@@ -1379,7 +1379,7 @@ class AssistantTurn:
         return None
 
     def cross_talk(self):
-        """A capture without the wake word whose voice changed person (DesktopEndpoint.cross_talk)."""
+        """A capture without the wake word whose voice changed person (SpeechEndpoint.cross_talk)."""
         if self.capture_source not in ("followup", "bargein"):
             return False
         check = getattr(self.session, "cross_talk", None)

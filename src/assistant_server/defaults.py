@@ -61,7 +61,7 @@ def recogniser_names(config=None):
 
 
 def recogniser(config=None, log=None):
-    """The shared recogniser (asr_compare.Comparison) on the GPU."""
+    """The shared recogniser (asr.recognisers.Recognisers) on the GPU."""
     config = config or current()
     try:
         import torch
@@ -78,9 +78,9 @@ def recogniser(config=None, log=None):
     names = recogniser_names(config)
     for name in names:
         models.require(name, config, hash_files=False)
-    from .asr.recognisers import Comparison
+    from .asr.recognisers import Recognisers
 
-    return Comparison.load(log or (lambda *a, **kw: None), names=names, model_root=config.asr_models)
+    return Recognisers.load(log or (lambda *a, **kw: None), names=names, model_root=config.asr_models)
 
 
 # The voice.
