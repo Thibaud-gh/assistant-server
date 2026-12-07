@@ -25,13 +25,18 @@ class Config:
 
     @property
     def turn_models(self):
-        """Pinned CPU models: VAD, end of turn, speaker embedding (turn_model_assets)."""
+        """Pinned CPU models: VAD, end of turn, speaker embedding (assistant_server.models)."""
         return self.data / "desktop-endpoint/models"
 
     @property
     def streaming_turn(self):
         """The optional streaming end-of-turn model (streaming_turn)."""
         return self.turn_models / "streaming-turn"
+
+    @property
+    def tts_models(self):
+        """The CPU voice's model and voices (tts.pocket)."""
+        return self.data / "tts/models"
 
     @property
     def ten_vad(self):

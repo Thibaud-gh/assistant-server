@@ -1,34 +1,17 @@
-"""The shared assistant: rules, planner, voice, memory, skills, and the history.
+"""The shared assistant: rules, planner, recogniser, voice, memory, skills, and the history.
 
-One `Assistant` per install. A DeviceSession (assistant_server.session) asks it for a
-turn when listening starts (`begin(session, turn_id)`); the turn hears, plans, carries
-out and speaks (assistant_server.turn).
+One `Assistant` per install. Built with no arguments, everything comes from defaults and
+the data folder (assistant_server.config):
 
-    from assistant_server import config
-    from assistant_server.assistant import Assistant
-    from assistant_server.planner.claude_cli import ClaudeCLIPlanner
-    from assistant_server.rules import QuickRules
+    from assistant_server import Assistant
 
-    assistant = Assistant.from_config(
-        config.current(), QuickRules(ClaudeCLIPlanner(...)), tts=my_voice, rules=my_rules
-    )
-    session = DeviceSession(device, log, assistant=assistant, asr=recogniser, endpoint=...)
+    assistant = Assistant()
 
-What it is given:
-
-- planner: `ask(text, state, cancel, progress=, effort=, timeout=) -> (plan, metrics)`, with
-  the optional hooks `listening(custom=)`, `idle()`, `committed(session=, at=, speech=)`,
-  `invalidate()`, `fixed_tool_route(text, state)` and `close()` (ClaudeCLIPlanner has them;
-  QuickRules puts the clock, thanks and "say that again" rules in front of one).
-- tts: `chunks(text, cancel, **options)` yielding int16 audio at 16 kHz (assistant_server.tts).
-- rules: `classify(text, state) -> Decision` for device commands (assistant_server.rules), or
-  None: every request goes to the planner.
-- memory: a MemoryLists (assistant_server.memory.lists), or None; custom_skills: a
-  CustomSkillStore (assistant_server.skills.store; an empty one in memory by default).
-
-An integration adds its own features by subclassing and overriding the hooks below
-(its screens, its own action sets, a journal, its wording); each default is what an
-assistant without that feature does.
+A DeviceSession (assistant_server.session) asks it for a turn when listening starts
+(`begin(session, turn_id)`); the turn hears, plans, carries out and speaks
+(assistant_server.turn). An integration adds its own features by subclassing and
+overriding the hooks below (its screens, its own action sets, a journal, its wording);
+each default is what an assistant without that feature does.
 """
 
 from __future__ import annotations
@@ -37,8 +20,12 @@ from collections import deque
 import threading
 import time
 
+from . import defaults
+from .config import current
 from .judges import resume as resume_rules
 from .memory.lists import RECENT_INTERACTION_LIMIT
+from .planner.contract import Cancelled, CloudUnavailable
+from .rules import Decision, default_rules, first_answer_rule, unavailable_reply
 from .turn import CARRY_MAX_AGE_S, AssistantTurn, Lane, SpeculativeTurn
 
 # A name said or answered this recently is in use: the recogniser favours it more.
@@ -52,14 +39,43 @@ def recent_words(entry):
 
 
 class Assistant:
-    """The shared assistant: the rules, the planner, the voice, the memory and the skill
-    store, and the history of exchanges. One per install; each device connection's turns
-    are made by `begin(session, owner)`. See the module docstring."""
+    """The shared assistant. Every argument is optional; what is not given is built from
+    the data folder the first time it is used, so `Assistant()` itself is cheap.
+
+    planner: answers what the rules do not: `ask(text, state, cancel, progress=, effort=,
+        timeout=) -> (plan, metrics)`, with the optional hooks `listening(custom=)`,
+        `idle()`, `committed(session=, at=, speech=)`, `invalidate()` and `close()`.
+        Default: the Claude CLI planner (planner.claude_cli.ClaudeCLIPlanner: Sonnet, on
+        the `claude` command's own sign-in).
+    rules: one list of rules tried before the planner (assistant_server.rules): answer
+        rules (`Rule`) and command rules (`classify(text, state) -> Decision`). Default:
+        `default_rules()`: thanks, "say that again" and the time. `[]`: every request goes
+        to the planner.
+    asr: the recogniser the device sessions share: `begin(turn, publish, complete)` returns
+        the turn's audio sink (asr_compare.Comparison). Default: the Qwen recogniser on the
+        GPU, with the streaming second hearing when its model is downloaded.
+    tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
+        audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice).
+    memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
+        folder. False: none.
+    skills: the saved skills (skills.store.CustomSkillStore; `assistant.custom_skills`).
+        Default: in the data folder.
+    config: the data folder (config.Config). Default: `config.current()`.
+    log: `log(event, **fields)` for the pipeline's events. Default: none.
+
+    When a default cannot be built (a model not downloaded, the `claude` command missing,
+    no GPU), the error says what to run.
+    """
 
     # The route of a plan the planner made, as the history the planner reads back names it.
     planner_route = "planner"
-    # Plans these planners give come from rules: committed at once, like device commands.
-    rule_planners = frozenset({"clock.now", "chat.thanks", "chat.repeat"})
+    # The rules' name in the planner's metrics ("<name>-to-<planner>") and the log.
+    rules_name = "rules"
+    # A request whose state carries one of these is the planner's, not an answer rule's
+    # (an unsure hearing: a rule would act on the top guess alone).
+    hold_rules = ("asr_alternatives",)
+    # While these are set, a planner's tool call is not announced ("Let me check.").
+    quiet_tools = ("_custom_skill_request",)
     # Actions that are harmless or trivially repeated: carried out at once with an early
     # answer. Every other action waits until the request has settled (turn.SETTLE_S).
     immediate_actions = frozenset()
@@ -88,34 +104,36 @@ class Assistant:
 
     def __init__(
         self,
-        planner,
-        tts,
+        planner=None,
         rules=None,
-        *,
-        log=None,
+        asr=None,
+        tts=None,
         memory=None,
-        custom_skills=None,
-        primary_asr="qwen",
-        asr_models=("qwen",),
+        skills=None,
+        config=None,
+        log=None,
     ):
-        """primary_asr: the recogniser whose transcripts are planned ("qwen" can also be
-        asked to confirm the words up to an end of speech); asr_models: every recogniser
-        the session runs (with two, the second hearing is weighed)."""
-        self.rules = rules
-        self.planner = planner
-        self.tts = tts
+        self.config = config or current()
         self.log = log or (lambda *a, **kw: None)
-        self.label = getattr(planner, "label", None) or "Planner"
-        self.primary_asr = primary_asr
-        self.asr_models = tuple(asr_models)
-        self.memory = memory
-        self.history = deque(memory.load_recent() if memory else [], maxlen=RECENT_INTERACTION_LIMIT)
+        self.rules = default_rules() if rules is None else list(rules)
+        self._planner = planner
+        self._asr = asr
+        self._own_asr = False
+        self._tts = tts
+        self._memory = memory
+        self._custom_skills = skills
+        self._label = None
+        self._primary_asr = None
+        self._asr_models = None
+        # Given memory: its recent exchanges now; the default memory's on first use.
+        self._history = (
+            deque(memory.load_recent() if memory else [], maxlen=RECENT_INTERACTION_LIMIT)
+            if memory is not None
+            else None
+        )
         self.history_lock = threading.Lock()
         # The last two replies as planned, in full (AssistantTurn.own_echo repeats one).
         self.said = []
-        from .skills.store import CustomSkillStore
-
-        self.custom_skills = custom_skills or CustomSkillStore()
         # Callbacks that observe the turns (observe).
         self.observers = []
         # A request cut short by more speech or by the wake word said again;
@@ -123,22 +141,183 @@ class Assistant:
         self.unfinished = None
         self.unfinished_lock = threading.Lock()
 
-    @classmethod
-    def from_config(cls, settings, planner, tts, rules=None, **options):
-        """An assistant whose memories and saved skills live in the data folder of `settings`
-        (assistant_server.config.Config; the folders are created when missing)."""
-        from .memory.lists import MemoryLists
-        from .skills.store import CustomSkillStore
+    # The parts, built from the data folder on first use when not given.
 
-        settings.memory.mkdir(parents=True, exist_ok=True)
-        return cls(
-            planner,
-            tts,
-            rules,
-            memory=MemoryLists(settings.memory),
-            custom_skills=CustomSkillStore(settings.custom_skills),
-            **options,
+    @property
+    def planner(self):
+        if self._planner is None:
+            self._planner = defaults.planner(self.config, self.log)
+        return self._planner
+
+    @planner.setter
+    def planner(self, value):
+        self._planner = value
+
+    @property
+    def asr(self):
+        if self._asr is None:
+            self._asr = defaults.recogniser(self.config, self.log)
+            self._own_asr = True
+        return self._asr
+
+    @property
+    def tts(self):
+        if self._tts is None:
+            self._tts = defaults.voice(self.config, self.log)
+        return self._tts
+
+    @tts.setter
+    def tts(self, value):
+        self._tts = value
+
+    @property
+    def memory(self):
+        if self._memory is None:
+            self._memory = defaults.memory(self.config)
+        return self._memory or None
+
+    @memory.setter
+    def memory(self, value):
+        self._memory = value
+
+    @property
+    def history(self):
+        if self._history is None:
+            memory = self.memory
+            self._history = deque(memory.load_recent() if memory else [], maxlen=RECENT_INTERACTION_LIMIT)
+        return self._history
+
+    @property
+    def custom_skills(self):
+        if self._custom_skills is None:
+            self._custom_skills = defaults.skills(self.config)
+        return self._custom_skills
+
+    @custom_skills.setter
+    def custom_skills(self, value):
+        self._custom_skills = value
+
+    @property
+    def label(self):
+        """The planner's name in the progress labels."""
+        return self._label or getattr(self.planner, "label", None) or "Planner"
+
+    @label.setter
+    def label(self, value):
+        self._label = value
+
+    @property
+    def asr_models(self):
+        """Every recogniser the sessions run (with two, the second hearing is weighed)."""
+        if self._asr_models is not None:
+            return self._asr_models
+        if self._asr is None:
+            return defaults.recogniser_names(self.config)
+        return tuple(getattr(self._asr, "models", None) or ("qwen",))
+
+    @asr_models.setter
+    def asr_models(self, value):
+        self._asr_models = tuple(value)
+
+    @property
+    def primary_asr(self):
+        """The recogniser whose transcripts are planned ("qwen" can also be asked to confirm
+        the words up to an end of speech)."""
+        if self._primary_asr is not None:
+            return self._primary_asr
+        return getattr(self._asr, "primary", None) or self.asr_models[0]
+
+    @primary_asr.setter
+    def primary_asr(self, value):
+        self._primary_asr = value
+
+    # The rules, then the planner.
+
+    @property
+    def rule_planners(self):
+        """Plans these planners give come from rules: committed at once, like device commands."""
+        return frozenset(name for rule in self.rules for name in getattr(rule, "planners", ()))
+
+    @property
+    def command_rules(self):
+        return [rule for rule in self.rules if callable(getattr(rule, "classify", None))]
+
+    def answer_rule(self, text, state):
+        """The answer rule that answers this request, or None for the planner."""
+        return first_answer_rule(self.rules, text, state, self.hold_rules)
+
+    def rule_route(self, text, state):
+        """The name of the answer rule that answers this request ("clock"), or None."""
+        rule = self.answer_rule(text, state)
+        return rule.name if rule is not None else None
+
+    def ask(self, text, state, cancel=None, progress=lambda *a, **kw: None, timeout=50, effort=None):
+        """The plan for a request no command rule took: an answer rule's, else the planner's.
+        Returns (plan, metrics); the turn validates the plan."""
+        cancel = cancel or threading.Event()
+        if cancel.is_set():
+            raise Cancelled()
+        started = time.perf_counter()
+        rule = self.answer_rule(text, state)
+        if rule is not None:
+            answer = rule.answer(text, state, cancel, progress)
+            if answer is not None:
+                plan, metrics = answer
+                if "gpt_total_ms" not in metrics:
+                    metrics = {**metrics, "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2)}
+                return plan, metrics
+        planner = self.planner
+        label = getattr(planner, "label", "Cloud")
+        unavailable = getattr(planner, "cloud_unavailable_error", None)
+        down = unavailable() if callable(unavailable) else None
+        if isinstance(down, CloudUnavailable):
+            return self._unavailable(down, started)
+        acknowledged = []
+
+        def planner_progress(event, **values):
+            # A lookup or a screen being drawn takes seconds: say so once. Plain
+            # answers arrive in about two seconds and need no acknowledgement.
+            if (
+                event == "gpt.tool"
+                and values.get("state") == "active"
+                and not acknowledged
+                and not any(state.get(key) for key in self.quiet_tools)
+            ):
+                acknowledged.append(True)
+                progress("gpt.commentary", text="Let me check.")
+            progress(event, **{**values, "planner_label": label})
+
+        if state.get("_custom_skill_request"):
+            from .skills.store import building_request
+
+            if building_request(text, state):
+                progress("gpt.commentary", text="One moment, I'm working on the screen.")
+        try:
+            plan, timing = planner.ask(
+                text, dict(state), cancel, progress=planner_progress, timeout=timeout, effort=None
+            )
+        except CloudUnavailable as error:
+            return self._unavailable(error, started)
+        return plan, {
+            **timing,
+            "planner": self.rules_name + "-to-" + label.lower(),
+            "fallback_model": getattr(planner, "model", None),
+            "fallback_label": label,
+            "fallback_effort": getattr(planner, "effort", None),
+            "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2),
+        }
+
+    def _unavailable(self, error, started):
+        self.log(
+            self.rules_name + ".cloud_unavailable",
+            reason=getattr(error, "reason", None),
+            retry_at=getattr(error, "retry_at", None),
         )
+        return unavailable_reply(error, self.validate_plan), {
+            "planner": self.rules_name + ".cloud_unavailable",
+            "cloud_retry_at": getattr(error, "retry_at", None),
+            "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2),
+        }
 
     def observe(self, callback):
         """Call `callback(event)` for every event of every turn: a dict with "event" (its
@@ -306,9 +485,11 @@ class Assistant:
         return AssistantTurn(self, session, owner)
 
     def close(self):
-        self.planner.close()
-        if callable(getattr(self.tts, "close", None)):
-            self.tts.close()
+        """Close the planner and the voice, and the recogniser if it was built here."""
+        parts = [self._planner, self._tts] + ([self._asr] if self._own_asr else [])
+        for part in parts:
+            if callable(getattr(part, "close", None)):
+                part.close()
 
     # Hooks: who is speaking.
 
@@ -348,25 +529,28 @@ class Assistant:
         return Lane()
 
     def classify(self, text, state):
-        """The rules' decision on a request (a device command said in full), or no decision
-        without rules."""
-        if self.rules is None:
-            from .rules import Decision
-
-            return Decision()
-        return self.rules.classify(text, state)
+        """The command rules' decision on a request (a device command said in full): the
+        first with actions, else no decision."""
+        decision = None
+        for rule in self.command_rules:
+            decision = rule.classify(text, state)
+            if decision.actions:
+                return decision
+        return decision or Decision()
 
     def lone_stop_actions(self, text, state):
         """(actions, busy) for a lone "stop": the device actions it takes and whether
         something it stops is going on (a sound playing, a timer ringing). None when the
-        request is anything else. Default: the rules' `stop(text, state)`, if they have one."""
-        stop = getattr(self.rules, "stop", None)
-        return stop(text, state) if callable(stop) else None
+        request is anything else. Default: the first command rule's `stop(text, state)`."""
+        stop = next((r.stop for r in self.command_rules if callable(getattr(r, "stop", None))), None)
+        return stop(text, state) if stop else None
 
     def only_stop(self, text):
         """True when the words are nothing but "stop" (said again for emphasis)."""
-        check = getattr(self.rules, "only_stop", None)
-        return bool(callable(check) and check(text))
+        check = next(
+            (r.only_stop for r in self.command_rules if callable(getattr(r, "only_stop", None))), None
+        )
+        return bool(check and check(text))
 
     def rule_reply(self, actions, state):
         """The short spoken confirmation of a device command the rules carried out."""
@@ -385,7 +569,7 @@ class Assistant:
         summary line), or None for the planner's own label."""
         if summary:
             return None
-        return {"clock.now": "Clock", "chat.thanks": "Thanks", "chat.repeat": "Repeat"}.get(planner)
+        return next((rule.label for rule in self.rules if planner in getattr(rule, "planners", ())), None)
 
     # Hooks: the plan.
 

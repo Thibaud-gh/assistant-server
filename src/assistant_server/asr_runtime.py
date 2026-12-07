@@ -149,8 +149,9 @@ class LocalASR:
         self.directory = Path(model_root) / name
         self.cache_reclaims = 0
         self.compact_cache = compact_cache
-        if not (self.directory / "download-manifest.json").is_file():
-            raise RuntimeError("No downloaded model in %s (download-manifest.json)" % self.directory)
+        from .models import require
+
+        require(name, folder=self.directory, hash_files=False)
         torch.cuda.synchronize()
         started = time.perf_counter()
         self.processor = AutoProcessor.from_pretrained(

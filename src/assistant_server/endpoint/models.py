@@ -10,7 +10,7 @@
   gets a fresh stream with its own state (`turn_stream()`).
 
 The models are not bundled: a missing or mismatched file raises when they are first loaded
-(`python -m assistant_server.streaming_turn` and the turn models' download fetch them).
+(`python -m assistant_server.models download` fetches them).
 """
 
 import threading

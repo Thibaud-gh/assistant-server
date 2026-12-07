@@ -7,49 +7,23 @@ steps of 16 kHz audio and return eight 20 ms frames of end-of-turn, interruption
 voice-activity scores. Used mono, without a playback signal (the model card's mono
 readout). It runs continuously: about 0.4 s of one CPU core per second of audio.
 
-Not bundled: `download()` fetches the pinned files into the data folder
-(Config.streaming_turn), and the loader checks their sizes and SHA-256.
+Not bundled: `python -m assistant_server.models download` fetches the pinned files into the
+data folder (Config.streaming_turn), and the loader checks their sizes and SHA-256.
 """
 
 import copy
-import hashlib
 import json
-from pathlib import Path
 
 import numpy as np
 
 from .config import current
 
-REVISION = "8c4e53f0c70da7d9127b2180e3ac30bde5e9b7c5"
-REPOSITORY = "strangelab/streaming-turn-detection-onnx"
-ASSETS = {
-    "encode.onnx": (21244293, "00af7d95990c88f343c2bc2144cc75faf867e27e50e898636e85671538a73df6"),
-    "decide.onnx": (298981, "cbe6bfd3edd7cc009f425767ee0d74036043fe32de795a5252928eaa6d682ee6"),
-    "frontend.npz": (2189, "9064ebf4552e0ba20bb6d0ea709217e9c3f1c4a232e3da8492b301512a05010b"),
-    "config.json": (634, "533c3e86fcfd87491675c64f91acac0ab7ac3e856256d833ae41e985db9c5586"),
-}
-LICENSE = "Apache-2.0"
-
 
 def verify(directory):
-    """The pinned files' paths, after checking their sizes and hashes."""
-    directory = Path(directory)
-    for name, (size, digest) in ASSETS.items():
-        data = (directory / name).read_bytes()
-        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError("Streaming turn model file mismatch: " + name)
-    return directory
+    """The model's folder, after checking its pinned files (assistant_server.models)."""
+    from .models import require
 
-
-def download(directory=None):
-    """Fetch the pinned files from their publisher (huggingface_hub)."""
-    from huggingface_hub import hf_hub_download
-
-    directory = Path(directory or current().streaming_turn)
-    directory.mkdir(parents=True, exist_ok=True)
-    for name in list(ASSETS) + ["LICENSE", "NOTICE"]:
-        hf_hub_download(REPOSITORY, name, revision=REVISION, local_dir=directory)
-    return verify(directory)
+    return require("streaming-turn", folder=directory)
 
 
 class StreamingTurn:

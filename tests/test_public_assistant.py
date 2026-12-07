@@ -1,8 +1,8 @@
 """The public Assistant end to end, with only the public package and stand-in models.
 
 A stranger's setup: assistant_server.Assistant built from a data folder, a stand-in
-planner behind the public quick rules (QuickRules: the clock answers "What time is
-it?" with no model), a stand-in voice, and the reference device (LocalDevice) on a
+planner behind the built-in rules (the clock answers "What time is it?" with no
+model), a stand-in voice, and the reference device (LocalDevice) on a
 DeviceSession with the scripted recogniser and end-of-speech detector of
 assistant_server.testing. A button press, a rule's answer, a question for the planner in
 the window after that reply (no button), and the planner's own question answered
@@ -17,7 +17,7 @@ import unittest
 from assistant_server import Assistant, DeviceSession, Trigger
 from assistant_server.config import Config
 from assistant_server.devices import LocalDevice
-from assistant_server.rules import QuickRules
+from assistant_server.rules import default_rules
 from assistant_server.tts import TTS
 from assistant_server.testing import (
     QUIET,
@@ -52,8 +52,12 @@ class PublicAssistantTests(unittest.TestCase):
             elif event == "assistant.timeline":
                 self.timelines.append([row["event"] for row in fields["events"]])
 
-        self.assistant = Assistant.from_config(
-            Config(Path(folder.name)), QuickRules(self.planner), self.voice, Commands(), log=log
+        self.assistant = Assistant(
+            planner=self.planner,
+            rules=[Commands(), *default_rules()],
+            tts=self.voice,
+            config=Config(Path(folder.name)),
+            log=log,
         )
         Endpoint.made = []
         self.speaker = Speaker()
@@ -76,7 +80,7 @@ class PublicAssistantTests(unittest.TestCase):
 
     def test_the_stand_ins_are_what_the_assistant_needs(self):
         self.assertIsInstance(self.voice, TTS)
-        self.assertEqual(self.assistant.planner.fixed_tool_route("What time is it?", {}), "clock")
+        self.assertEqual(self.assistant.rule_route("What time is it?", {}), "clock")
 
     def test_a_rule_answer_then_a_question_for_the_planner_and_its_follow_up(self):
         device = self.device

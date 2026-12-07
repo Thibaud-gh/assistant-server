@@ -176,7 +176,10 @@ class Comparison:
         names=MODELS,
         primary="qwen",
         compact_cache=False,
+        model_root=None,
     ):
+        """Load the recognisers `names` from `model_root` (default: the data folder's
+        Config.asr_models) and warm them up."""
         from .asr_runtime import LocalASR
 
         models = {}
@@ -185,6 +188,8 @@ class Comparison:
             extra = {}
             if compact_cache:
                 extra["compact_cache"] = True
+            if model_root is not None:
+                extra["model_root"] = model_root
             models[name] = LocalASR(name, **extra)
             # No mic/recording: warm shape/kernel paths with in-memory silence.
             models[name].transcribe(np.zeros(RATE, dtype=np.float32))
