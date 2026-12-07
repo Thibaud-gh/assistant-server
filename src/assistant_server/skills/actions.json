@@ -359,7 +359,7 @@
        {
         "type": "string",
         "minLength": 20,
-        "maxLength": 16000
+        "maxLength": 24000
        },
        {
         "type": "null"
