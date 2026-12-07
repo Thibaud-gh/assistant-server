@@ -30,7 +30,8 @@ def main(argv=None):
     from .devices.local import LocalDevice
 
     device = lambda value: int(value) if value is not None and value.isdigit() else value  # noqa: E731
-    LocalDevice(Assistant(), input=device(args.input), output=device(args.output)).run()
+    # prepare(): the models load before the first request, and a missing one says so now.
+    LocalDevice(Assistant().prepare(), input=device(args.input), output=device(args.output)).run()
     return 0
 
 

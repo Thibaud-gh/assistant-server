@@ -118,7 +118,7 @@ def main(argv=None):
         else:
             from ...assistant import Assistant
 
-            assistant = Assistant()
+            assistant = Assistant().prepare()
         run_local(assistant, args)
     except AudioUnavailable as error:
         print(f"audio unavailable: {error}", file=sys.stderr)
