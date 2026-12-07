@@ -5,7 +5,7 @@ import time
 import unittest
 
 from assistant_server import repeat_rule, text_norm, thanks_rule
-from assistant_server.skills.store import empty_gallery
+from assistant_server.skills.pictures import empty_gallery
 
 
 class ThanksRuleTests(unittest.TestCase):

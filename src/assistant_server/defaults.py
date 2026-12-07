@@ -107,9 +107,9 @@ def memory(config=None):
 
 def skills(config=None):
     """The saved skills in the data folder."""
-    from .skills.store import CustomSkillStore
+    from .skills.store import SkillStore
 
-    return CustomSkillStore((config or current()).custom_skills)
+    return SkillStore((config or current()).custom_skills)
 
 
 # The data folder.

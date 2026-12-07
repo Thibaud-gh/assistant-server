@@ -43,6 +43,7 @@ class DeviceSession:
     | `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it |
     | `device_score_weight=` | 0.0 | weight of the device's end-of-speech score (`session.device_score`) |
     | `screen=` | None | a callable that shows the assistant's pages; taps come back with `session.tap` |
+    | `page_libraries=` | None | scripts the device serves to those pages (three.js, say): pages may load them |
     | `actions=` / `perform=` | None | the device's own actions (JSON schemas) and what carries one out |
     | `state=` | None | a callable giving the device's state (a dict) to the rules and the planner |
     | `on_event=` | None | a callable given observation events (state, transcripts, plan, reply) |
@@ -72,6 +73,7 @@ class DeviceSession:
         resume=None,
         device_score_weight=0.0,
         screen=None,
+        page_libraries=None,
         actions=None,
         perform=None,
         state=None,
@@ -116,6 +118,13 @@ class DeviceSession:
         a dict with "status" and, while open, the page's html and data. Touches on it come
         back with `session.tap(name, data)`, its close button with `session.close_screen()`.
         Without it nothing is drawn.
+
+        `page_libraries`: the scripts the device serves to the pages `screen` shows, each
+        a skills.pages.PageLibrary(name, url, note) or a dict with those keys:
+        `page_libraries=[PageLibrary("three.js", "https://my.device/three.min.js", "A skill
+        screen can draw in 3D: ...")]`. A page may then load one with exactly
+        <script src="URL"></script> (nothing else external), and the planner reads its
+        note on a skill turn. Without it a page loads no external script.
 
         `actions`: what the device can do besides speaking, as JSON action declarations
         ([{"name", "description", "arguments_schema"}], or the path of a JSON file with
@@ -206,6 +215,12 @@ class DeviceSession:
         if screen is not None:
             # The assistant's turns draw only on a session that has this.
             self.engine.skill_update = self._skill_update
+        if page_libraries:
+            from ..skills.pages import declare_libraries
+
+            declare_libraries(*page_libraries)
+            # The turn adds the libraries' notes to a skill turn on a session marked so.
+            self.engine.three_js = True
         observe = getattr(assistant, "observe", None)
         self._observer = observe(self._observed) if callable(observe) and on_event is not None else None
         self._threads = [

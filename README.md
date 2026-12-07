@@ -136,7 +136,9 @@ Assistant(
 - **Voice.** The default is `tts.pocket.PocketVoice` (Pocket TTS on the CPU, the voice
   "alba"). Any object with `chunks` will do (`assistant_server.tts.TTS`).
 - **Stores.** Memories (`memory.lists.MemoryLists`) and saved skills
-  (`skills.store.CustomSkillStore`) live in the data folder.
+  (`skills.store.SkillStore`) live in the data folder. The pages the skills are drawn in
+  are `skills.pages` (and `skills.pictures` for pictures and the gallery); a device that
+  serves a script library to them declares it (`page_libraries=`, docs/devices.md).
 
 When a default cannot be built, the error says what to run: a model to download, the
 `claude` command to install or sign in, or no GPU (then pass `asr=`).
@@ -204,7 +206,7 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 
 - **The API is not stable.** `DeviceSession`'s options, the `TurnEngine` adapter protocol,
   the `Assistant` hooks and the data folder's layout will change; some names still carry
-  their history (`CustomSkillStore`, `window.Echo` in skill pages, the folder names above).
+  their history (`window.Echo` in skill pages, the folder names above).
 - **Only the Claude CLI planner** is included; it needs a signed-in `claude` command.
 - **The default recogniser needs an NVIDIA GPU.** There is no CPU recogniser.
 - **One CPU voice** (Pocket TTS), English.
