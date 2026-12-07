@@ -1,4 +1,5 @@
-"""The planner's saved sessions and its process pool (assistant_server.planner.claude_cli).
+"""The planner's saved sessions and its process pool, through the planner with stand-in
+processes (assistant_server.planner.claude_cli; the decisions alone: test_saved_sessions).
 
 Every process is a fork that saves its own session, so that the next request can fork from
 it when its answer is used. Each session the planner no longer needs is deleted: unused pool
@@ -16,8 +17,9 @@ import unittest
 from unittest import mock
 
 
-from assistant_server.planner import claude_cli
-from assistant_server.planner.claude_cli import ClaudeCLIPlanner, exchange_key
+from assistant_server.planner import claude_cli, sessions
+from assistant_server.planner.claude_cli import ClaudeCLIPlanner
+from assistant_server.planner.sessions import exchange_key
 
 SESSIONS = None
 STARTED = []
@@ -94,15 +96,13 @@ class SessionTests(unittest.TestCase):
         self.planner._end(worker)
         self.planner._refresh_core(worker.command, stable or {"user_profile": {"memories": {}}})
         self.wait_core()
-        return self.planner.cores[claude_cli.core_fingerprint(worker.command)]
+        return self.planner.cores[sessions.core_fingerprint(worker.command)]
 
     def answer(self, worker, speech="Hi!", history=()):
         """What _ask records when a request's answer comes back."""
-        core = worker.core
-        self.planner.pending[worker.session] = {
-            "fingerprint": core.fingerprint, "core": core.id, "turns": 1, "speech": speech,
-            "covered": [exchange_key(e) for e in history], "stable": core.stable, "made": time.time(),
-        }  # fmt: skip
+        self.planner.saved.answered(
+            worker.session, worker.core, None, list(history), speech, worker.core.stable
+        )
 
     # ---- what is deleted ---------------------------------------------------------------
     def test_a_fork_saves_under_an_id_chosen_by_the_planner(self):
@@ -120,7 +120,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len(pool), 2)
         self.planner._release()
         self.assertEqual(self.saved(), [core.id])
-        self.assertEqual(self.planner.readers, {})
+        self.assertEqual(self.planner.saved.readers, {})
 
     def test_a_process_that_failed_leaves_no_session(self):
         core = self.core()
@@ -134,7 +134,7 @@ class SessionTests(unittest.TestCase):
         self.answer(worker)
         self.planner._end(worker)
         self.assertIn(worker.session, self.saved(), "kept while its answer may still be used")
-        self.planner.pending[worker.session]["made"] -= self.planner.PENDING_S
+        self.planner.saved.clock = lambda: time.time() + sessions.SavedSessions.PENDING_S
         self.planner._expire_pending()
         self.assertEqual(self.saved(), [core.id])
 
@@ -176,8 +176,8 @@ class SessionTests(unittest.TestCase):
     def test_a_core_made_for_an_older_context_never_replaces_a_newer_one(self):
         worker = self.planner._worker((False, False, False))
         command = worker.command
-        older = claude_cli.Core(command, {"v": 1})
-        newer = claude_cli.Core(command, {"v": 2})
+        older = sessions.Core(command, {"v": 1})
+        newer = sessions.Core(command, {"v": 2})
         self.planner._build_core(newer, command)
         self.planner._build_core(older, command)
         self.assertIs(self.planner.cores[newer.fingerprint], newer)
@@ -221,7 +221,7 @@ class SessionTests(unittest.TestCase):
         elsewhere = SESSIONS.parent / "other-project"
         elsewhere.mkdir()
         (elsewhere / (old + ".jsonl")).write_text("{}")
-        long_ago = time.time() - 2 * claude_cli.SWEEP_AGE_S
+        long_ago = time.time() - 2 * sessions.SWEEP_AGE_S
         for path in (
             SESSIONS / (old + ".jsonl"),
             SESSIONS / old,
@@ -229,17 +229,17 @@ class SessionTests(unittest.TestCase):
             elsewhere / (old + ".jsonl"),
         ):
             os.utime(path, (long_ago, long_ago))
-        self.assertEqual(claude_cli.sweep_sessions(SESSIONS), 2)
+        self.assertEqual(sessions.sweep_sessions(SESSIONS), 2)
         self.assertEqual(
             sorted(p.name for p in SESSIONS.iterdir()), sorted([fresh + ".jsonl", "notes.jsonl"])
         )
         self.assertTrue((elsewhere / (old + ".jsonl")).exists())
-        self.assertEqual(claude_cli.sweep_sessions(SESSIONS.parent / "missing"), 0)
+        self.assertEqual(sessions.sweep_sessions(SESSIONS.parent / "missing"), 0)
 
     def test_start_sweeps_its_own_folder(self):
         old = SESSIONS / ((ID % 3) + ".jsonl")
         old.write_text("{}")
-        os.utime(old, (time.time() - 2 * claude_cli.SWEEP_AGE_S,) * 2)
+        os.utime(old, (time.time() - 2 * sessions.SWEEP_AGE_S,) * 2)
         logged = []
         self.planner.log = lambda name, **values: logged.append((name, values))
         with (
@@ -253,14 +253,14 @@ class SessionTests(unittest.TestCase):
     def test_the_folder_is_the_one_the_cli_names_after_the_planners_folder(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/config"}):
             self.assertEqual(
-                claude_cli.session_folder("/srv/someone/.cache/assistant/planner-cwd"),
+                sessions.session_folder("/srv/someone/.cache/assistant/planner-cwd"),
                 Path("/config/projects/-srv-someone--cache-assistant-planner-cwd"),
             )
 
     def test_only_session_names_are_ever_deleted(self):
         (SESSIONS / "x.jsonl").write_text("{}")
-        claude_cli.forget_session("x", SESSIONS)
-        claude_cli.forget_session("../sessions/x", SESSIONS)
+        sessions.forget_session("x", SESSIONS)
+        sessions.forget_session("../sessions/x", SESSIONS)
         self.assertTrue((SESSIONS / "x.jsonl").exists())
 
     # ---- races and the conversation's bookkeeping ------------------------------------
@@ -287,8 +287,8 @@ class SessionTests(unittest.TestCase):
         history = [{"request": "hello", "reply": "Hi!", "at": 100}, rule]
         covered = {tuple(k) for k in thread["covered"]}
         self.assertEqual([e for e in history if exchange_key(e) not in covered], [rule])
-        self.assertFalse(ClaudeCLIPlanner.removed(thread, history))
-        self.assertTrue(ClaudeCLIPlanner.removed(thread, [rule]), "the answered exchange left")
+        self.assertFalse(sessions.removed(thread, history))
+        self.assertTrue(sessions.removed(thread, [rule]), "the answered exchange left")
 
     def test_an_answer_used_without_its_time_is_not_forked_from(self):
         self.core()
@@ -301,8 +301,8 @@ class SessionTests(unittest.TestCase):
 
     def test_history_without_times_retires_a_session_that_held_exchanges(self):
         thread = {"covered": [(100, "Hi!")]}
-        self.assertTrue(ClaudeCLIPlanner.removed(thread, [{"request": "x", "reply": "y"}]))
-        self.assertFalse(ClaudeCLIPlanner.removed({"covered": []}, [{"request": "x"}]))
+        self.assertTrue(sessions.removed(thread, [{"request": "x", "reply": "y"}]))
+        self.assertFalse(sessions.removed({"covered": []}, [{"request": "x"}]))
 
     def test_an_expired_conversation_is_deleted_when_the_next_request_starts_afresh(self):
         core = self.core()
@@ -310,7 +310,7 @@ class SessionTests(unittest.TestCase):
         self.answer(first)
         self.planner._end(first)
         self.planner.committed(session=first.session, at=100, speech="Hi!")
-        self.planner.threads[core.fingerprint]["at"] -= self.planner.THREAD_IDLE_S
+        self.planner.saved.threads[core.fingerprint]["at"] -= sessions.SavedSessions.THREAD_IDLE_S
         worker = self.planner._worker((False, False, False))
         self.assertEqual(worker.resumed(), core.id)
         self.assertNotIn(first.session, self.saved())
