@@ -68,7 +68,7 @@ def recogniser(config=None, log=None):
         import transformers  # noqa: F401
     except ImportError as error:
         raise SetupError(
-            'The default recogniser needs PyTorch and Transformers: pip install "assistant-server[asr]"'
+            "The default recogniser needs PyTorch and Transformers: install the package again (pip install -e .)"
         ) from error
     if not torch.cuda.is_available():
         raise SetupError(

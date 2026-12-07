@@ -170,7 +170,7 @@ class EnrolTests(unittest.TestCase):
 
 @unittest.skipUnless(
     HAVE_RUNTIME and HAVE_DETECTOR and (MODELS / "wespeaker-resnet34.onnx").exists(),
-    "the pipeline's CPU models (or the endpoint extra) are not installed",
+    "the pipeline's CPU models are not installed",
 )
 class RealModelTests(unittest.TestCase):
     """End to end with the pipeline's speaker model on CPU: enrol two synthetic voices from

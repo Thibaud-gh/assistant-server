@@ -141,7 +141,7 @@ class SetupErrorTests(unittest.TestCase):
         except ImportError:
             with self.assertRaises(ImportError) as raised:
                 defaults.voice(self.config)
-            self.assertIn('pip install "assistant-server[voice]"', str(raised.exception))
+            self.assertIn("pip install -e .", str(raised.exception))
             return
         with self.assertRaises(models.MissingModel) as raised:
             defaults.voice(self.config)

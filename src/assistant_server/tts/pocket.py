@@ -1,6 +1,5 @@
 """A voice on the CPU: Pocket TTS, English, with one of its ready-made voices.
 
-    pip install "assistant-server[voice]"
     python -m assistant_server.models download --only voice
 
 The model speaks at 24 kHz; the audio is resampled to 16 kHz as it streams. One sentence
@@ -50,7 +49,7 @@ class PocketVoice:
             import pocket_tts  # noqa: F401
         except ImportError as error:
             raise ImportError(
-                'The CPU voice needs Pocket TTS: pip install "assistant-server[voice]"'
+                "The CPU voice needs Pocket TTS: install the package again (pip install -e .)"
             ) from error
         folder = models.require("voice", config, folder=folder)
         self.model = load_model(folder)

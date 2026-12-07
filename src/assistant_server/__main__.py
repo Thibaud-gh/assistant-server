@@ -3,7 +3,7 @@
 Press Enter, then speak; the assistant decides when you have finished and answers. Within a
 few seconds of its reply you can go on without pressing Enter. q then Enter quits.
 
-Needs sounddevice (pip install sounddevice). For a wake word, echo cancellation and a
+For a wake word, echo cancellation and a
 screen, run the computer example: python -m assistant_server.examples.computer
 """
 

@@ -31,7 +31,7 @@ session does (its own end of speech and resume).
 | screen | nothing (standard library) | `--no-screen` |
 
 ```bash
-pip install "assistant-server[computer]"
+pip install -e ".[computer]"
 ```
 
 The device sends no end-of-speech score, so the session decides alone with the package's

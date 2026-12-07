@@ -20,34 +20,18 @@ It runs a real home assistant every day, but as a library it is young: read
 - The `claude` command (Claude Code), signed in with your own Claude account:
   `claude auth login`. The planner runs it headless, in a folder outside your projects.
   Its use follows your account's terms.
-- For the actions of skills built by voice: `bubblewrap` (`bwrap`) and `/usr/bin/python3`.
-  Each action runs in a fresh sandbox with no network, no home folder and no project.
-
-- For this computer's microphone and speakers (the `audio` extra): PortAudio
-  (`apt install libportaudio2` on Debian and Ubuntu).
-- For the default speech detector, TEN VAD: the system's libc++ (`apt install libc++1`).
-  Without it, set `ASSISTANT_SERVER_VAD=silero`.
+- Three system packages (Debian and Ubuntu: `apt install bubblewrap libportaudio2 libc++1`):
+  bubblewrap, the sandbox the actions of skills built by voice run in; PortAudio, for this
+  computer's microphone and speakers; libc++, for the speech detector.
 
 The voice, the speech detector and the end-of-turn models run on the CPU.
 
 ## Install
 
 ```bash
-git clone <this repository> assistant-server && cd assistant-server
-pip install -e ".[asr,endpoint,voice,audio]"
+git clone https://github.com/Thibaud-gh/assistant-server && cd assistant-server
+pip install -e .
 ```
-
-| Extra | For | Packages |
-| --- | --- | --- |
-| (none) | the engine, rules, planner, stores | numpy, scipy, jsonschema |
-| `asr` | the default recogniser (GPU) | torch, transformers, accelerate |
-| `endpoint` | the session's own end of speech and resume (CPU) | onnxruntime, transformers, torch, torchaudio, ten-vad |
-| `voice` | the default voice (CPU) | pocket-tts |
-| `audio` | this computer's microphone and speakers | sounddevice |
-| `speaker` | naming speakers, enrolling voices | `endpoint` plus soundfile |
-| `computer` | the computer example (wake word, echo cancellation) | sounddevice, openwakeword, onnxruntime, livekit |
-| `dashboard` | the dashboard's video replays | soundfile |
-| `test` | the tests | soundfile |
 
 ## Download the models
 
@@ -55,15 +39,11 @@ No model is part of this package. One command fetches each from its publisher, a
 revision, checks every file's size and SHA-256, and prints each model's licence and source:
 
 ```bash
-python -m assistant_server.models download       # the default set, about 4.4 GB
-python -m assistant_server.models status         # what is there; --verify hashes every file
-python -m assistant_server.models download --only nemotron   # the optional second hearing
-python -m assistant_server.models list           # every model, its licence and source
+python -m assistant_server.models download       # about 4.4 GB
+python -m assistant_server.models status         # what is there, and whether it loads
 ```
 
-The default speech detector, TEN VAD, comes with the `ten-vad` package instead and needs
-the system's libc++ (`apt install libc++1` on Debian and Ubuntu); `status` says whether it
-loads. Without it, set `ASSISTANT_SERVER_VAD=silero` to use the downloaded Silero VAD.
+The optional second hearing (Nemotron) is not in that set: add `--only nemotron` to fetch it.
 
 ## Quick start
 
@@ -153,7 +133,8 @@ own wire.
 
 `python -m assistant_server.examples.computer` turns this computer into a richer device:
 a wake word (openWakeWord) or Enter, echo cancellation so you can talk over a reply, and a
-status page in the browser. See `src/assistant_server/examples/computer/README.md`.
+status page in the browser. Its wake word and echo canceller are the one optional install
+(`pip install -e ".[computer]"`). See `src/assistant_server/examples/computer/README.md`.
 
 ## Dashboard
 
@@ -179,10 +160,10 @@ See `src/assistant_server/dashboard/README.md`.
 
 ```bash
 python -m assistant_server.enrol "Sam" clip1.wav clip2.wav clip3.wav
-python -m assistant_server.enrol "Sam" --record 6      # a guided recording (the audio extra)
+python -m assistant_server.enrol "Sam" --record 6      # or a guided recording
 ```
 
-At least three clips of one person speaking (the `speaker` extra). The voice signature is
+At least three clips of one person speaking. The voice signature is
 saved with the name in the data folder's people file, and the assistant then names who
 spoke each request.
 
@@ -218,7 +199,6 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 ## Tests
 
 ```bash
-pip install -e ".[test]"
 python -m unittest discover -s tests
 ```
 
