@@ -400,13 +400,21 @@ def size_label(count):
     return "%d B" % count
 
 
-def describe(model):
-    return "%s: %s, %s\n  licence: %s\n  source: %s" % (
+def place(model, config=None):
+    """The model's folder, relative to the data folder when it is inside it."""
+    config = config or current()
+    folder = model.folder(config)
+    return folder.relative_to(config.data) if folder.is_relative_to(config.data) else folder
+
+
+def describe(model, config=None):
+    return "%s: %s, %s\n  licence: %s\n  source: %s\n  folder: %s" % (
         model.name,
         model.what,
         size_label(model.size),
         model.licence,
         model.source,
+        place(model, config),
     )
 
 
@@ -443,7 +451,7 @@ def main(argv=None):
     print("data folder: %s" % config.data)
     if args.command == "list":
         for model in MODELS.values():
-            print(describe(model) + ("" if model.default else "\n  (not in the default set)"))
+            print(describe(model, config) + ("" if model.default else "\n  (not in the default set)"))
         print(ten_vad_line())
         return 0
     if args.command == "status":
@@ -452,7 +460,7 @@ def main(argv=None):
             found = state(model.name, config, args.verify)
             if found != "ok" and model.default:
                 missing.append(model.name)
-            print("%-15s %-11s %s" % (model.name, found, model.what))
+            print("%-15s %-11s %-22s %s" % (model.name, found, place(model, config), model.what))
         print(ten_vad_line().split("\n")[0])
         if missing:
             print("to download: python -m assistant_server.models download")
@@ -464,7 +472,7 @@ def main(argv=None):
         print("Not enough disk space: %s needed, %s free" % (size_label(need), size_label(free)))
         return 1
     for name in names:
-        print(describe(MODELS[name]))
+        print(describe(MODELS[name], config))
         download(name, config)
         print("  ok: %s" % MODELS[name].folder(config))
     return 0

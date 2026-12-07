@@ -111,12 +111,29 @@ class PublicBoundaryTests(unittest.TestCase):
                 settings.memory.is_dir() and settings.custom_skills.is_dir() and settings.recordings.is_dir()
             )
             self.assertEqual(voice_profile.load_people(settings.people), [])
-            self.assertIsNone(voice_profile.load(settings.session / "voice-profile.json"))
+            self.assertIsNone(voice_profile.load(settings.people.parent / "voice-profile.json"))
             # A second run creates nothing and never overwrites the user's files.
             settings.people.write_text('{"mine": true}')
             self.assertEqual(defaults.prepare(), [])
             self.assertEqual(settings.people.read_text(), '{"mine": true}')
             self.assertIn(settings.people, created)
+
+    def test_the_layout_is_a_fresh_installs_unless_one_is_declared(self):
+        from assistant_server import config
+
+        data = Path("/data")
+        fresh = config.Config(data)
+        self.assertEqual(fresh.turn_models, data / "models/turn")
+        self.assertEqual(fresh.people, data / "people/people.json")
+        self.assertEqual(fresh.recordings, data / "recordings")
+        self.addCleanup(config.use_layout, config.Layout())
+        config.use_layout(config.Layout(turn_models="cpu-models", recordings="turns"))
+        kept = config.Config(data)
+        self.assertEqual((kept.turn_models, kept.recordings), (data / "cpu-models", data / "turns"))
+        self.assertEqual(kept.memory, fresh.memory)
+        self.assertEqual(
+            fresh.turn_models, data / "models/turn", "a Config keeps the layout it was built with"
+        )
 
     def test_the_speech_detector_is_a_config_setting(self):
         from assistant_server import config

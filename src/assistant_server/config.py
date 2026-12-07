@@ -5,9 +5,11 @@ never part of the code: models are downloaded into it, and memories, custom
 skills, people, voice profiles, the journal and recordings are written to it as
 the pipeline is used. After a fresh install it is empty, and the pipeline works
 with it empty (assistant_server.defaults.prepare creates the folders and starter files).
+Where each thing goes inside it is `Layout` (`python -m assistant_server.models status`
+prints the models' folders).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -16,82 +18,116 @@ import time
 
 
 @dataclass(frozen=True)
+class Layout:
+    """Where each kind of thing lives in the data folder, relative to it.
+
+    The defaults are a fresh install's. An install that keeps another layout (folders made
+    before this one) declares it once, at start, with `use_layout(Layout(...))`.
+    """
+
+    # Models (filled by the download command).
+    asr_models: str = "models/asr"
+    turn_models: str = "models/turn"
+    streaming_turn: str = "models/streaming-turn"
+    tts_models: str = "models/tts"
+    ten_vad: str = "models/ten-vad"
+    # What the install learns (filled by using the pipeline).
+    people: str = "people/people.json"
+    memory: str = "memory"
+    custom_skills: str = "skills"
+    voices: str = "voices"
+    planner: str = "planner"
+    journal: str = "journal"
+    judge: str = "judge"
+    recordings: str = "recordings"
+    event_log: str = "events.jsonl"
+
+
+_LAYOUT = Layout()
+
+
+def use_layout(layout):
+    """Make `layout` the data folder layout of every Config this process builds from now on
+    (process-wide, like text_norm.set_wake_words)."""
+    global _LAYOUT
+    _LAYOUT = layout
+
+
+@dataclass(frozen=True)
 class Config:
     data: Path
-    # The speech detector (turn_models): "ten" (TEN VAD) or "silero".
+    # The speech detector (endpoint.turn_models): "ten" (TEN VAD) or "silero".
     vad: str = "ten"
+    # The folder names inside `data` (Layout; default: the one use_layout() declared).
+    layout: Layout = field(default_factory=lambda: _LAYOUT)
 
     # Models (filled by the download command).
     @property
     def asr_models(self):
-        return self.data / "asr/models"
+        return self.data / self.layout.asr_models
 
     @property
     def turn_models(self):
         """Pinned CPU models: VAD, end of turn, speaker embedding (assistant_server.models)."""
-        return self.data / "desktop-endpoint/models"
+        return self.data / self.layout.turn_models
 
     @property
     def streaming_turn(self):
-        """The optional streaming end-of-turn model (streaming_turn)."""
-        return self.turn_models / "streaming-turn"
+        """The optional streaming end-of-turn model (endpoint.streaming_turn)."""
+        return self.data / self.layout.streaming_turn
 
     @property
     def tts_models(self):
         """The CPU voice's model and voices (tts.pocket)."""
-        return self.data / "tts/models"
+        return self.data / self.layout.tts_models
 
     @property
     def ten_vad(self):
         """TEN VAD's private runtime folder; ASSISTANT_SERVER_TEN_VAD_DIR overrides it."""
-        return Path(os.environ.get("ASSISTANT_SERVER_TEN_VAD_DIR") or self.data / "vad-eval")
+        return Path(os.environ.get("ASSISTANT_SERVER_TEN_VAD_DIR") or self.data / self.layout.ten_vad)
 
     # What the install learns (filled by using the pipeline).
     @property
-    def session(self):
-        """People with their names and voice profiles, the household voice."""
-        return self.data / "audio-bridge/session"
-
-    @property
     def people(self):
-        return self.session / "voice-profiles.json"
+        """People with their names and voice signatures (python -m assistant_server.enrol)."""
+        return self.data / self.layout.people
 
     @property
     def memory(self):
-        return self.data / "assistant/memory"
+        return self.data / self.layout.memory
 
     @property
     def custom_skills(self):
-        return self.data / "assistant/custom-skills"
+        return self.data / self.layout.custom_skills
 
     @property
     def voices(self):
         """Voice rows per request (speaker naming) and the user's own voice clips."""
-        return self.data / "assistant/voices"
+        return self.data / self.layout.voices
 
     @property
     def planner(self):
         """The planner's own state: its tool server configuration and sockets."""
-        return self.data / "assistant/claude"
+        return self.data / self.layout.planner
 
     @property
     def journal(self):
-        return self.data / "assistant/review"
+        return self.data / self.layout.journal
 
     @property
     def judge(self):
         """The judges' working folder (assistant_server.judges)."""
-        return self.data / "assistant/judge"
+        return self.data / self.layout.judge
 
     @property
     def recordings(self):
         """Recorded turns, one folder each; its session.json is the turn record (the dashboard reads it)."""
-        return self.data / "asr/household"
+        return self.data / self.layout.recordings
 
     @property
     def event_log(self):
         """The pipeline's event log, one JSON object per line (the dashboard reads it)."""
-        return self.data / "audio-bridge/assistant-events.jsonl"
+        return self.data / self.layout.event_log
 
 
 def data_dir():

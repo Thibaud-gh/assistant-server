@@ -193,20 +193,26 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 
 | What | Where |
 | --- | --- |
-| recognisers | `asr/models/` |
-| CPU models (speech detector, end of turn, speaker) | `desktop-endpoint/models/` |
-| the voice | `tts/models/` |
-| memories and preferences | `assistant/memory/` |
-| saved skills | `assistant/custom-skills/` |
-| people and their voice signatures | `audio-bridge/session/voice-profiles.json` |
-| the planner's working folder | `assistant/claude/` |
-| the event log | `audio-bridge/assistant-events.jsonl` |
+| recognisers | `models/asr/` |
+| CPU models (speech detector, end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
+| the voice | `models/tts/` |
+| memories and preferences | `memory/` |
+| saved skills | `skills/` |
+| people and their voice signatures | `people/people.json` |
+| the planner's working folder | `planner/` |
+| recorded turns | `recordings/` |
+| the event log | `events.jsonl` |
+
+`python -m assistant_server.models status` prints each model's folder. An install that
+keeps its own folder names declares them once at start:
+`config.use_layout(config.Layout(turn_models="...", ...))` (`assistant_server.config.Layout`
+lists every entry).
 
 ## Status and limits
 
 - **The API is not stable.** `DeviceSession`'s options, the `TurnEngine` adapter protocol,
   the `Assistant` hooks and the data folder's layout will change; some names still carry
-  their history (`window.Echo` in skill pages, the folder names above).
+  their history (`window.Echo` in skill pages).
 - **Only the Claude CLI planner** is included; it needs a signed-in `claude` command.
 - **The default recogniser needs an NVIDIA GPU.** There is no CPU recogniser.
 - **One CPU voice** (Pocket TTS), English.

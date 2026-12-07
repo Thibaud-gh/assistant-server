@@ -118,7 +118,6 @@ def skills(config=None):
 FOLDERS = (
     "asr_models",
     "turn_models",
-    "session",
     "memory",
     "custom_skills",
     "voices",
