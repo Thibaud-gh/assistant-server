@@ -37,6 +37,7 @@ docstring has the same table, and `__init__`'s docstring says more about each.
 | `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it |
 | `device_score_weight=` | 0.0 | weight of the device's end-of-speech score (`session.device_score`) |
 | `screen=` | None | a callable that shows the assistant's pages; taps come back with `session.tap` |
+| `page_libraries=` | None | scripts the device serves to those pages (three.js, say): pages may load them |
 | `actions=` / `perform=` | None | the device's own actions (JSON schemas) and what carries one out |
 | `state=` | None | a callable giving the device's state (a dict) to the rules and the planner |
 | `on_event=` | None | a callable given observation events (state, transcripts, plan, reply) |
@@ -57,6 +58,30 @@ The calls in are `start_turn()`, `feed(pcm)`, `device_score(sample, p)`, `tap(na
 `close_screen()`, `cancel()` and `close()`. Each is queued and done in order on the
 session's own thread; your callables are never called with the engine's lock held, and
 `play` runs on a thread of its own.
+
+## Page libraries
+
+A page the assistant draws (a skill built by voice, a picture) loads nothing from outside:
+its policy and the package's check refuse any external script. A device that serves a
+script library to its pages declares it, and pages may then load exactly that:
+
+```python
+from assistant_server.skills.pages import PageLibrary
+
+three = PageLibrary(
+    "three.js",
+    "https://my.device.example/three.min.js",  # where the device serves it
+    'A skill or picture screen can draw in 3D: put <script src="https://my.device.example/'
+    'three.min.js"></script> before its own script, then use window.THREE. Keep the scene small.',
+)
+session = DeviceSession(assistant, play=speaker.write, screen=show, page_libraries=[three])
+```
+
+A page may load the library only with that exact tag, `<script src="URL"></script>`; its
+URL joins the page's content security policy, and the planner reads the `note` on every
+turn about a skill or picture. A picture that loads a library is a still in the gallery
+(the snapshot it took of itself), never a live frame. The declaration holds for the whole
+process (like the device's `actions=`).
 
 ## Events
 
@@ -81,4 +106,6 @@ session's own thread; your callables are never called with the engine's lock hel
 adapter. A device whose protocol must follow the engine frame by frame (its own framing of
 the reply audio, its own capture state, its own pause) can instead implement the engine's
 callbacks itself: `assistant_server.session.adapter.DeviceAdapter` lists them. Most devices
-never need this.
+never need this. Such a device declares its page libraries with
+`assistant_server.skills.pages.declare_libraries(...)` and sets `three_js = True` on its
+engine for the planner to read their notes.

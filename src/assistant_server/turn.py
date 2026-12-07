@@ -22,7 +22,7 @@ from .planner.actions import CATALOG
 from .planner.contract import Cancelled, capture_state
 from .progress_speech import ProgressSpeech
 from .rules import Decision
-from .skills.store import building_request, close_request, is_action as custom_action
+from .skills.routing import building_request, close_request, is_action as custom_action
 from .text_norm import hearing_key
 
 # An answer a rule gives is spoken at once. For this long after the end-of-speech
@@ -598,7 +598,7 @@ class AssistantTurn:
         if not self.assistant.claims_request(self, state):
             # Saved skills: the builder, an open skill, or a request that names a saved
             # one goes to the planner with its lane.
-            from .skills.store import offers_actions
+            from .skills.routing import offers_actions
 
             state["custom_skill"], wanted = self.assistant.custom_skills.context(
                 self.request_text, getattr(self, "asr_alternatives", ())
@@ -864,7 +864,7 @@ class AssistantTurn:
                 for a in skill_actions
             ):
                 raise ValueError("Stale custom skill plan")
-            from .skills.store import one_screen
+            from .skills.routing import one_screen
 
             plan = one_screen(plan, state.get("custom_skill"))
             if skill_actions:

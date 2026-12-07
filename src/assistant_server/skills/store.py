@@ -9,32 +9,44 @@ data here directly, without a model turn.
 A picture is the lighter kind: a name and one animated screen, with
 no instructions or trigger phrases, kept in the gallery (picture.* actions). The
 planner sees saved pictures as names; it gets the markup of one picture only, the
-draft being made or the saved picture on screen. The gallery is a page this store draws.
+draft being made or the saved picture on screen.
 
-A change to a screen is sent as edits: exact find-and-replace steps on the
-markup the planner was given, made here all at once or not at all (apply_edits). While a
-request about a draft or a picture is planned, the page shows a small "working on it"
-sign (CustomSkillStore.working_screen).
+This module is the store itself: drafts, saved skills and pictures on disk, the
+session (what is on screen, its revision) and the planner's view of them. What it
+draws is in pages.py (the page and its safety) and pictures.py (a picture's page, the
+gallery); a change sent as edits is made by edits.py; what in a request points at the
+skills is in routing.py. While a request about a draft or a picture is planned, the page
+shows a small "working on it" sign (SkillStore.working_screen).
 """
 
-import base64
 import copy
 import hashlib
-import html as markup
 import json
 from pathlib import Path
-import re
 import threading
 import time
 
 from .. import wording
+from .edits import redraw
+from .pages import POSTER, PICTURE_HTML_LIMIT, WORKING, check_html, html_limit, loads_library, page
+from .pictures import (
+    GALLERY_NAME,
+    PICTURE_KEYS,
+    check_poster,
+    current_poster,
+    gallery_page,
+    gallery_pages,
+    html_key,
+    picture_fits,
+    picture_page,
+)
+from .routing import BUILDER, GALLERY, PICTURE, said, slug, words
+
+# TEMPORARY: planner/claude_cli.py still imports these two from here; they live in edits.py.
+# Remove this line once its import reads `from ..skills.edits import EditRefused, check_edits`.
+from .edits import EditRefused, check_edits  # noqa: E402,F401
 
 SKILL_FILE = Path(__file__).with_name("SKILL.md")
-HTML_LIMIT = 16000
-# A picture is all in its html (no data, no instructions), and a 3D one carries its scene
-# in code: it may be larger than a skill's screen. Its full screen must still fit one
-# device packet (picture_fits).
-PICTURE_HTML_LIMIT = 24000
 DATA_LIMIT = 4000
 # What the screen itself keeps (Echo.setState: a drawing's strokes, a game's board).
 # It never reaches the planner, so it can be larger than the data; with the largest
@@ -50,128 +62,12 @@ CONVERSATION_S = 180
 # After any reply that names a saved skill ("your Chore Chart is saved"), short
 # follow-ups such as "open", "yes" or "show it to me" belong to that skill.
 MENTION_S = 120
-FORBIDDEN_HTML = re.compile(
-    r"<\s*(?:iframe|object|embed|link|base|form|meta|frame|applet)\b"
-    r"|(?:src|href|action|srcset|poster)\s*=\s*[\"']?\s*(?:[a-z][a-z0-9+.-]*:)?//"
-    r"|@import|url\(\s*[\"']?\s*(?:https?:)?//"
-    r"|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts|sendBeacon)\b|\bimport\s*\(",
-    re.I,
-)
-# A device may carry three.js r160 for skill screens at this address: this one script tag
-# is the only external load a screen may have.
-THREE_JS_URL = "https://appassets.androidplatform.net/three.min.js"
-THREE_JS_TAG = re.compile(
-    r"<script\s+src\s*=\s*([\"'])%s\1\s*>\s*</script\s*>" % re.escape(THREE_JS_URL), re.I
-)
-# Read only on a skill turn whose device announced it (turn.py sets _three_js for
-# planner.contract.turn_notes): no page needs it on an older app, where it stays blank.
-# A 3D picture runs only full screen; in the gallery it is a still (still_tile): six WebGL
-# scenes at once are too much for the device.
-THREE_JS_NOTE = (
-    'A skill or picture screen can draw in 3D: put <script src="%s"></script> before its own '
-    "script, then use window.THREE (three.js r160, the core only: no addons, controls, loaders "
-    "or modules). Only when 3D was asked for or clearly helps; otherwise draw as usual. The "
-    "device is slow: a small low-poly scene, renderer.setPixelRatio(1), a few thousand points "
-    "at most, one WebGLRenderer, draw each frame in requestAnimationFrame, and stop the "
-    "animation loop while document.hidden." % THREE_JS_URL
-)
-BUILDER = re.compile(
-    r"\b(?:create|make|build|building|design|start|add|write|want|new|continue|resume|finish|edit)\b"
-    r"[^.?!]{0,40}\bskills?\b|\bskill builder\b",
-    re.I,
-)
-# The same for a picture ("create a new animated picture", "draw me a picture of a cat").
-PICTURE = re.compile(
-    r"\b(?:create|make|build|design|draw|paint|start|add|want|new|continue|finish|edit|change)\b"
-    r"[^.?!]{0,40}\b(?:pictures?|paintings?)\b",
-    re.I,
-)
-# The gallery asked for outright ("open the gallery", "show my pictures").
-GALLERY = re.compile(r"\bgallery\b|\b(?:my|our|your|her|his) pictures\b", re.I)
-# The gallery's screen and its row in a device's menu.
-GALLERY_NAME = "Gallery"
-# Miniatures on one gallery page, and the room one page may take of the 64 KiB packet
-# a device accepts (JSON-encoded): with the gallery page around it and the packet's own
-# fields, 61,000 leaves over 1 KB spare (tested). A page holds fewer when its pictures
-# are large: two pictures of 24,000 characters share one.
-GALLERY_TILES = 6
-GALLERY_BUDGET = 61000
-# What a picture is, saved or as a draft. `data` only for a picture whose screen draws
-# from it (the scenes first saved as skills); `state` is what its screen keeps; `poster`
-# the still a 3D picture's page took of itself, for the gallery (check_poster).
-PICTURE_KEYS = ("name", "html", "data", "state", "poster", "created_at", "saved_at", "from_skill")
-CLOSE = re.compile(
-    r"(?:(?:okay|ok|alright|thanks|thank you)[, ]+)*"
-    r"(?:close (?:it|this|that|the (?:skill|screen|chart|builder|calendar|picture|gallery))|go back|exit|"
-    r"(?:i'm|i am|we're|we are) done|that's all|leave (?:it|the builder))(?: (?:please|thanks|thank you|for now))*",
-    re.I,
-)
 
 
 def instructions():
     """The skill builder's rules, as the planner reads them (package data, through the
     integration's wording)."""
     return wording.apply(SKILL_FILE.read_text().split("---", 2)[-1].strip())
-
-
-def words(text):
-    return " ".join(re.sub(r"[^a-z0-9' ]", " ", str(text).lower().replace("’", "'")).split())
-
-
-def slug(name):
-    value = re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")
-    if not value:
-        raise ValueError("Skill name needs letters or digits")
-    return value[:40]
-
-
-def offers_actions(view):
-    """Whether the planner gets the skill actions outside the lane: always, since a new
-    skill may be asked for in any words. Offered only with something saved, "Make a
-    whack-a-mole game I can play on the screen" got a spoken game and "Save it." got
-    "I can't save games"."""
-    return True
-
-
-def one_screen(plan, view):
-    """A custom skill or picture keeps the screen while it is open or being built,
-    and when the plan acts on one: the reply's own card (screen.show) is left out, and
-    an activity, which has a screen of its own, is refused. The planner is told so
-    (SKILL.md).
-
-    A plan that closes it first (skill.close, as SKILL.md asks on "shall I stop building
-    and do that?" -> yes) frees the screen for what follows the close: an activity or
-    the reply's card there is kept, unless a skill or picture action comes after it."""
-    names = [a["action"] for a in plan["actions"]]
-    first = names.index("skill.close") if "skill.close" in names else None
-    if first is not None and any(is_action(n) and n != "skill.close" for n in names[first:]):
-        first = None  # the plan opens or builds something again after closing
-    freed = lambda i: first is not None and i > first  # noqa: E731
-    on_screen = (view or {}).get("status") in ("open", "building")
-    if on_screen and any(n.startswith("interaction.") and not freed(i) for i, n in enumerate(names)):
-        raise ValueError("Activity while a custom skill is on screen")
-    if on_screen or any(is_action(n) for n in names):
-        plan["actions"] = [
-            a for i, a in enumerate(plan["actions"]) if a["action"] != "screen.show" or freed(i)
-        ]
-    return plan
-
-
-def said(phrases, text, alternatives=()):
-    """One of the phrases, as whole words, in the transcript or an alternative hearing."""
-    phrases = [" " + words(p) + " " for p in phrases if words(p)]
-    return any(p in " " + words(heard) + " " for heard in [text, *alternatives] for p in phrases)
-
-
-def close_request(text):
-    return bool(CLOSE.fullmatch(words(text)))
-
-
-def building_request(text, state):
-    """Whether this request will (re)draw a skill's or a picture's screen, which takes several seconds."""
-    return state.get("custom_skill", {}).get("status") == "building" or bool(
-        BUILDER.search(text) or PICTURE.search(text)
-    )
 
 
 def parse_data(value):
@@ -226,569 +122,6 @@ def parse_state(value):
     return value
 
 
-def check_html(html, limit=HTML_LIMIT):
-    """Reject anything that reaches outside the page. The WebView also blocks the network.
-    `limit`: HTML_LIMIT for a skill's screen, PICTURE_HTML_LIMIT for a picture."""
-    if not isinstance(html, str) or not 20 <= len(html) <= limit:
-        raise ValueError("Skill screen must be 20 to %d characters of HTML" % limit)
-    if any(ord(c) < 32 and c not in "\n\t\r" for c in html):
-        raise ValueError("Control characters in skill screen")
-    match = FORBIDDEN_HTML.search(THREE_JS_TAG.sub("", html))
-    if match:
-        raise ValueError("Skill screen may not load or contact anything external: " + match[0][:30])
-    if len(json.dumps(html)) > (40000 if limit <= HTML_LIMIT else 48000):
-        # As sent (JSON-escaped). A picture is measured again with its page, data and
-        # state when it is drawn or touched (picture_fits).
-        raise ValueError("Skill screen is too large to send to the device")
-    # A screen without window.render is a still picture (a drawing of a dog):
-    # the page draws it as it is, so it is not refused.
-    return html
-
-
-class EditRefused(ValueError):
-    """A change sent as edits cannot be made on the screen it was written for. The text
-    is for the planner: what did not fit, and what to send instead (it is asked once
-    more in the same request, planner.claude_cli). Nothing has been changed."""
-
-
-def apply_edits(html, edits):
-    """The page with every edit made, in order: `find` gives way to `replace`, where it
-    occurs once, or everywhere with `all`. An edit whose text is not there, or is there
-    more than once without `all`, refuses the whole change: the page is returned
-    complete or not at all, never half edited."""
-    for number, edit in enumerate(edits, 1):
-        found = html.count(edit["find"])
-        if not found:
-            raise EditRefused(
-                "edit %d was not made: its find text is not in the html. Copy it character for "
-                "character from the html you were given (the same quotes, spaces and order of "
-                "attributes), and keep it short" % number
-            )
-        if found > 1 and not edit.get("all"):
-            raise EditRefused(
-                "edit %d was not made: its find text occurs %d times in the html. Copy a little "
-                "more around the one you mean so that it occurs once, or set all to true to "
-                "change every one" % (number, found)
-            )
-        html = html.replace(edit["find"], edit["replace"])
-    return html
-
-
-def changed_html(html, arguments, limit=HTML_LIMIT):
-    """The screen a draft action asks for, from the screen there is (`html`, or None):
-    the whole page it sends, the page with its edits made, or the page as it is.
-    `limit`: the size a skill's (HTML_LIMIT) or a picture's (PICTURE_HTML_LIMIT) may have."""
-    edits = arguments.get("edits")
-    if edits and arguments.get("html") is not None:
-        raise EditRefused("html and edits were both sent: send the whole page as html, or edits, not both")
-    if not edits:
-        return html if arguments.get("html") is None else arguments["html"]
-    if not html:
-        raise EditRefused(
-            "edits change a screen whose html you were given, and you were not given this one: "
-            "send the complete html, or for a saved picture that is not on screen open it first"
-        )
-    try:
-        return check_html(apply_edits(html, edits), limit)
-    except EditRefused:
-        raise
-    except ValueError as error:
-        # The edited page is too long, or reaches outside the page.
-        raise EditRefused("the page these edits give is refused: " + str(error)) from None
-
-
-def shown_html(view, action, name):
-    """The markup the planner was given for the screen this draft action changes, or None
-    when it was given none: what its edits were written against. `view` is the
-    custom_skill state of the request (CustomSkillStore.context)."""
-    draft = view.get("draft")
-    if draft:
-        # While building, the draft on screen is what any draft action changes.
-        return draft.get("html")
-    for key, kinds in (("unsaved_draft", ("skill.draft", "picture.draft")), ("picture", ("picture.draft",))):
-        source = view.get(key) or {}
-        if action in kinds and source.get("html") and slug(source.get("name") or "x") == slug(name):
-            return source["html"]
-    return None
-
-
-def html_limit(action):
-    """How long the html of a draft action may be: a picture's is larger."""
-    return PICTURE_HTML_LIMIT if str(action).startswith("picture.") else HTML_LIMIT
-
-
-def check_edits(actions, view):
-    """Try a plan's edits on the markup the planner was given, and a draft's own actions on
-    its data, before anything is carried out: raises EditRefused with what to tell the
-    planner. The store makes the edits again on its own copy when the plan is carried out
-    (CustomSkillStore._redraw)."""
-    for item in actions:
-        arguments = item["arguments"]
-        if item["action"] == "skill.draft" and arguments.get("actions"):
-            from .sandbox import check_actions, try_all
-
-            try:
-                data = arguments.get("data")
-                if data is None:
-                    shown = view.get("draft") or next(
-                        (
-                            s
-                            for s in view.get("saved") or []
-                            if slug(s.get("name") or "x") == slug(arguments["name"])
-                        ),
-                        {},
-                    )
-                    data = shown.get("data") or {}
-                try_all(check_actions(arguments["actions"]), parse_data(data))
-            except ValueError as refused:
-                raise EditRefused("skill.draft: %s" % refused) from None
-        if item["action"] in ("skill.draft", "picture.draft") and arguments.get("edits"):
-            try:
-                changed_html(
-                    shown_html(view, item["action"], arguments["name"]), arguments, html_limit(item["action"])
-                )
-            except EditRefused as refused:
-                raise EditRefused("%s: %s" % (item["action"], refused)) from None
-
-
-# The "working on it" sign: a change to a picture takes 9 to 14 s of silence, and people
-# said the wake word again and again while waiting. While a request
-# about the draft or picture on screen is planned, the host sends the same screen again
-# with WORKING true in its data (CustomSkillStore.working_screen): the page is the same
-# text, so the device does not load it again, and its __echoShow takes the mark out of the
-# data, shows the sign and draws nothing again (what a finger is drawing meanwhile stays).
-# WORKING false, or any ordinary screen, takes the sign away. It is drawn over the screen
-# with its own tag names and inline styles, like a picture's banner, and lets touches through.
-WORKING = "__echoWorking"
-SIGN_STYLE = (
-    "position:fixed;display:block;box-sizing:border-box;margin:0;left:50%;bottom:18px;width:184px;"
-    "height:72px;margin-left:-92px;padding:0;border-radius:36px;background:rgba(8,16,24,.82);"
-    "border:3px solid rgba(255,255,255,.85);z-index:2147483001;pointer-events:none"
-)
-SIGN_DOT = (
-    "position:absolute;display:block;box-sizing:border-box;margin:0;padding:0;top:24px;width:26px;"
-    "height:26px;border-radius:13px;-webkit-animation:echo-working 1.05s ease-in-out infinite;"
-    "animation:echo-working 1.05s ease-in-out infinite;"
-)
-SIGN = "".join(
-    '<echo-d style="%sleft:%dpx;background:%s;-webkit-animation-delay:%s;animation-delay:%s"></echo-d>'
-    % (SIGN_DOT, left, colour, delay, delay)
-    for left, colour, delay in ((30, "#ffc43d", "0s"), (76, "#60e2c3", ".16s"), (122, "#ff7eb6", ".32s"))
-)
-PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://appassets.androidplatform.net/three.min.js; img-src data:">
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1c26;color:#edf3f7;font-family:sans-serif;-webkit-user-select:none;user-select:none}canvas{touch-action:none}
-@-webkit-keyframes echo-working{0%,55%,100%{-webkit-transform:translateY(0);opacity:.65}28%{-webkit-transform:translateY(-14px);opacity:1}}
-@keyframes echo-working{0%,55%,100%{transform:translateY(0);opacity:.65}28%{transform:translateY(-14px);opacity:1}}</style>
-<script>
-window.__echoDraw=function(d,s){window.__echoData=d;if(s!==undefined)window.__echoState=s;window.__echoDrawn=true;try{if(window.render)window.render(d,window.__echoState)}catch(e){document.body.setAttribute('data-error',String(e))}};
-window.__echoSign=function(on){var e=document.getElementById('__echoWorking');if(!on){if(e)e.parentNode.removeChild(e);return}
-if(e||!document.body)return;e=document.createElement('echo-w');e.id='__echoWorking';e.setAttribute('style','<!--SIGN_STYLE-->');e.innerHTML='<!--SIGN-->';document.body.appendChild(e)};
-window.__echoShow=function(d,s){var marked=!!d&&Object.prototype.hasOwnProperty.call(d,'<!--WORKING-->'),on=marked&&!!d['<!--WORKING-->'];
-if(marked)delete d['<!--WORKING-->'];if(!(marked&&window.__echoDrawn))window.__echoDraw(d,s);window.__echoSign(on)};
-window.Echo={limit:16000,state:function(){return window.__echoState===undefined?null:window.__echoState},
-setData:function(d){try{window.EchoBridge&&EchoBridge.post(JSON.stringify(d))}catch(e){}window.__echoDraw(d)},
-setState:function(s){var t=JSON.stringify(s===undefined?null:s);if(t.length>16000)return false;window.__echoState=s===undefined?null:s;try{window.EchoBridge&&EchoBridge.save&&EchoBridge.save(t)}catch(e){}return true}};
-</script><!--HEAD--></head><body><!--SCREEN--></body></html>"""
-PAGE = (
-    PAGE.replace("<!--SIGN_STYLE-->", SIGN_STYLE)
-    .replace("<!--SIGN-->", SIGN)
-    .replace("<!--WORKING-->", WORKING)
-)
-
-
-# An unquoted attribute value written right against "/>" swallows the slash, so the tag
-# is not closed and, inside an svg, everything after it is drawn inside that tag: nothing
-# shows (a forest and a beach came up black: fill=url(#g)/>). A space
-# before the slash closes the tag as it was meant, wherever the markup is written.
-UNCLOSED = re.compile(r"""(=[^\s"'`<>=/][^\s"'`<>=]*)/>""")
-
-
-# Names the page itself owns for good: a script declaring one of them at its top level
-# ("function top(){...}", "let location") is refused by the browser as a whole and none of
-# it runs (a whack-a-mole game came up as an empty field with a dead Start
-# button: its script had function top() and function stop()).
-OWNED = r"(?:top|location|window|document)"
-CLAIMS = re.compile(r"\bfunction\s+%s\s*\(|\b(?:let|const|class)\s+%s\b" % (OWNED, OWNED))
-SCRIPT = re.compile(r"(<script\b[^>]*>)(.*?)(</script>)", re.S | re.I)
-DECLARED = re.compile(r"\bfunction\s+([A-Za-z_$][\w$]*)\s*\(")
-
-
-def own_scope(html):
-    """The page with each script that claims one of those names run inside a function of
-    its own, where the name is its own; its functions are still reachable by name from the
-    page's onclick attributes. Every other script is left exactly as written."""
-
-    def scoped(match):
-        opening, body, closing = match.groups()
-        if not CLAIMS.search(body):
-            return match.group(0)
-        names = sorted(set(DECLARED.findall(body)) - {"top", "location", "window", "document"})
-        exports = "".join("if(typeof %s=='function')window.%s=%s;" % (n, n, n) for n in names)
-        return "%s(function(){%s\n;%s})();%s" % (opening, body, exports, closing)
-
-    return SCRIPT.sub(scoped, html)
-
-
-def page(html, over="", head="", limit=HTML_LIMIT):
-    """The complete document the device loads: no network, one bridge call for taps.
-    `over`: what the host itself draws over the screen (a picture's arrows, its banner);
-    `head`: the host's own script that runs before the screen's (a 3D picture's SNAPSHOT)."""
-    screen = own_scope(UNCLOSED.sub(r"\1 />", check_html(html, limit)))
-    return PAGE.replace("<!--HEAD-->", head).replace("<!--SCREEN-->", screen + over)
-
-
-# ---- pictures and the gallery ------------------------------------------------
-# What the host draws over a picture has its own tag names and inline styles, so the
-# picture's CSS (svg{width:100vw}, div{position:absolute}) does not reach it.
-OVER = "position:fixed;display:block;box-sizing:border-box;margin:0;padding:0;z-index:2147483000;"
-AMBER = "#ffc43d"
-# An unsaved picture says so itself: a draft's own banner reads "SKILL IN PROGRESS",
-# so a picture's draft is sent as an ordinary screen with this frame and label in the
-# page (no app change). They let every touch through to the picture.
-BANNER = (
-    '<echo-f style="' + OVER + "left:0;top:0;right:0;bottom:0;pointer-events:none;"
-    "border:4px solid " + AMBER + '"></echo-f>'
-    '<echo-t style="' + OVER + "left:14px;top:12px;padding:6px 14px;border-radius:10px;"
-    "pointer-events:none;background:" + AMBER + ';color:#221800;font:bold 16px sans-serif">'
-    'PICTURE IN PROGRESS<echo-s style="font-weight:normal"> \u00b7 not saved yet \u00b7 '
-    "say what to change, or \u201csave it\u201d</echo-s></echo-t>"
-)
-BUTTON = (
-    OVER + "width:68px;height:68px;border-radius:34px;background:rgba(8,16,24,.5);"
-    "border:2px solid rgba(255,255,255,.75);"
-)
-MARK = "position:absolute;display:block;box-sizing:border-box;"
-ARROW = MARK + "top:22px;width:20px;height:20px;-webkit-transform:rotate(45deg);transform:rotate(45deg);"
-GLYPHS = {
-    "previous": ARROW + "left:26px;border-left:5px solid #fff;border-bottom:5px solid #fff",
-    "next": ARROW + "left:18px;border-right:5px solid #fff;border-top:5px solid #fff",
-    # Four squares: the gallery's grid.
-    "grid": MARK + "left:17px;top:17px;width:10px;height:10px;border-radius:2px;background:#fff;"
-    "box-shadow:20px 0 #fff,0 20px #fff,20px 20px #fff",
-}
-PLACES = {
-    "previous": "left:10px;top:50%;margin-top:-34px",
-    "next": "right:10px;top:50%;margin-top:-34px",
-    "grid": "left:10px;top:10px",
-}
-# A touch on them reaches the store as a tap whose only content is where to go
-# (CustomSkillStore.navigate); the picture's own data is not involved.
-GO = "<script>function __echoGo(d){try{EchoBridge.post(JSON.stringify(d))}catch(e){}}</script>"
-
-
-def button(move):
-    return (
-        '<echo-b style="%s%s" onclick="event.stopPropagation();__echoGo({_gallery:\'%s\'})">'
-        '<echo-i style="%s"></echo-i></echo-b>' % (BUTTON, PLACES[move], move, GLYPHS[move])
-    )
-
-
-def three_d(html):
-    """Whether a screen loads the device's three.js (a 3D scene)."""
-    return bool(THREE_JS_TAG.search(html or ""))
-
-
-# ---- a 3D picture's still ------------------------------------------------------
-# In the gallery a 3D picture is a still, never a live scene. While it is open full
-# screen (a draft or saved), the page's own wrapper takes one small JPEG of the running
-# scene and posts it like a tap: {"_poster": "data:image/jpeg;base64,..."}. The store
-# keeps it with the picture (`poster`, for the html it was taken of) and the gallery tile
-# shows it; until then, or when none can be taken, a drawn tile (still_tile).
-#
-# A WebGL canvas without preserveDrawingBuffer can be read only right after a draw, in
-# the same task. The wrapper does not set that flag (it can cost every frame on the
-# device's tiled GPU): it notes the WebGL canvases the page makes and copies them right
-# after a requestAnimationFrame callback, once the scene has run for POSTER_WAIT_MS. A
-# copy that is all one colour (taken after a callback that drew nothing) is tried again
-# on later frames. The device's bridge takes at most 4000 characters a post, so the
-# image is made smaller (quality, then size) until it fits POSTER_LIMIT.
-POSTER = "_poster"
-POSTER_PREFIX = "data:image/jpeg;base64,"
-POSTER_LIMIT = 3900
-POSTER_WIDTH = 240
-POSTER_MAX = (320, 200)
-POSTER_WAIT_MS = 1500
-SNAPSHOT = """<script>(function(){
-var P=HTMLCanvasElement.prototype,get=P.getContext,raf=window.requestAnimationFrame,gl=[],first=0,frames=0,tries=0,done=false;
-P.getContext=function(kind){var c=get.apply(this,arguments);if(c&&/webgl/i.test(String(kind))&&gl.indexOf(this)<0)gl.push(this);return c};
-function snap(){var w=innerWidth,h=innerHeight;if(!w||!h)return false;
-var W=<!--WIDTH-->,H=Math.min(150,Math.round(W*h/w)),c=document.createElement('canvas');c.width=W;c.height=H;var x=c.getContext('2d');
-var bg=getComputedStyle(document.body).backgroundColor;x.fillStyle=!bg||/^rgba\\(.*,\\s*0\\)$/.test(bg)?'#0f1c26':bg;x.fillRect(0,0,W,H);
-for(var i=0;i<gl.length;i++){var r=gl[i].getBoundingClientRect();if(r.width>0&&r.height>0)x.drawImage(gl[i],r.left*W/w,r.top*H/h,r.width*W/w,r.height*H/h)}
-var d=x.getImageData(0,0,W,H).data,lo=255,hi=0;for(var k=0;k<d.length;k+=28){var v=(3*d[k]+6*d[k+1]+d[k+2])/10;if(v<lo)lo=v;if(v>hi)hi=v}
-if(hi-lo<12)return false;
-for(var s=0;s<3;s++){var o=c;if(s){o=document.createElement('canvas');o.width=Math.round(W*(1-.2*s));o.height=Math.round(H*(1-.2*s));o.getContext('2d').drawImage(c,0,0,o.width,o.height)}
-for(var q=.7;q>.2;q-=.12){var u=o.toDataURL('image/jpeg',q);if(u.indexOf('<!--PREFIX-->')==0&&u.length<=<!--LIMIT-->){try{EchoBridge.post(JSON.stringify({<!--KEY-->:u}))}catch(e){}return true}}}
-return true}
-window.requestAnimationFrame=function(f){return raf.call(window,function(t){f(t);if(done||!gl.length)return;if(!first)first=t;frames++;
-if(frames>=30&&t-first>=<!--WAIT-->){try{if(snap()||++tries>=20)done=true}catch(e){done=true}}})};
-})();</script>"""
-SNAPSHOT = (
-    SNAPSHOT.replace("<!--WIDTH-->", str(POSTER_WIDTH))
-    .replace("<!--PREFIX-->", POSTER_PREFIX)
-    .replace("<!--LIMIT-->", str(POSTER_LIMIT))
-    .replace("<!--KEY-->", POSTER)
-    .replace("<!--WAIT-->", str(POSTER_WAIT_MS))
-)
-
-
-def jpeg_size(raw):
-    """(width, height) of a baseline or progressive JPEG, or None when it is not one."""
-    if raw[:3] != b"\xff\xd8\xff" or not raw.endswith(b"\xff\xd9"):
-        return None
-    at = 2
-    while at + 9 < len(raw):
-        if raw[at] != 0xFF:
-            return None
-        marker = raw[at + 1]
-        if marker == 0xFF:
-            at += 1
-            continue
-        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
-            at += 2
-            continue
-        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            return int.from_bytes(raw[at + 7 : at + 9], "big"), int.from_bytes(raw[at + 5 : at + 7], "big")
-        at += 2 + int.from_bytes(raw[at + 2 : at + 4], "big")
-    return None
-
-
-def check_poster(value):
-    """A 3D picture's still as its page sent it: a small JPEG data URI, or ValueError."""
-    if not isinstance(value, str) or not value.startswith(POSTER_PREFIX):
-        raise ValueError("A picture's still must be a JPEG data URI")
-    if len(value) > POSTER_LIMIT:
-        raise ValueError("A picture's still exceeds %d characters" % POSTER_LIMIT)
-    try:
-        raw = base64.b64decode(value[len(POSTER_PREFIX) :], validate=True)
-    except ValueError:
-        raise ValueError("A picture's still is not base64") from None
-    size = jpeg_size(raw)
-    if not size or not (0 < size[0] <= POSTER_MAX[0] and 0 < size[1] <= POSTER_MAX[1]):
-        raise ValueError("A picture's still must be a JPEG of at most %dx%d" % POSTER_MAX)
-    return value
-
-
-def html_key(html):
-    """What a still was taken of: a changed picture needs a new one."""
-    return hashlib.sha256(html.encode()).hexdigest()[:16]
-
-
-def current_poster(picture):
-    """The picture's still when it was taken of its html as it is now, else None."""
-    poster = picture.get("poster")
-    if not isinstance(poster, dict) or poster.get("of") != html_key(picture.get("html") or ""):
-        return None
-    try:
-        return check_poster(poster.get("image"))
-    except ValueError:
-        return None
-
-
-def picture_page(html, draft=False, neighbours=False):
-    """A picture's document: the picture, and over it the "in progress" banner while it
-    is unsaved, or the way back to the gallery and (with other pictures) to the next
-    and the previous one once it is saved. A 3D picture's page takes its still (SNAPSHOT)."""
-    head = SNAPSHOT if three_d(html) else ""
-    if draft:
-        return page(html, BANNER, head, PICTURE_HTML_LIMIT)
-    moves = ("grid", "previous", "next") if neighbours else ("grid",)
-    return page(html, "".join(button(move) for move in moves) + GO, head, PICTURE_HTML_LIMIT)
-
-
-# What a device receives for one screen: the skill.state event the host sends
-# (audio_protocol.encode_event: a 6-byte header and compact JSON, with the session and
-# connection ids). A device refuses a larger packet and drops the connection.
-PACKET_LIMIT = 65536
-PACKET_SPARE = 512
-
-
-def packet_bytes(screen):
-    body = {"name": "skill.state", "data": {"session": "0" * 36, "skill": screen, "connection": "0" * 36}}
-    return 6 + len(json.dumps(body, separators=(",", ":")).encode())
-
-
-def picture_fits(picture):
-    """Refuse a picture whose full screen (its html in the page, with the banner or the
-    buttons, its data and what its screen keeps) would not fit one device packet."""
-    for draft in (True, False):
-        screen = {
-            "status": "open",
-            "revision": 10**9,
-            "name": picture["name"],
-            "page": picture_page(picture["html"], draft=draft, neighbours=True),
-            "data": {**(picture.get("data") or {}), WORKING: True},
-            "badge": "PICTURE",
-            "draft": True,
-        }
-        if picture.get("state") is not None:
-            screen["state"] = picture["state"]
-        if packet_bytes(screen) > PACKET_LIMIT - PACKET_SPARE:
-            raise ValueError("The picture is too large to send to the device")
-    return picture
-
-
-# A miniature is the picture itself, alive, in a frame of the gallery's page. Its Echo
-# has no way out: touching a miniature opens the picture, it does not change it. It loads
-# no three.js: a 3D picture is a still in the gallery (still_tile). It never shows the
-# "working on it" sign either, so that is left out: each tile on a gallery page carries
-# this document, and the room saved is room for larger pictures.
-FRAME = re.sub(r"try\{window\.EchoBridge[^}]*\}catch\(e\)\{\}", "", PAGE)
-FRAME = re.sub(r"\n@-webkit-keyframes echo-working.*\n@keyframes echo-working[^\n]*\}\}", "", FRAME)
-FRAME = re.sub(r"window\.__echoSign=function.*?appendChild\(e\)\};\n", "", FRAME, flags=re.S)
-FRAME = FRAME.replace("window.__echoSign(on)", "").replace(" " + THREE_JS_URL, "").replace("<!--HEAD-->", "")
-GALLERY_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; child-src about:; frame-src about:">
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1c26;color:#edf3f7;font-family:sans-serif;-webkit-user-select:none;user-select:none}
-#g{position:absolute;left:0;top:0;right:0;bottom:0;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-align-content:center;align-content:center;-webkit-justify-content:center;justify-content:center}
-.t{position:relative;width:30vw;margin:1.2vh 1.1vw}
-.m{position:relative;width:30vw;height:30vh;overflow:hidden;border-radius:12px;background:#0b141c;box-shadow:0 0 0 2px #2b4152}
-.m iframe{display:block;width:100vw;height:100vh;border:0;pointer-events:none;-webkit-transform:scale(.3);transform:scale(.3);-webkit-transform-origin:0 0;transform-origin:0 0}
-.m img,.m svg{display:block;width:100%;height:100%;object-fit:cover}
-.d{position:absolute;right:8px;top:8px;padding:2px 9px;border-radius:9px;background:rgba(8,16,24,.7);color:#ffc43d;font:bold 16px sans-serif}
-.n{height:9vh;line-height:9vh;font-size:26px;font-weight:bold;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.h{position:absolute;left:0;top:0;right:0;bottom:0}
-.t:active .m{box-shadow:0 0 0 4px #60e2c3}
-.paged .t,.paged .m{width:26vw}.paged .m{height:26vh}
-.paged .m iframe{-webkit-transform:scale(.26);transform:scale(.26)}
-.a{position:absolute;top:50%;margin-top:-34px;width:68px;height:68px;border-radius:34px;box-sizing:border-box;background:#1c3040;border:2px solid rgba(255,255,255,.75)}
-.a i{position:absolute;top:22px;width:20px;height:20px;box-sizing:border-box;-webkit-transform:rotate(45deg);transform:rotate(45deg)}
-.l{left:4px}.l i{left:26px;border-left:5px solid #fff;border-bottom:5px solid #fff}
-.r{right:4px}.r i{left:18px;border-right:5px solid #fff;border-top:5px solid #fff}
-.p{position:absolute;left:0;right:0;bottom:1vh;text-align:center;font-size:18px;color:#9fb6c6}
-.e{margin:auto;font-size:28px;text-align:center;line-height:1.6;color:#9fb6c6}</style>
-<script>function go(d){try{EchoBridge.post(JSON.stringify(d))}catch(e){}}</script>
-</head><body><!--GALLERY--></body></html>"""
-# The drawn tiles, when there is no still or no live miniature: a cube for a 3D picture,
-# hills under a sun for a 2D one too large for a live frame on a gallery page.
-DRAWN = (
-    '<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice">'
-    '<rect width="160" height="100" fill="#13283a"/>%s</svg>'
-)
-CUBE = (
-    '<polygon points="80,22 106,36 80,50 54,36" fill="#60e2c3"/>'
-    '<polygon points="54,36 80,50 80,80 54,66" fill="#2f8f7c"/>'
-    '<polygon points="106,36 80,50 80,80 106,66" fill="#ffc43d"/>'
-)
-HILLS = (
-    '<circle cx="118" cy="30" r="12" fill="#ffc43d"/>'
-    '<polygon points="0,100 0,70 40,46 78,72 110,54 160,80 160,100" fill="#2f8f7c"/>'
-)
-
-
-def empty_gallery():
-    """The gallery with nothing in it: how to make a picture, addressed by the assistant's
-    name when it has one (text_norm.WAKE_WORDS)."""
-    from ..text_norm import WAKE_WORDS
-
-    said = "%s, create" % min(WAKE_WORDS).capitalize() if WAKE_WORDS else "Create"
-    return (
-        '<div id="g"><div class="e">No pictures yet.<br>Say \u201c%s a new animated picture\u201d.</div></div>'
-        % said
-    )
-
-
-def script_json(value):
-    """JSON that is safe inside a <script> element."""
-    return (
-        json.dumps(value, ensure_ascii=False)
-        .replace("</", "<\\/")
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
-    )
-
-
-def attribute(text):
-    """Text inside a single-quoted attribute (a miniature's srcdoc). Only & and ' need
-    escaping there; < is escaped too, so no tag ("</script>", "<b>") stands in the
-    gallery's page outside its own markup. A double quote stays as it is: it costs two
-    characters in the JSON packet, &quot; six (pictures are written with them)."""
-    return text.replace("&", "&amp;").replace("'", "&#39;").replace("<", "&lt;")
-
-
-def tile(picture, inside, badge=""):
-    """One gallery tile around what it shows; the layer over it takes the touch."""
-    return (
-        '<div class="t"><div class="m">%s%s</div><div class="n">%s</div>'
-        "<div class=\"h\" onclick='go(%s)'></div></div>"
-        % (
-            inside,
-            badge,
-            markup.escape(picture["name"]),
-            markup.escape(json.dumps({"_gallery": "open", "name": picture["name"]}), quote=True),
-        )
-    )
-
-
-def still_tile(picture):
-    """A 3D picture in the gallery: its still, or the drawn cube until one was taken."""
-    poster = current_poster(picture)
-    inside = '<img src="%s" alt="">' % poster if poster else DRAWN % CUBE
-    return tile(picture, inside, '<i class="d">3D</i>')
-
-
-def miniature(picture):
-    """One gallery tile. A 2D picture is its own document, with its data and what its
-    screen keeps, drawn at full size in a sandboxed frame and scaled down by the page's
-    CSS. A 3D picture is a still (still_tile), and a 2D one whose live frame alone would
-    not fit a gallery page is drawn hills: never a blank tile, never a live WebGL frame."""
-    if three_d(picture["html"]):
-        return still_tile(picture)
-    drawn = "<script>window.__echoShow(%s,%s)</script>" % (
-        script_json(picture.get("data") or {}),
-        script_json(picture.get("state")),
-    )
-    document = FRAME.replace(
-        "<!--SCREEN-->",
-        own_scope(UNCLOSED.sub(r"\1 />", check_html(picture["html"], PICTURE_HTML_LIMIT))) + drawn,
-    )
-    live = tile(
-        picture,
-        '<iframe sandbox="allow-scripts" scrolling="no" tabindex="-1" srcdoc=\'%s\'></iframe>'
-        % attribute(document),
-    )
-    if len(json.dumps(live)) > GALLERY_BUDGET:
-        return tile(picture, DRAWN % HILLS)
-    return live
-
-
-def gallery_pages(pictures):
-    """The gallery's pages, each a list of pictures: at most GALLERY_TILES, and fewer
-    when their miniatures together would not fit a device packet."""
-    pages, size = [], 0
-    for picture in pictures:
-        cost = len(json.dumps(miniature(picture)))
-        if not pages or len(pages[-1]) == GALLERY_TILES or size + cost > GALLERY_BUDGET:
-            pages.append([])
-            size = 0
-        pages[-1].append(picture)
-        size += cost
-    return pages
-
-
-def gallery_page(pictures, index=0):
-    """(the gallery document showing page `index`, that index within range)."""
-    pages = gallery_pages(pictures)
-    if not pages:
-        return GALLERY_PAGE.replace("<!--GALLERY-->", empty_gallery()), 0
-    index = max(0, min(index, len(pages) - 1))
-    body = '<div id="g"%s>%s</div>' % (
-        ' class="paged"' if len(pages) > 1 else "",
-        "".join(miniature(picture) for picture in pages[index]),
-    )
-    if len(pages) > 1:
-        for side, other in (("l", index - 1), ("r", index + 1)):
-            body += "<div class=\"a %s\" onclick='go(%s)'><i></i></div>" % (
-                side,
-                markup.escape(json.dumps({"_gallery": "page", "page": other % len(pages)}), quote=True),
-            )
-        body += '<div class="p">%d / %d</div>' % (index + 1, len(pages))
-    return GALLERY_PAGE.replace("<!--GALLERY-->", body), index
-
-
 def validate_payload(action, arguments):
     if arguments.get("html") is not None:
         check_html(arguments["html"], html_limit(action))
@@ -798,28 +131,7 @@ def validate_payload(action, arguments):
         slug(arguments["name"])
 
 
-def for_local_planner(view):
-    """What the small local planner needs: which skills exist, not their contents."""
-    return {
-        "status": view.get("status", "closed"),
-        "saved": [
-            {"name": s.get("name"), "description": s.get("description")} for s in view.get("saved", [])
-        ],
-        **({"open": view["open"]} if view.get("open") else {}),
-    }
-
-
-def history_arguments(arguments):
-    """Keep screens and data out of the rolling conversation history."""
-    return {k: v for k, v in arguments.items() if k in {"name", "expected_revision"}}
-
-
-def is_action(name):
-    """A custom skill's or picture's action (skill.*, picture.*): this store's."""
-    return str(name).startswith(("skill.", "picture."))
-
-
-class CustomSkillStore:
+class SkillStore:
     def __init__(self, directory=None, profile="default", clock=time.time):
         self.lock = threading.RLock()
         self.clock = clock
@@ -1302,7 +614,7 @@ class CustomSkillStore:
         for key in ("description", "triggers", "instructions"):
             if arguments.get(key) is not None:
                 base[key] = arguments[key]
-        self._redraw(base, arguments)
+        redraw(base, arguments)
         if arguments.get("interactive") is not None:
             base["interactive"] = bool(arguments["interactive"])
         if renamed and arguments.get("triggers") is None:
@@ -1327,16 +639,6 @@ class CustomSkillStore:
         check_html(base["html"])
         self.session.update(status="building", name=name, kind=None, draft=base)
 
-    @staticmethod
-    def _redraw(base, arguments):
-        """The one place a draft's screen is replaced, for a skill and for a picture: by
-        the whole page the plan sends, or by its edits made on the page there is. A
-        refused edit leaves the draft exactly as it was (changed_html raises first)."""
-        limit = PICTURE_HTML_LIMIT if base.get("kind") == "picture" else HTML_LIMIT
-        html = changed_html(base.get("html"), arguments, limit)
-        if html is not None:
-            base["html"] = html
-
     def _picture_draft(self, arguments):
         """A new picture, a change to the one being made, or a saved picture taken up
         again: a name and a screen, nothing else to invent."""
@@ -1352,7 +654,7 @@ class CustomSkillStore:
         else:
             base = {}
         base.update(name=name, kind="picture")
-        self._redraw(base, arguments)
+        redraw(base, arguments)
         if arguments.get("data") is not None:
             base["data"] = parse_data(arguments["data"])
         if not base.get("html"):
@@ -1520,7 +822,7 @@ class CustomSkillStore:
             ):
                 raise ValueError("No picture on screen")
             shown = picture or draft
-            if not three_d(shown["html"]):
+            if not loads_library(shown["html"]):
                 raise ValueError("Only a 3D picture keeps a still")
             if current_poster(shown):
                 return False

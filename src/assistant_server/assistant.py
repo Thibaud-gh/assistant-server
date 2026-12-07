@@ -59,7 +59,7 @@ class Assistant:
         audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice).
     memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
         folder.
-    skills: the saved skills (skills.store.CustomSkillStore; `assistant.custom_skills`).
+    skills: the saved skills (skills.store.SkillStore; `assistant.custom_skills`).
         Default: in the data folder.
     config: the data folder (config.Config). Default: `config.current()`.
     log: `log(event, **fields)` for the pipeline's events. Default: none.
@@ -296,7 +296,7 @@ class Assistant:
             progress(event, **{**values, "planner_label": label})
 
         if state.get("_custom_skill_request"):
-            from .skills.store import building_request
+            from .skills.routing import building_request
 
             if building_request(text, state):
                 progress("gpt.commentary", text="One moment, I'm working on the screen.")
@@ -626,7 +626,7 @@ class Assistant:
 
     def history_actions(self, actions):
         """The actions as the history keeps them (a skill's screen is not repeated)."""
-        from .skills.store import history_arguments, is_action
+        from .skills.routing import history_arguments, is_action
 
         return [
             (

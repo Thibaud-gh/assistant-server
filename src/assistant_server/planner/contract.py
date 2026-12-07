@@ -92,7 +92,7 @@ def custom_mode_of(state):
 
     A request that is surely about one (a skill or picture open, being built or named)
     gets the same planner as any other: the planner sees what is open and decides from
-    context, and the host keeps an open skill's screen (skills.store.one_screen). A
+    context, and the host keeps an open skill's screen (skills.routing.one_screen). A
     separate planner kind for such requests started a cold process whenever the kind was
     guessed wrong when listening began."""
     if state.get("_custom_skill_request") or state.get("_custom_skills_available"):
@@ -214,9 +214,10 @@ def turn_notes(state):
     if custom.get("status") == "building":
         notes.append(PICTURE_NOTE if (custom.get("draft") or {}).get("kind") == "picture" else BUILDING_NOTE)
     if state.get("_three_js"):
-        from ..skills.store import THREE_JS_NOTE
+        # A skill turn on a device that serves page libraries: what each one offers.
+        from ..skills.pages import LIBRARIES
 
-        notes.append(THREE_JS_NOTE)
+        notes.extend(library.note for library in LIBRARIES.values())
     for name in (state.get("user_profile") or {}).get("full") or ():
         notes.append(FULL_NOTE % (name, MEMORY_LIMIT))
     return [wording.apply(note) for note in notes]

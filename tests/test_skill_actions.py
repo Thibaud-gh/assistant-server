@@ -8,7 +8,8 @@ import unittest
 
 
 from assistant_server.skills import sandbox as skill_actions
-from assistant_server.skills.store import CustomSkillStore, EditRefused, check_edits
+from assistant_server.skills.edits import check_edits, EditRefused
+from assistant_server.skills.store import SkillStore
 
 RIGHT = {
     "name": "right_answer",
@@ -79,7 +80,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_a_draft_keeps_its_actions_and_skill_act_runs_one_while_built_and_when_saved(self):
         with tempfile.TemporaryDirectory() as folder:
-            store = CustomSkillStore(directory=folder)
+            store = SkillStore(directory=folder)
             draft(store)
             played = store.apply(
                 "skill.act",
@@ -110,7 +111,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_the_planner_sees_the_code_while_building_and_only_the_names_when_saved(self):
         with tempfile.TemporaryDirectory() as folder:
-            store = CustomSkillStore(directory=folder)
+            store = SkillStore(directory=folder)
             draft(store)
             view, _ = store.context("make the films harder")
             self.assertIn("def run", view["draft"]["actions"][0]["code"])
