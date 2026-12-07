@@ -1,27 +1,30 @@
-"""The turn engine: one DeviceSession per device connection, with no transport in it.
+"""The turn engine: everything about time and audio for one device, with no transport in it.
 
-A DeviceSession holds everything about time and audio for one device: which turn owns
-the microphone and which owns the speaker, the streamed audio going to the recogniser,
-the end-of-speech boundary, resume ("the speaker went on") and barge-in, the window
-after a reply, the commit, and the paced playback of speech. It decides; the device
-carries out (assistant_server.session.device.Device). A device adapter feeds it audio
-frames and device signals and implements the callbacks; the assistant's turns
-(`assistant.begin(session, turn_id)`) call it to commit, refresh and speak.
+`TurnEngine` is the low-level layer under `DeviceSession` (assistant_server.session). It
+holds which turn owns the microphone and which owns the speaker, the streamed audio going
+to the recogniser, the end-of-speech boundary, resume ("the speaker went on") and barge-in,
+the window after a reply, the commit, and the paced playback of speech. It decides; a
+device adapter carries out (assistant_server.session.adapter.DeviceAdapter). An adapter
+feeds it audio frames and device signals and implements the callbacks; the assistant's
+turns (`assistant.begin(engine, turn_id)`) call it to commit, refresh and speak.
+
+Use it directly only for a device with its own wire that must follow it frame by frame;
+`DeviceSession` is this engine with a built-in adapter, for every other device.
 
 Collaborators are passed in: the recogniser (`asr`: begin(turn, publish, complete) -> a
 streaming turn with feed, count, condition, request_snapshot, finish), the assistant, an
 optional recording store, and optionally the end-of-speech and resume detector
-(`endpoint`: a pair (Endpoint class, ResumeRules class)). Without one the session builds
-the package's DesktopEndpoint on the data folder's CPU models, shared by every session:
-the learned end of speech when the device sends no score, the fused rule with its score.
+(`endpoint`: a pair (Endpoint class, ResumeRules class)). Without one the engine builds
+the package's DesktopEndpoint on the CPU models (`models`, by default those of the data
+folder, shared by every engine): the learned end of speech when the device sends no
+score, the fused rule with its score.
 
-Echo: a device that cancels its own echo (`Capabilities.echo_cancellation`) is listened
-to over its replies (barge-in by voice, the pause and judge). One that does not is not:
-while a reply may be audible its microphone reaches nothing, only a new trigger
-interrupts the reply, and the window after a reply opens once the reply has played
-(when the device reports it drained; its audio stays silent until `output_latency_s`
-after the last frame, so the reply's own tail opens nothing), closing by itself after
-its quiet time.
+Echo: a device that cancels its own echo (`echo_cancellation`) is listened to over its
+replies (barge-in by voice, the pause and judge). One that does not is not: while a reply
+may be audible its microphone reaches nothing, only a new trigger interrupts the reply,
+and the window after a reply opens once the reply has played (when the adapter reports it
+drained; its audio stays silent until `output_latency_s` after the last frame, so the
+reply's own tail opens nothing), closing by itself after its quiet time.
 
 The names of the state below are those of the code this was extracted from: `session`
 is the turn whose capture is open, `asr_owner` the turn the recogniser and the device's
@@ -42,7 +45,7 @@ import uuid
 import numpy as np
 
 from ..asr_limits import MAX_FRAMES, MAX_SAMPLES
-from .device import FRAME, Capabilities, Speech, Trigger
+from .adapter import FRAME, Speech, Trigger
 
 
 def audio_levels(frames):
@@ -67,7 +70,7 @@ def audio_levels(frames):
 
 class DeviceActions:
     """The device's state and declared actions, as an assistant turn asks for them
-    (`session.gateway.dispatch(request)`), from the device's optional `state()` and
+    (`engine.gateway.dispatch(request)`), from the adapter's optional `state()` and
     `perform(action, arguments, request_id)`."""
 
     def __init__(self, device):
@@ -85,62 +88,85 @@ class DeviceActions:
         return result if isinstance(result, dict) else {"status": str(result)}
 
 
-class DeviceSession:
+class TurnEngine:
     """The turn state machine for one device connection (see the module docstring)."""
 
     # Device state and actions for the assistant's turns (DeviceActions), or None.
     gateway = None
 
-    # (Endpoint class, ResumeRules class), when the session decides end of speech itself.
+    # (Endpoint class, ResumeRules class), when the engine decides end of speech itself.
     endpoint_types = None
+    # The CPU models of the package's own endpoint (endpoint.models.EndpointModels, or any
+    # object with `turn` and `turn_stream()`); None: those of the data folder.
+    models = None
     # A local sink for the microphone audio (a speaker to monitor it), or None.
     monitor_output = None
     # The voice bar in the window after a reply when demo_people() gives stand-in voices.
     DEMO_WINDOW_SPEAKER = None
     # Samples of audio before a speech onset a handed-over turn starts with (0.2 s): a
-    # device may keep this much lead-in before the onset it is given (Device.continue_turn).
+    # device may keep this much lead-in before the onset it is given (continue_turn).
     LEAD_IN = 3200
 
     def __init__(
         self,
-        device,
+        adapter,
         log=None,
         *,
         assistant=None,
         asr=None,
         endpoint=None,
+        models=None,
         recordings=None,
-        capabilities: Capabilities | None = None,
-        **config,
+        echo_cancellation=False,
+        device_score_weight=0.0,
+        can_pause_playback=False,
+        turn_models=None,
+        resume_settings=None,
+        voice_profile=None,
+        voice_people=None,
+        speech_levels=None,
+        resume_asr="buffered",
+        no_speculative_eou=False,
+        data=None,
     ):
-        """`config`: turn_models, resume_settings, voice_profile, voice_people, speech_levels
-        (objects with snapshot()), resume_asr ("buffered" or "continuous"), no_speculative_eou,
-        data (an assistant_server.config.Config for the shared models; default: current()).
+        """`adapter`: the DeviceAdapter callbacks. `endpoint`: (Endpoint class, ResumeRules
+        class) instead of the package's own; `models`: the CPU models of the package's own
+        (default: endpoint.models.shared(data)). `echo_cancellation`: the microphone is
+        already echo-cancelled; `device_score_weight`: weight of the device's score (0: the
+        engine decides alone); `can_pause_playback`: the device pauses and resumes its
+        speaker (the barge-in pause, with echo cancellation). The tuned settings
+        (`turn_models`, `resume_settings`, `voice_profile`, `voice_people`, `speech_levels`:
+        objects with snapshot(); `resume_asr`: "buffered" or "continuous") default to the
+        package's own.
 
-        Without `endpoint` the session decides end of speech with the package's own
-        DesktopEndpoint and the CPU models of the data folder (endpoint.models.shared),
-        loaded on the first turn: the learned end without a device score
-        (`Capabilities.device_score_weight` 0), the fused rule with one."""
-        self._device = device
-        known = ("turn_models", "resume_settings", "voice_profile", "voice_people", "speech_levels", "data")
-        self.config = SimpleNamespace(**{**dict.fromkeys(known), "resume_asr": "buffered", **config})
-        self.endpoint_types = endpoint
-        self.gateway = DeviceActions(device)
-        self._init_state(log or (lambda event, **fields: None), assistant, asr, recordings)
-        capabilities = capabilities or getattr(device, "capabilities", None) or Capabilities()
-        self.capabilities = capabilities
-        self.closes_window = True
-        self.echo_cancellation = bool(capabilities.echo_cancellation)
-        self.device_weight = float(capabilities.device_score_weight)
-        self.progress_speech = capabilities.interim_speech
-        self.ready_response = capabilities.early_commit
-        self.session_endpointing = bool(capabilities.session_endpointing and capabilities.early_commit)
-        self.continuous_capture = bool(capabilities.continuous_capture and self.session_endpointing)
-        # Pausing a reply for a judge listens over it: only with the device's own echo
-        # cancellation.
-        self.can_pause_playback = bool(
-            capabilities.can_pause_playback and self.continuous_capture and self.echo_cancellation
+        The engine starts with the mechanics of a device that streams one capture across
+        turns: interim speech (`progress_speech`), an early commit (`ready_response`), its
+        own end of speech (`session_endpointing`) and the handoff on one stream
+        (`continuous_capture`). An adapter whose device lacks one sets it False."""
+        self._adapter = adapter
+        self.config = SimpleNamespace(
+            turn_models=turn_models,
+            resume_settings=resume_settings,
+            voice_profile=voice_profile,
+            voice_people=voice_people,
+            speech_levels=speech_levels,
+            resume_asr=resume_asr,
+            no_speculative_eou=no_speculative_eou,
+            data=data,
         )
+        self.endpoint_types = endpoint
+        self.models = models
+        self.gateway = DeviceActions(adapter)
+        self._init_state(log or (lambda event, **fields: None), assistant, asr, recordings)
+        self.closes_window = True
+        self.echo_cancellation = bool(echo_cancellation)
+        self.device_weight = float(device_score_weight)
+        self.progress_speech = True
+        self.ready_response = True
+        self.session_endpointing = True
+        self.continuous_capture = True
+        # Pausing a reply for a judge listens over it: only with echo cancellation (barge_ready).
+        self.can_pause_playback = bool(can_pause_playback)
 
     def _init_state(self, log, assistant, asr, recordings):
         self.log = log
@@ -198,11 +224,11 @@ class DeviceSession:
         self.wait_activity = False
         self.endpoint_epoch = 0
         self.recording_origin = 0
-        # Whether the microphone is echo-cancelled by the device (Capabilities). An adapter
-        # that does not go through __init__ keeps listening over its replies.
+        # Whether the microphone is echo-cancelled by the device. An adapter that does not
+        # go through __init__ keeps listening over its replies.
         self.echo_cancellation = True
-        # The device score's weight (Capabilities.device_score_weight) for the package's own
-        # endpoint; None: the endpoint's own default.
+        # The device score's weight for the package's own endpoint; None: the endpoint's
+        # own default.
         self.device_weight = None
         # Without echo cancellation: the microphone reaches no detector before this moment
         # (monotonic seconds; the last reply frame sent plus output_latency_s).
@@ -212,16 +238,17 @@ class DeviceSession:
         self.fed = 0
         self.stream_base = 0
 
+
     @property
-    def device(self):
-        return self._device
+    def adapter(self):
+        return self._adapter
 
     def _tell(self, owner, scope, call, *args, **kwargs):
         """Call the device for `owner`, when that turn still owns the speaker (scope
         "audio") or the capture (scope "asr"); False when it does not. Raises OSError
         once the session is closed. A device whose transport checks ownership itself, under
         the same lock (`checks_owner = True`), is given `owner` and `scope` instead."""
-        if getattr(self.device, "checks_owner", False):
+        if getattr(self.adapter, "checks_owner", False):
             return call(*args, owner=owner, scope=scope, **kwargs)
         with self.lock:
             if self.closed.is_set():
@@ -235,10 +262,10 @@ class DeviceSession:
         data = dict(data or {})
         turn = data.get("session", owner)
         if name == "assistant.done":
-            return self._tell(owner, scope, self.device.end_turn, turn, data)
+            return self._tell(owner, scope, self.adapter.end_turn, turn, data)
         if name == "assistant.event":
-            return self._tell(owner, scope, self.device.show_progress, turn, data)
-        handler = getattr(self.device, "event", None)
+            return self._tell(owner, scope, self.adapter.show_progress, turn, data)
+        handler = getattr(self.adapter, "event", None)
         return self._tell(owner, scope, handler, name, data) if callable(handler) else False
 
     # Plug-in points. A device adapter overrides what it supports.
@@ -263,7 +290,7 @@ class DeviceSession:
         from ..endpoint.device import ScoreStream
         from ..endpoint.models import shared
 
-        models = shared(getattr(self.config, "data", None))
+        models = self.models or shared(getattr(self.config, "data", None))
         if self.config.turn_models is None:
             self.config.turn_models = models.turn
         weight = self.device_weight or 0.0
@@ -323,10 +350,27 @@ class DeviceSession:
         return None
 
     def new_barge(self, owner, turn, reply, settle, log, judge=None, voice=None, spoken_s=None, request=None):
-        raise NotImplementedError("pausing a reply at a barge-in needs a barge implementation")
+        """A reply paused at a barge-in while a judge decides (judges.barge.Barge)."""
+        from ..judges import barge
+
+        return barge.Barge(
+            owner,
+            turn,
+            reply,
+            settle,
+            log,
+            judge=judge,
+            factory=self.new_barge_judge,
+            voice=voice,
+            spoken_s=spoken_s,
+            request=request,
+        )
 
     def new_barge_judge(self):
-        raise NotImplementedError("pausing a reply at a barge-in needs a judge")
+        """A judge process for a barge-in: the assistant's (judges.barge.new_judge)."""
+        from ..judges import barge
+
+        return barge.new_judge(self.assistant)
 
     def barge_mark(self, turn, event, **values):
         """A line in a turn's timeline, when it keeps one."""
@@ -462,7 +506,7 @@ class DeviceSession:
         """What was said was heard but not taken as a request (two people talking): the
         device may show it while listening ends."""
         try:
-            self._tell(owner, "asr", self.device.ignore_voice, owner, reason)
+            self._tell(owner, "asr", self.adapter.ignore_voice, owner, reason)
         except OSError:
             pass
 
@@ -476,7 +520,7 @@ class DeviceSession:
             return
         try:
             turn = self.session
-            self._tell(turn, "asr", self.device.name_speaker, turn, data.get("id"), data.get("name"))
+            self._tell(turn, "asr", self.adapter.name_speaker, turn, data.get("id"), data.get("name"))
         except OSError:
             pass
 
@@ -538,7 +582,7 @@ class DeviceSession:
         if reference is None and (activity or getattr(self.config, "voice_profile", None) is None):
             if activity:
                 self.interaction_update(store.pause("speaker_reference_unavailable"))
-            self._tell(owner, "audio", self.device.stop_turn, owner)
+            self._tell(owner, "audio", self.adapter.stop_turn, owner)
             return False
         who = self.turn_endpoint.who if self.turn_endpoint else None
         heard = self.turn_endpoint.heard() if self.turn_endpoint else None
@@ -630,7 +674,7 @@ class DeviceSession:
             if self.brain_turn:
                 self.brain_turn.signal("endpoint", "Desktop speech detection unavailable", state="error")
                 self.brain_turn.cancel("desktop_endpoint_error")
-            self._tell(owner, "audio", self.device.stop_turn, owner)
+            self._tell(owner, "audio", self.adapter.stop_turn, owner)
         elif kind == "resume_evidence" and self.brain_turn and not data.get("accepted"):
             # Something that may be the speaker going on is being weighed: an answer
             # already being given holds its pending actions a little longer.
@@ -704,7 +748,7 @@ class DeviceSession:
                     and owner == self.asr_owner
                 ):
                     self.log("endpoint.error", session=owner, reason="continuation_ack_timeout")
-                    self._tell(owner, "asr", self.device.stop_turn, owner)
+                    self._tell(owner, "asr", self.adapter.stop_turn, owner)
 
             timeout = threading.Timer(3, expired)
             timeout.daemon = True
@@ -712,7 +756,7 @@ class DeviceSession:
         self._tell(
             owner,
             "asr",
-            self.device.continue_turn,
+            self.adapter.continue_turn,
             owner,
             request["start_samples"],
             request["reason"],
@@ -879,7 +923,7 @@ class DeviceSession:
             self.new_endpoint(old, reference, None, monitor=True, who=who, heard=heard)
             self.endpoint_playback(self.turn_endpoint, True)
         try:
-            resumed = self._tell(None, "asr", self.device.resume_reply, old, new)
+            resumed = self._tell(None, "asr", self.adapter.resume_reply, old, new)
         except OSError:
             return
         if resumed is False:
@@ -894,7 +938,7 @@ class DeviceSession:
         if not self.closed.is_set():
             try:
                 # The device drops what it holds of the reply, as at the old barge-in.
-                self._tell(None, "asr", self.device.stop_reply, old, "speech_barge_in")
+                self._tell(None, "asr", self.adapter.stop_reply, old, "speech_barge_in")
             except OSError:
                 pass
         self.log("barge.stopped", session=old, next_session=barge.next, paused_ms=paused_ms, why=why)
@@ -947,7 +991,7 @@ class DeviceSession:
         with self.lock:
             if self.held(owner):
                 return None
-            return self._tell(owner, "audio", self.device.send_reply_frame, speech, encoded)
+            return self._tell(owner, "audio", self.adapter.send_reply_frame, speech, encoded)
 
     def end_speech(self, owner, cancel):
         """The reply's audio has all been sent: no pause may begin from now on. Waits while
@@ -973,7 +1017,7 @@ class DeviceSession:
         if not self._tell(
             owner,
             "asr",
-            self.device.close_mic,
+            self.adapter.close_mic,
             owner,
             barge_in=self.barge_in_allowed(),
             keep_monitoring=self.session_endpointing,
@@ -987,7 +1031,7 @@ class DeviceSession:
                 if owner != self.asr_owner:
                     raise RuntimeError("Input owner changed")
             if time.monotonic() > deadline:
-                self._tell(owner, "audio", self.device.stop_turn, owner)
+                self._tell(owner, "audio", self.adapter.stop_turn, owner)
                 raise TimeoutError("Device did not close capture")
         if self.pending_resume is not None and owner == self.asr_owner:
             data, self.pending_resume = self.pending_resume, None
@@ -1006,7 +1050,7 @@ class DeviceSession:
         settings = getattr(self.config, "speech_levels", None)
         level = SpeechGain(settings.snapshot()) if settings else None
         speech = Speech(owner, None)
-        self.device.open_reply(speech)
+        self.adapter.open_reply(speech)
         sequence = 0
         started = None
         next_frame = None
@@ -1036,7 +1080,7 @@ class DeviceSession:
                 if level is not None:
                     frame = level.apply(frame)
                 if started is None:
-                    if not self._tell(owner, "audio", self.device.begin_reply, speech):
+                    if not self._tell(owner, "audio", self.adapter.begin_reply, speech):
                         return
                     started = time.monotonic()
                     with self.lock:
@@ -1050,7 +1094,7 @@ class DeviceSession:
                     return
                 # A delayed send/chunk must not trigger a burst to catch up.
                 next_frame = max(next_frame, time.monotonic()) + 0.02
-                encoded = self.device.encode_reply_frame(speech, sequence, frame)
+                encoded = self.adapter.encode_reply_frame(speech, sequence, frame)
                 while (sent := self.send_speech(speech, encoded)) is None:
                     # The reply is paused for a barge-in: the rest waits.
                     if not self.hold_speech(owner, cancel):
@@ -1070,7 +1114,7 @@ class DeviceSession:
                 self._tell(
                     owner,
                     "audio",
-                    self.device.end_reply,
+                    self.adapter.end_reply,
                     speech,
                     follow_up=bool(follow_up) and not intermediate,
                     listen_ms=listening,
@@ -1101,10 +1145,10 @@ class DeviceSession:
                 # Failed/cancelled synthesis must not leave the device awaiting
                 # more audio or open a follow-up microphone on a partial reply.
                 try:
-                    self._tell(owner, "audio", self.device.end_reply, speech, follow_up=False)
+                    self._tell(owner, "audio", self.adapter.end_reply, speech, follow_up=False)
                 except OSError:
                     pass
-            self.device.release_reply(speech)
+            self.adapter.release_reply(speech)
             if waiter is not None:
                 with self.lock:
                     self.speech_waiters.pop(speech_id, None)
@@ -1226,7 +1270,7 @@ class DeviceSession:
         self.frames = []
         self.capture_stopped = threading.Event()
         if self.recording_store:
-            self._tell(None, "audio", self.device.recording_enabled, turn, self.recording is not None)
+            self._tell(None, "audio", self.adapter.recording_enabled, turn, self.recording is not None)
         if not self.comparison:
             return
         with self.lock:
@@ -1262,7 +1306,7 @@ class DeviceSession:
             if tentative:
                 data["tentative"] = True
             try:
-                if not self._tell(turn, "asr", self.device.show_transcript, turn, data):
+                if not self._tell(turn, "asr", self.adapter.show_transcript, turn, data):
                     return
             except OSError:
                 self.comparison.cancel(turn)
@@ -1282,7 +1326,7 @@ class DeviceSession:
 
         def complete(owner):
             try:
-                self._tell(owner, "asr", self.device.transcript_done, owner)
+                self._tell(owner, "asr", self.adapter.transcript_done, owner)
             except OSError:
                 return
             self.asr_turn = None
@@ -1372,7 +1416,7 @@ class DeviceSession:
             self.frames.append(frame)
             if self.recording and not self.recording.closed:
                 if not self.recording.write(frame):
-                    self._tell(None, "audio", self.device.recording_enabled, self.asr_owner, False)
+                    self._tell(None, "audio", self.adapter.recording_enabled, self.asr_owner, False)
             with self.asr_feed_lock:
                 if self.asr_turn:
                     if (
@@ -1549,7 +1593,7 @@ class DeviceSession:
                 self.barge_end("continuation_rejected", verdict="ignore")
                 return
             owner = self.asr_owner
-            self._tell(owner, "asr", self.device.stop_turn, owner)
+            self._tell(owner, "asr", self.adapter.stop_turn, owner)
 
     def pause_answered(self, turn, paused):
         """The device answered a pause request: whether it had something playing to pause."""
@@ -1562,7 +1606,7 @@ class DeviceSession:
         """The device cannot resume a paused reply (it no longer holds it)."""
         if turn == self.asr_owner and self.brain_turn and self.brain_turn.owner == turn:
             self.brain_turn.cancel("speech_barge_in")
-            self._tell(turn, "asr", self.device.stop_turn, turn)
+            self._tell(turn, "asr", self.adapter.stop_turn, turn)
 
     def close_turns(self):
         """The connection is gone: end every turn, endpoint, recording and pause."""
@@ -1594,7 +1638,7 @@ class DeviceSession:
         self.reply_owner = None
         self.asr_owner = None
 
-    # Conveniences for a device without its own framing (assistant_server.devices).
+    # Conveniences for an adapter without its own framing (DeviceSession uses them).
 
     connection_id = None
 
@@ -1627,8 +1671,8 @@ class DeviceSession:
     def device_score(self, sample, probability):
         """The device's one optional score: at `sample` (samples fed since the session
         began), its probability that the person has finished speaking (near 1) or is
-        speaking or starting again (near 0). Counted with Capabilities.device_score_weight;
-        ignored at weight 0 (the session then decides alone)."""
+        speaking or starting again (near 0). Counted with the device score weight;
+        ignored at weight 0 (the engine then decides alone)."""
         with self.packet_lock:
             endpoint = self.turn_endpoint
             if not self.device_weight or endpoint is None or type(sample) is not int:

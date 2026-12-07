@@ -1,18 +1,13 @@
-"""A device that plays a WAV file as its microphone: whole turns from recorded audio.
+"""A WAV file as a device's microphone: whole turns from recorded audio, for tests and offline runs.
 
-`FileDevice` is the reference device (LocalDevice) with a file for a microphone and a
-list for a speaker. It streams 16 kHz mono int16 audio to its DeviceSession in 20 ms
-pieces, in real time or faster, starts a turn at a given sample (as a wake word or a
-button would), and keeps what the assistant would have played. It declares no echo
-cancellation and no device score, like most devices: the session alone decides when the
-request is done.
-
-    device = FileDevice("request.wav", start_sample=0)
-    session = DeviceSession(device, log, assistant=assistant, asr=recogniser)
-    device.attach(session)
+    device = FileDevice("request.wav", assistant, start_sample=0)
     device.play(speed=4)          # four times real time; 0: as fast as the session keeps up
-    device.idle()
-    device.played                 # the assistant's audio, int16 frames
+    device.session.idle()
+    device.played                 # the assistant's audio, int16 pieces
+
+`FileDevice` streams 16 kHz mono int16 audio to a DeviceSession in 20 ms pieces and starts a
+turn at a given sample, as a wake word or a button would. Every other keyword goes to the
+DeviceSession (asr=, on_event=, ...).
 
 `ScriptedRecogniser` stands in for the speech recognisers when the words are known: it
 publishes given hypotheses ({"model", "text", "audio_samples", "final"}) once the audio
@@ -27,8 +22,7 @@ import wave
 
 import numpy as np
 
-from ..session.device import FRAME, RATE, Capabilities, Trigger
-from .local import LocalDevice
+from ..session import FRAME, RATE, DeviceSession
 
 
 def read_wav(path):
@@ -39,55 +33,42 @@ def read_wav(path):
         return np.frombuffer(source.readframes(source.getnframes()), dtype="<i2").astype(np.int16)
 
 
-class _Collector:
-    def __init__(self):
-        self.frames = []
-
-    def write(self, frame):
-        self.frames.append(np.asarray(frame, dtype=np.int16).reshape(-1).copy())
-
-
-class FileDevice(LocalDevice):
-    capabilities = Capabilities(
-        interim_speech=True, early_commit=True, session_endpointing=True, continuous_capture=True
-    )
-
-    def __init__(self, audio, start_sample=0, trigger=Trigger.BUTTON, tail_s=0.0, log=print):
+class FileDevice:
+    def __init__(self, audio, assistant, *, start_sample=0, trigger="button", tail_s=0.0, **options):
         """`audio`: a WAV path or int16 samples. `start_sample`: where the turn starts.
         `tail_s`: silence streamed after the file ends (the room going quiet)."""
-        super().__init__(output=_Collector(), log=log)
         pcm = read_wav(audio) if not isinstance(audio, np.ndarray) else np.asarray(audio, dtype=np.int16)
         self.audio = np.concatenate([pcm.reshape(-1), np.zeros(int(tail_s * RATE), dtype=np.int16)])
         self.start_sample = int(start_sample)
         self.trigger = trigger
         self.position = 0  # samples streamed so far
-        self.ticks = []  # callables given the position after each piece
-
-    @property
-    def played(self):
-        return list(self.output.frames)
+        self.played = []
+        self.closed = threading.Event()
+        self.session = DeviceSession(assistant, play=lambda pcm: self.played.append(pcm.copy()), **options)
 
     def play(self, speed=1.0, until=None):
         """Stream the file (to sample `until`, default its end). `speed`: 1 real time, 2 twice
-        as fast, 0 as fast as the device's queue empties (the session keeps up)."""
+        as fast, 0 as fast as the session keeps up."""
         end = len(self.audio) if until is None else min(len(self.audio), int(until))
         began = time.monotonic()
         while self.position < end and not self.closed.is_set():
             if self.position <= self.start_sample < self.position + FRAME:
                 # The trigger lands on a frame boundary: the turn's audio starts here.
-                self.press(self.trigger)
+                self.session.start_turn(self.trigger)
             piece = self.audio[self.position : self.position + FRAME]
-            self.microphone(piece)
+            self.session.feed(piece)
             self.position += len(piece)
-            for tick in self.ticks:
-                tick(self.position)
             if speed:
                 wait = began + self.position / RATE / speed - time.monotonic()
                 if wait > 0:
                     time.sleep(wait)
             else:
-                self.idle()
+                self.session.idle()
         return self.position
+
+    def close(self):
+        self.closed.set()
+        self.session.close()
 
 
 class ScriptedRecogniser:
