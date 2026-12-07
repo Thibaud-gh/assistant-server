@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assistant-server"
+version = "0.1.0"
+description = "A desktop voice-assistant server for any device that streams microphone audio"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# What every part needs: the turn engine, the rules, the planner contract and the stores.
+dependencies = [
+    "numpy",
+    "scipy",
+    "jsonschema",
+]
+
+[project.optional-dependencies]
+# Speech recognition on the GPU (Qwen3-ASR, and Nemotron streaming as the second hearing).
+asr = ["torch", "transformers>=5", "accelerate"]
+# The CPU models of the session's own end of speech and resume: the speech detector
+# (TEN VAD, or Silero with ASSISTANT_SERVER_VAD=silero), the end-of-turn models and the
+# speaker model the resume rule checks the voice with.
+endpoint = ["onnxruntime", "transformers>=5", "torch", "torchaudio", "huggingface_hub", "ten-vad"]
+# Naming speakers and enrolling voices (python -m assistant_server.enrol).
+speaker = ["assistant-server[endpoint]", "soundfile"]
+# The reference device on this computer's microphone and speakers (devices.LocalDevice),
+# and guided enrolment (enrol --record).
+audio = ["sounddevice"]
+# The computer device example: wake word and echo cancellation.
+computer = ["sounddevice", "openwakeword", "onnxruntime", "livekit"]
+# The dashboard's video replays (the live page needs nothing more).
+dashboard = ["soundfile"]
+test = ["soundfile"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+assistant_server = [
+    "planner/instructions.md",
+    "skills/SKILL.md",
+    "skills/actions.json",
+    "dashboard/*.html",
+    "dashboard/*.js",
+    "dashboard/README.md",
+    "examples/computer/screen.html",
+    "examples/computer/README.md",
+]
+
+[tool.black]
+line-length = 110
