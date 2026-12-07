@@ -57,14 +57,15 @@ class Assistant:
     tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
         audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice).
     memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
-        folder. False: none.
+        folder.
     skills: the saved skills (skills.store.CustomSkillStore; `assistant.custom_skills`).
         Default: in the data folder.
     config: the data folder (config.Config). Default: `config.current()`.
     log: `log(event, **fields)` for the pipeline's events. Default: none.
 
-    When a default cannot be built (a model not downloaded, the `claude` command missing,
-    no GPU), the error says what to run.
+    A part given as False is left out (None): `memory=False` keeps no memories. When a
+    default cannot be built (a model not downloaded, the `claude` command missing, no GPU),
+    the error says what to run.
     """
 
     # The route of a plan the planner made, as the history the planner reads back names it.
@@ -147,7 +148,7 @@ class Assistant:
     def planner(self):
         if self._planner is None:
             self._planner = defaults.planner(self.config, self.log)
-        return self._planner
+        return self._planner or None
 
     @planner.setter
     def planner(self, value):
@@ -158,13 +159,13 @@ class Assistant:
         if self._asr is None:
             self._asr = defaults.recogniser(self.config, self.log)
             self._own_asr = True
-        return self._asr
+        return self._asr or None
 
     @property
     def tts(self):
         if self._tts is None:
             self._tts = defaults.voice(self.config, self.log)
-        return self._tts
+        return self._tts or None
 
     @tts.setter
     def tts(self, value):
@@ -213,7 +214,7 @@ class Assistant:
             return self._asr_models
         if self._asr is None:
             return defaults.recogniser_names(self.config)
-        return tuple(getattr(self._asr, "models", None) or ("qwen",))
+        return tuple(getattr(self._asr or None, "models", None) or ("qwen",))
 
     @asr_models.setter
     def asr_models(self, value):
@@ -294,7 +295,7 @@ class Assistant:
                 progress("gpt.commentary", text="One moment, I'm working on the screen.")
         try:
             plan, timing = planner.ask(
-                text, dict(state), cancel, progress=planner_progress, timeout=timeout, effort=None
+                text, dict(state), cancel, progress=planner_progress, timeout=timeout, effort=effort
             )
         except CloudUnavailable as error:
             return self._unavailable(error, started)
