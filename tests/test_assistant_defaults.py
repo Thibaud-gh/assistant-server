@@ -56,6 +56,12 @@ class DefaultsTests(unittest.TestCase):
         self.assertIs(assistant.planner, self.planner)
         self.assertEqual(len(self.built), 3, "built once")
 
+    def test_prepare_builds_every_part_at_once(self):
+        assistant = Assistant(config=self.config)
+        self.assertIs(assistant.prepare(), assistant)
+        self.assertEqual(self.built, ["planner", "recogniser", "voice"])
+        self.assertTrue(self.config.memory.is_dir())
+
     def test_the_stores_live_in_the_data_folder(self):
         assistant = Assistant(config=self.config)
         self.assertEqual(list(assistant.history), [])

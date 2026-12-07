@@ -233,6 +233,12 @@ class Assistant:
     def primary_asr(self, value):
         self._primary_asr = value
 
+    def prepare(self):
+        """Build every part now (the planner, the recogniser, the voice, the stores), so the
+        first request waits for none of them and a missing one fails at once. Returns self."""
+        self.planner, self.asr, self.tts, self.memory, self.custom_skills, self.history
+        return self
+
     # The rules, then the planner.
 
     @property
