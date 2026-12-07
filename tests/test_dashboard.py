@@ -31,7 +31,7 @@ class DataFolder:
 
     def __init__(self, root):
         self.config = config.Config(Path(root))
-        self.config.event_log.parent.mkdir(parents=True)
+        self.config.event_log.parent.mkdir(parents=True, exist_ok=True)
         self.config.recordings.mkdir(parents=True)
         self.sources = server.Sources.from_config(self.config)
 
@@ -333,9 +333,7 @@ class CommandLineTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as root,
             mock.patch.dict("os.environ", {"ASSISTANT_SERVER_DATA": root}),
         ):
-            self.assertEqual(
-                server.Sources.from_config().events, Path(root) / "audio-bridge/assistant-events.jsonl"
-            )
+            self.assertEqual(server.Sources.from_config().events, Path(root) / "events.jsonl")
             made = {}
 
             class Stub:
@@ -354,7 +352,7 @@ class CommandLineTests(unittest.TestCase):
                     main(["--port", "8781", "--data", root + "/other", "--wake-word", "Jarvis"]), 0
                 )
             self.assertEqual((made["host"], made["port"], made["live"]), ("127.0.0.1", 8781, True))
-            self.assertEqual(made["sources"].turns, Path(root) / "other/asr/household")
+            self.assertEqual(made["sources"].turns, Path(root) / "other/recordings")
             self.assertEqual(made["settings"], {"wake_word": "Jarvis"})
 
 

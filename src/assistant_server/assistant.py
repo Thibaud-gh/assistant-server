@@ -53,7 +53,7 @@ class Assistant:
         `default_rules()`: thanks, "say that again" and the time. `[]`: every request goes
         to the planner.
     asr: the recogniser the device sessions share: `begin(turn, publish, complete)` returns
-        the turn's audio sink (asr_compare.Comparison). Default: the Qwen recogniser on the
+        the turn's audio sink (asr.recognisers.Recognisers). Default: the Qwen recogniser on the
         GPU, with the streaming second hearing when its model is downloaded.
     tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
         audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice).

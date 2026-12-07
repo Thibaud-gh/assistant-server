@@ -4,7 +4,7 @@ import time
 import unittest
 
 
-from assistant_server import repeat_rule
+from assistant_server.rules import repeat
 
 
 def state(reply="Tomorrow will be sunny and 18 degrees.", age=20, **extra):
@@ -24,20 +24,18 @@ class RepeatRuleTests(unittest.TestCase):
             "I didn't catch that.",
             "Pardon?",
         ):
-            plan = repeat_rule.direct_plan(text, state())
+            plan = repeat.direct_plan(text, state())
             self.assertEqual(plan["speech"], "Tomorrow will be sunny and 18 degrees.", text)
             self.assertEqual(plan["actions"], [])
         # A question is asked again, and listened for again.
-        self.assertTrue(
-            repeat_rule.direct_plan("Say that again", state("Want the live version?"))["follow_up"]
-        )
+        self.assertTrue(repeat.direct_plan("Say that again", state("Want the live version?"))["follow_up"])
 
     def test_the_whole_reply_and_its_voice_not_the_historys_400_characters(self):
         full = "Here is the recipe. " * 40
         s = state(full[:400])
         s["recent_interactions"][0]["voice"] = "cheerful"
         s["_last_reply_full"] = full
-        plan = repeat_rule.direct_plan("Repeat that", s)
+        plan = repeat.direct_plan("Repeat that", s)
         self.assertEqual(plan["speech"], full.strip())
         self.assertEqual(plan["voice"], "cheerful")
 
@@ -50,9 +48,9 @@ class RepeatRuleTests(unittest.TestCase):
             "One more time.",
             "Sorry.",
         ):
-            self.assertIsNone(repeat_rule.direct_plan(text, state()), text)
-        self.assertIsNone(repeat_rule.direct_plan("Say that again", state(age=600)), "too long ago")
-        self.assertIsNone(repeat_rule.direct_plan("Say that again", {}), "no reply yet")
+            self.assertIsNone(repeat.direct_plan(text, state()), text)
+        self.assertIsNone(repeat.direct_plan("Say that again", state(age=600)), "too long ago")
+        self.assertIsNone(repeat.direct_plan("Say that again", {}), "no reply yet")
 
 
 if __name__ == "__main__":

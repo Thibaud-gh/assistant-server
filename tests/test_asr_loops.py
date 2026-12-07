@@ -4,7 +4,7 @@ capture)."""
 import unittest
 
 
-from assistant_server.asr_runtime import collapse_loops
+from assistant_server.asr.local import collapse_loops
 
 
 class LoopTests(unittest.TestCase):

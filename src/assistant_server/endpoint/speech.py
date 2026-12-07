@@ -42,7 +42,7 @@ ASSISTANT_HEARD = 0.5
 PLAYBACK_TAIL = int(0.6 * RATE)
 
 
-class DesktopEndpoint:
+class SpeechEndpoint:
     """One capture's end of speech, resume and voice checks.
 
     `models` gives `vad_stream()`, `end(pcm)` and `speaker(pcm)` (turn_models.TurnModels).

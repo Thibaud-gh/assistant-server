@@ -10,7 +10,7 @@ does any thanks when the previous reply asked something: it may be an acceptance
 import random
 import re
 
-from . import text_norm
+from .. import text_norm
 
 # Words around a thanks that leave it a thanks (the assistant's name too).
 FILLERS = frozenset({"oh", "wow", "aw", "ah", "hey", "okay", "ok"})

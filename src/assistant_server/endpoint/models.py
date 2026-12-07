@@ -25,8 +25,8 @@ class EndpointModels:
     """The CPU models of one data folder (see the module docstring)."""
 
     def __init__(self, config):
-        from ..streaming_turn import StreamingTurn
-        from ..turn_models import TurnModels
+        from .streaming_turn import StreamingTurn
+        from .turn_models import TurnModels
 
         self.turn = TurnModels(config.turn_models, vad=config.vad)
         self.streaming = StreamingTurn(config.streaming_turn)

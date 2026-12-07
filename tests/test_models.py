@@ -83,7 +83,8 @@ class ModelsTests(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("licence: MIT", text)
         self.assertIn("source: https://example.org/toy", text)
-        self.assertIn("toy             ok", text)
+        self.assertIn("toy             ok          models/asr/toy", text)
+        self.assertIn("folder: models/asr/toy", text)
 
 
 class PinTests(unittest.TestCase):

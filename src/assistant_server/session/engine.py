@@ -15,7 +15,7 @@ Collaborators are passed in: the recogniser (`asr`: begin(turn, publish, complet
 streaming turn with feed, count, condition, request_snapshot, finish), the assistant, an
 optional recording store, and optionally the end-of-speech and resume detector
 (`endpoint`: a pair (Endpoint class, ResumeRules class)). Without one the engine builds
-the package's DesktopEndpoint on the CPU models (`models`, by default those of the data
+the package's SpeechEndpoint on the CPU models (`models`, by default those of the data
 folder, shared by every engine): the learned end of speech when the device sends no
 score, the fused rule with its score.
 
@@ -44,7 +44,7 @@ import uuid
 
 import numpy as np
 
-from ..asr_limits import MAX_FRAMES, MAX_SAMPLES
+from ..asr.limits import MAX_FRAMES, MAX_SAMPLES
 from .adapter import FRAME, Speech, Trigger
 
 
@@ -272,9 +272,9 @@ class TurnEngine:
     def endpoint_classes(self):
         """(Endpoint class, ResumeRules class): the injected pair, else the package's own."""
         if self.endpoint_types is None:
-            from ..endpoint import DesktopEndpoint, ResumeRules
+            from ..endpoint import SpeechEndpoint, ResumeRules
 
-            return DesktopEndpoint, ResumeRules
+            return SpeechEndpoint, ResumeRules
         return self.endpoint_types
 
     def endpoint_options(self, Endpoint):
@@ -282,9 +282,9 @@ class TurnEngine:
         its adapter wants). The package's own gets the shared CPU models, and either the
         device score (a ScoreStream at the device's weight) or, without one, a fresh
         streaming end-of-turn stream for the learned end of speech."""
-        from ..endpoint import DesktopEndpoint
+        from ..endpoint import SpeechEndpoint
 
-        if self.endpoint_types is not None or Endpoint is not DesktopEndpoint:
+        if self.endpoint_types is not None or Endpoint is not SpeechEndpoint:
             return {}
         from ..endpoint.device import ScoreStream
         from ..endpoint.models import shared
@@ -479,7 +479,7 @@ class TurnEngine:
         )
         return rules
 
-    # How long a named speaker counts as the one who just spoke (DesktopEndpoint.recent).
+    # How long a named speaker counts as the one who just spoke (SpeechEndpoint.recent).
     RECENT_SPEAKER_S = 60
 
     def note_speaker(self):
@@ -529,7 +529,7 @@ class TurnEngine:
         if endpoint is not None and owner == self.asr_owner:
             self.endpoint_playback(endpoint, playing)
 
-    # How the endpoint is told what it needs besides audio (DesktopEndpoint's calls). An
+    # How the endpoint is told what it needs besides audio (SpeechEndpoint's calls). An
     # adapter whose endpoint takes its device's own events overrides these.
 
     def endpoint_playback(self, endpoint, playing):
@@ -539,7 +539,7 @@ class TurnEngine:
         endpoint.words(samples, count)
 
     def assistant_likeness(self):
-        """How much this capture sounds like the assistant itself (DesktopEndpoint.likeness)."""
+        """How much this capture sounds like the assistant itself (SpeechEndpoint.likeness)."""
         endpoint = self.turn_endpoint
         try:
             return None if endpoint is None else endpoint.likeness(self.assistant_voice())
@@ -547,7 +547,7 @@ class TurnEngine:
             return None
 
     def cross_talk(self):
-        """This capture sounds like people talking to each other (DesktopEndpoint.cross_talk)."""
+        """This capture sounds like people talking to each other (SpeechEndpoint.cross_talk)."""
         endpoint = self.turn_endpoint
         try:
             return bool(endpoint is not None and endpoint.cross_talk())

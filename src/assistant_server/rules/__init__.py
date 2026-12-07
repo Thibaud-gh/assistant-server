@@ -54,7 +54,7 @@ class Rule:
 
 
 class ThanksRule(Rule):
-    """Thanks and compliments, answered warmly at once (thanks_rule)."""
+    """Thanks and compliments, answered warmly at once (rules.thanks)."""
 
     name = "thanks"
     planners = ("chat.thanks",)
@@ -62,20 +62,20 @@ class ThanksRule(Rule):
     beside_skills = True
 
     def matches(self, text, state):
-        from .thanks_rule import asked, kind
+        from .thanks import asked, kind
 
         # Not while a skill is built, nor when the previous reply asked something ("Want me
         # to...?" -> "Perfect, thanks" may accept it: the planner decides).
         return bool(kind(text)) and not building(state) and not asked(state)
 
     def answer(self, text, state, cancel, progress):
-        from .thanks_rule import direct_plan
+        from .thanks import direct_plan
 
         return direct_plan(text, state=state), {"planner": "chat.thanks"}
 
 
 class RepeatRule(Rule):
-    """ "Say that again": the last reply, at once, when there is one (repeat_rule)."""
+    """ "Say that again": the last reply, at once, when there is one (rules.repeat)."""
 
     name = "repeat"
     planners = ("chat.repeat",)
@@ -83,31 +83,31 @@ class RepeatRule(Rule):
     beside_skills = True
 
     def matches(self, text, state):
-        from .repeat_rule import asks, last_reply
+        from .repeat import asks, last_reply
 
         # Not while a skill is built (the builder may be asking its own question).
         return asks(text) and not building(state) and bool(last_reply(state))
 
     def answer(self, text, state, cancel, progress):
-        from .repeat_rule import direct_plan
+        from .repeat import direct_plan
 
         return direct_plan(text, state), {"planner": "chat.repeat"}
 
 
 class ClockRule(Rule):
-    """The time, the day and the date, from this computer's clock (clock_tool)."""
+    """The time, the day and the date, from this computer's clock (rules.clock)."""
 
     name = "clock"
     planners = ("clock.now",)
     label = "Clock"
 
     def matches(self, text, state):
-        from .clock_tool import direct_plan
+        from .clock import direct_plan
 
         return direct_plan(text) is not None
 
     def answer(self, text, state, cancel, progress):
-        from .clock_tool import fast_answer
+        from .clock import fast_answer
 
         return fast_answer(text, progress=progress)
 
@@ -151,6 +151,6 @@ def unavailable_reply(error, validate=None):
 
 
 def _validate(plan):
-    from .planner.actions import CATALOG
+    from ..planner.actions import CATALOG
 
     return CATALOG.validate_plan(plan)

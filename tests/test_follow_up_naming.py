@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 
 
-from assistant_server.endpoint import DesktopEndpoint
+from assistant_server.endpoint import SpeechEndpoint
 from assistant_server.endpoint.device import ScoreStream
 
 RATE = 16000
@@ -44,7 +44,7 @@ def voice(person, seconds):
 
 class FollowUpNamingTests(unittest.TestCase):
     def endpoint(self, own, heard=None, who=None, recent=None):
-        endpoint = DesktopEndpoint(
+        endpoint = SpeechEndpoint(
             Models(),
             lambda kind, data: None,
             people=[A, B],

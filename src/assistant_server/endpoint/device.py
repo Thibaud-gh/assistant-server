@@ -9,9 +9,9 @@ starting again (near 0). The endpoint merges it into both of its rules as one pa
   of speech on its own;
 - resume (ResumeRules): `1 - p` around the start of the new speech.
 
-`ScoreStream` reads plain `DesktopEndpoint.device_score(sample, p)` calls. A device
+`ScoreStream` reads plain `SpeechEndpoint.device_score(sample, p)` calls. A device
 whose detector speaks another language (several detectors, events) subclasses
-`DeviceScore` and is fed with `DesktopEndpoint.device_event(item)`: it turns its own
+`DeviceScore` and is fed with `SpeechEndpoint.device_event(item)`: it turns its own
 events into the same three answers, so the rules never see the device's signals.
 """
 

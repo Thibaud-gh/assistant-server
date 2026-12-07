@@ -1,4 +1,4 @@
-"""Read-only household clock. Uses installed timezone rules, never model memory."""
+"""Read-only clock. Uses installed timezone rules, never model memory."""
 
 from datetime import datetime, timezone
 import os
@@ -29,8 +29,8 @@ TOOL = {
 }
 
 
-def household_zone():
-    """The household's timezone: ASSISTANT_SERVER_TIMEZONE, else this machine's own, else UTC."""
+def local_zone():
+    """The local timezone: ASSISTANT_SERVER_TIMEZONE, else this machine's own, else UTC."""
     if os.environ.get("ASSISTANT_SERVER_TIMEZONE"):
         return os.environ["ASSISTANT_SERVER_TIMEZONE"]
     target = os.path.realpath("/etc/localtime")
@@ -38,7 +38,7 @@ def household_zone():
 
 
 def read_clock(zone=None, *, now=None):
-    key = zone if zone is not None else household_zone()
+    key = zone if zone is not None else local_zone()
     if not isinstance(key, str) or not 1 <= len(key) <= 128 or key.startswith("/") or ".." in key:
         raise ValueError("Expected an IANA timezone")
     key = ALIASES.get(key.casefold(), key)

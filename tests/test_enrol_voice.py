@@ -27,7 +27,7 @@ HAVE_RUNTIME = all(
 def ten_loads():
     """Whether the ten-vad package loads here (it needs the system's libc++)."""
     try:
-        from assistant_server.turn_models import TenVadStream
+        from assistant_server.endpoint.turn_models import TenVadStream
 
         TenVadStream()
         return True

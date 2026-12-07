@@ -575,7 +575,7 @@ class AssistantTurn:
         else:
             self.metrics["context_prefetched"] = True
         self.assistant.observe_state(self, state)
-        from .clock_tool import read_clock
+        from .rules.clock import read_clock
 
         state["clock"] = read_clock()
         # Who is speaking, when the voice was recognised: the planner is told, and that
@@ -1379,7 +1379,7 @@ class AssistantTurn:
         return None
 
     def cross_talk(self):
-        """A capture without the wake word whose voice changed person (DesktopEndpoint.cross_talk)."""
+        """A capture without the wake word whose voice changed person (SpeechEndpoint.cross_talk)."""
         if self.capture_source not in ("followup", "bargein"):
             return False
         check = getattr(self.session, "cross_talk", None)

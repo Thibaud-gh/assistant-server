@@ -1,6 +1,6 @@
 """A DeviceSession with nothing injected: the package's own end of speech, for any device.
 
-The session builds its own DesktopEndpoint: without a device score the learned end of
+The session builds its own SpeechEndpoint: without a device score the learned end of
 speech (endpoint.free.LEARNED) on a fresh streaming end-of-turn stream per capture, with
 one the fused rule. Whole turns run from a FileDevice (synthetic audio) through the real
 endpoint code, with stand-ins for the CPU models (loud audio is speech) so no model file
@@ -16,7 +16,7 @@ import numpy as np
 
 
 from assistant_server.devices import FileDevice, ScriptedRecogniser
-from assistant_server.endpoint import DesktopEndpoint
+from assistant_server.endpoint import SpeechEndpoint
 from assistant_server.endpoint.device import ScoreStream
 from assistant_server.session import DeviceSession, Trigger
 from assistant_server.testing import Endpoint, Recogniser, Rules, ScriptedAssistant, speech, wait
@@ -128,11 +128,11 @@ class StandaloneTests(unittest.TestCase):
 
         plain = engine(models=Models())
         Endpoint_, _ = plain.endpoint_classes()
-        self.assertIs(Endpoint_, DesktopEndpoint)
-        options = plain.endpoint_options(DesktopEndpoint)
+        self.assertIs(Endpoint_, SpeechEndpoint)
+        options = plain.endpoint_options(SpeechEndpoint)
         self.assertEqual(options["device_weight"], 0.0)
         self.assertIsInstance(options["turn_stream"], TurnStream)
-        options = engine(models=Models(), device_score_weight=1.0).endpoint_options(DesktopEndpoint)
+        options = engine(models=Models(), device_score_weight=1.0).endpoint_options(SpeechEndpoint)
         self.assertEqual(options["device_weight"], 1.0)
         self.assertIsInstance(options["detector"], ScoreStream)
         self.assertNotIn("turn_stream", options)
