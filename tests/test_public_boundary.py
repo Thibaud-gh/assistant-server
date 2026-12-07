@@ -3,6 +3,7 @@ dependencies, names no personal path or address, reads only ASSISTANT_SERVER_* s
 Config, builds in no wake word, and a fresh install starts empty and works empty."""
 
 import ast
+import json
 from pathlib import Path
 import re
 import sys
@@ -118,22 +119,54 @@ class PublicBoundaryTests(unittest.TestCase):
             self.assertEqual(settings.people.read_text(), '{"mine": true}')
             self.assertIn(settings.people, created)
 
-    def test_the_layout_is_a_fresh_installs_unless_one_is_declared(self):
+    def test_without_a_layout_file_the_layout_is_a_fresh_installs(self):
         from assistant_server import config
 
-        data = Path("/data")
-        fresh = config.Config(data)
-        self.assertEqual(fresh.turn_models, data / "models/turn")
-        self.assertEqual(fresh.people, data / "people/people.json")
-        self.assertEqual(fresh.recordings, data / "recordings")
-        self.addCleanup(config.use_layout, config.Layout())
-        config.use_layout(config.Layout(turn_models="cpu-models", recordings="turns"))
-        kept = config.Config(data)
-        self.assertEqual((kept.turn_models, kept.recordings), (data / "cpu-models", data / "turns"))
-        self.assertEqual(kept.memory, fresh.memory)
-        self.assertEqual(
-            fresh.turn_models, data / "models/turn", "a Config keeps the layout it was built with"
-        )
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            fresh = config.Config(data)
+            self.assertEqual(fresh.layout, config.Layout())
+            self.assertEqual(fresh.turn_models, data / "models/turn")
+            self.assertEqual(fresh.people, data / "people/people.json")
+            self.assertEqual(fresh.recordings, data / "recordings")
+
+    def test_a_data_folder_keeps_its_own_layout_in_its_layout_file(self):
+        from dataclasses import asdict
+
+        from assistant_server import config
+
+        own = asdict(config.Layout()) | {"turn_models": "cpu-models", "recordings": "turns"}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.dict("os.environ", {"ASSISTANT_SERVER_DATA": folder}),
+        ):
+            data = Path(folder)
+            (data / config.LAYOUT_FILE).write_text(json.dumps(own))
+            for kept in (config.Config(data), config.current()):
+                self.assertEqual((kept.turn_models, kept.recordings), (data / "cpu-models", data / "turns"))
+                self.assertEqual(kept.memory, data / "memory")
+            given = config.Config(data, layout=config.Layout())
+            self.assertEqual(given.turn_models, data / "models/turn", "a layout given wins (tests)")
+
+    def test_a_layout_file_names_every_field_no_more_no_fewer(self):
+        from dataclasses import asdict
+
+        from assistant_server import config
+
+        whole = asdict(config.Layout())
+        missing = {k: v for k, v in whole.items() if k != "judge"}
+        for written, said in (
+            (missing, "missing judge"),
+            (whole | {"pictures": "pictures"}, "unknown pictures"),
+            (whole | {"memory": ""}, "memory must be relative paths"),
+        ):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / config.LAYOUT_FILE
+                path.write_text(json.dumps(written))
+                with self.assertRaises(config.LayoutError) as raised:
+                    config.Config(Path(folder))
+                self.assertIn(str(path), str(raised.exception))
+                self.assertIn(said, str(raised.exception))
 
     def test_the_speech_detector_is_a_config_setting(self):
         from assistant_server import config

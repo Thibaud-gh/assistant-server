@@ -203,10 +203,10 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | recorded turns | `recordings/` |
 | the event log | `events.jsonl` |
 
-`python -m assistant_server.models status` prints each model's folder. An install that
-keeps its own folder names declares them once at start:
-`config.use_layout(config.Layout(turn_models="...", ...))` (`assistant_server.config.Layout`
-lists every entry).
+`python -m assistant_server.models status` prints each model's folder. An install made
+before this layout keeps its own with a `layout.json` in its data folder: every entry of
+`assistant_server.config.Layout`, each a path relative to the folder (an entry missing or
+unknown is an error, never a silent default).
 
 ## Status and limits
 

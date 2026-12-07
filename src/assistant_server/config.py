@@ -6,10 +6,13 @@ skills, people, voice profiles, the journal and recordings are written to it as
 the pipeline is used. After a fresh install it is empty, and the pipeline works
 with it empty (assistant_server.defaults.prepare creates the folders and starter files).
 Where each thing goes inside it is `Layout` (`python -m assistant_server.models status`
-prints the models' folders).
+prints the models' folders). An install made before this layout keeps its own with a
+`layout.json` in its data folder: every `Layout` field, each a path relative to the folder.
+The file travels with the data, so every process that opens the folder reads the same
+layout.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, fields
 import json
 import os
 from pathlib import Path
@@ -21,8 +24,8 @@ import time
 class Layout:
     """Where each kind of thing lives in the data folder, relative to it.
 
-    The defaults are a fresh install's. An install that keeps another layout (folders made
-    before this one) declares it once, at start, with `use_layout(Layout(...))`.
+    The defaults are a fresh install's. A data folder with a `layout.json` (LAYOUT_FILE)
+    uses the layout written there instead (Layout.of).
     """
 
     # Models (filled by the download command).
@@ -42,15 +45,44 @@ class Layout:
     recordings: str = "recordings"
     event_log: str = "events.jsonl"
 
+    @classmethod
+    def of(cls, data):
+        """The layout of the data folder `data`: its LAYOUT_FILE when there is one, else the
+        defaults. The file names every field, no more and no fewer (LayoutError otherwise):
+        a field added later must be written into it, never filled in silently."""
+        path = Path(data) / LAYOUT_FILE
+        if not path.exists():
+            return cls()
+        try:
+            written = json.loads(path.read_text())
+        except ValueError as error:
+            raise LayoutError("%s is not valid JSON: %s" % (path, error)) from error
+        if not isinstance(written, dict):
+            raise LayoutError("%s must hold one JSON object: {field: relative path}" % path)
+        names = [item.name for item in fields(cls)]
+        missing = [name for name in names if name not in written]
+        unknown = sorted(set(written) - set(names))
+        if missing or unknown:
+            raise LayoutError(
+                "%s must name every Layout field, no more and no fewer:%s%s"
+                % (
+                    path,
+                    " missing %s;" % ", ".join(missing) if missing else "",
+                    " unknown %s;" % ", ".join(unknown) if unknown else "",
+                )
+            )
+        wrong = [name for name in names if not isinstance(written[name], str) or not written[name]]
+        if wrong:
+            raise LayoutError("%s: %s must be relative paths (non-empty text)" % (path, ", ".join(wrong)))
+        return cls(**{name: written[name] for name in names})
 
-_LAYOUT = Layout()
+
+# A data folder's own layout, when it has one (Layout.of).
+LAYOUT_FILE = "layout.json"
 
 
-def use_layout(layout):
-    """Make `layout` the data folder layout of every Config this process builds from now on
-    (process-wide, like text_norm.set_wake_words)."""
-    global _LAYOUT
-    _LAYOUT = layout
+class LayoutError(ValueError):
+    """A data folder's layout file is wrong (the message names the file and the fields)."""
 
 
 @dataclass(frozen=True)
@@ -58,8 +90,13 @@ class Config:
     data: Path
     # The speech detector (endpoint.turn_models): "ten" (TEN VAD) or "silero".
     vad: str = "ten"
-    # The folder names inside `data` (Layout; default: the one use_layout() declared).
-    layout: Layout = field(default_factory=lambda: _LAYOUT)
+    # The folder names inside `data`. Default: the data folder's own (Layout.of: its
+    # layout.json, else the defaults). Tests may give one.
+    layout: Layout | None = None
+
+    def __post_init__(self):
+        if self.layout is None:
+            object.__setattr__(self, "layout", Layout.of(self.data))
 
     # Models (filled by the download command).
     @property
