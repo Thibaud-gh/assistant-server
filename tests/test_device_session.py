@@ -370,7 +370,8 @@ class ActionTests(SessionTest):
         gateway = self.engine.gateway
         self.assertIn("lights.set", CATALOG.named("device").actions, "offered to the planner")
         self.assertEqual(
-            gateway.dispatch({"action": "skills.state"}), {"status": "completed", "state": {"lights": {"on": False}}}
+            gateway.dispatch({"action": "skills.state"}),
+            {"status": "completed", "state": {"lights": {"on": False}}},
         )
         self.assertEqual(
             gateway.dispatch({"action": "lights.set", "arguments": {"on": True}}), {"status": "completed"}
@@ -378,7 +379,9 @@ class ActionTests(SessionTest):
         self.assertEqual(done, [("lights.set", {"on": True})])
         refused = gateway.dispatch({"action": "lights.set", "arguments": {"on": "yes"}})
         self.assertEqual(refused["status"], "error")
-        self.assertEqual(gateway.dispatch({"action": "music.play", "arguments": {}}), {"status": "unavailable"})
+        self.assertEqual(
+            gateway.dispatch({"action": "music.play", "arguments": {}}), {"status": "unavailable"}
+        )
         self.assertEqual(len(done), 1)
 
     def test_without_state_or_actions(self):
@@ -396,7 +399,8 @@ class EventTests(SessionTest):
         self.session.idle()
         self.assertEqual(self.assistant.turns, [])
         self.assertIn(
-            {"event": "refused", "reason": "Another device is talking.", "trigger": "button"}, self.device.events
+            {"event": "refused", "reason": "Another device is talking.", "trigger": "button"},
+            self.device.events,
         )
         busy[0] = None
         self.session.start_turn()

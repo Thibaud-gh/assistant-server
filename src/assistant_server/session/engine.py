@@ -238,7 +238,6 @@ class TurnEngine:
         self.fed = 0
         self.stream_base = 0
 
-
     @property
     def adapter(self):
         return self._adapter

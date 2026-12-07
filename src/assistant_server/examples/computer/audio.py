@@ -99,6 +99,7 @@ class PlaybackBuffer:
         self.dropped = 0  # samples dropped to catch up (the sender ran ahead of the speaker)
         self.underruns = 0
         self.playing_id = None
+        self.pushed_at = 0.0  # when the last frame arrived
 
     def push(self, play_id, frame):
         frame = np.asarray(frame, dtype=np.int16).reshape(-1)
@@ -106,6 +107,7 @@ class PlaybackBuffer:
             if play_id in self.cut or play_id in self.ended or not len(frame):
                 return
             self.known.add(play_id)
+            self.pushed_at = time.monotonic()
             self.chunks.append([play_id, frame.copy()])
             self.buffered += len(frame)
             if self.buffered > self.max:
@@ -157,8 +159,12 @@ class PlaybackBuffer:
         out = np.zeros(count, dtype=np.int16)
         with self.lock:
             if not self.primed:
-                ready = self.buffered >= self.prebuffer or (
-                    self.chunks and all(chunk[0] in self.ended for chunk in self.chunks)
+                # Enough to start, the piece is complete, or nothing more has come for as
+                # long as the prebuffer lasts (the end of a piece nobody ended).
+                ready = (
+                    self.buffered >= self.prebuffer
+                    or (self.chunks and all(chunk[0] in self.ended for chunk in self.chunks))
+                    or (self.chunks and time.monotonic() - self.pushed_at >= self.prebuffer / RATE)
                 )
                 if ready:
                     self.primed = True

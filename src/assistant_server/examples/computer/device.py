@@ -104,7 +104,9 @@ class ScreenView:
         elif name == "error":
             self.show({"note": "Something went wrong: " + str(event.get("error", ""))[:120]})
         elif name == "memory.changed":
-            kinds = sorted({str(c).split(":")[1] for c in event.get("changes") or () if str(c).count(":") >= 2})
+            kinds = sorted(
+                {str(c).split(":")[1] for c in event.get("changes") or () if str(c).count(":") >= 2}
+            )
             if kinds:
                 self.show({"note": "Saved to " + " and ".join(kinds) + "."})
         elif name == "refused":

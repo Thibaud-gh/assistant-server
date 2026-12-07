@@ -142,7 +142,9 @@ class DeviceSession:
         "bargein"): None to go ahead, or a sentence why not ("refused" event).
         """
         if assistant is None:
-            raise TypeError("DeviceSession needs an assistant: DeviceSession(Assistant(), play=speaker.write)")
+            raise TypeError(
+                "DeviceSession needs an assistant: DeviceSession(Assistant(), play=speaker.write)"
+            )
         if not callable(play):
             raise TypeError("play must be a callable that plays int16 audio, such as a speaker's write")
         asr = asr if asr is not None else getattr(assistant, "asr", None)
@@ -374,12 +376,7 @@ class DeviceSession:
         """The state after a reply, a window or a turn ended."""
         engine = self.engine
         brain = engine.brain_turn
-        thinking = (
-            brain is not None
-            and getattr(brain, "owner", None) not in self._ended
-            and not brain.cancelled.is_set()
-            and not brain.finished.is_set()
-        )
+        thinking = _working(brain) and getattr(brain, "owner", None) not in self._ended
         if engine.session is not None:
             self._set_state("listening")
         elif self._unplayed or self._interim:
@@ -423,7 +420,9 @@ class DeviceSession:
 
     def _mic_closed(self, turn, monitoring):
         with self.engine.packet_lock:
-            self.engine.capture_ended(turn, {"session": turn, "reason": "assistant_ready", "monitoring": monitoring})
+            self.engine.capture_ended(
+                turn, {"session": turn, "reason": "assistant_ready", "monitoring": monitoring}
+            )
         if self._state != "speaking":
             self._set_state("thinking")
 
@@ -435,9 +434,7 @@ class DeviceSession:
     def _cancel(self, reason):
         engine = self.engine
         owner, brain = engine.asr_owner, engine.brain_turn
-        active = engine.session is not None or (
-            brain is not None and not brain.finished.is_set() and not brain.cancelled.is_set()
-        )
+        active = engine.session is not None or _working(brain)
         if not active or owner is None:
             return
         with engine.packet_lock:
@@ -517,7 +514,9 @@ class DeviceSession:
         try:
             page = store.navigate(name, data)
             if page is None:
-                store.tap(name, data, state=None if state is _MISSING else state, has_state=state is not _MISSING)
+                store.tap(
+                    name, data, state=None if state is _MISSING else state, has_state=state is not _MISSING
+                )
                 return
         except ValueError as error:
             self.engine.log("skill.screen_rejected", name=name, error=str(error)[:120])
@@ -526,7 +525,9 @@ class DeviceSession:
 
     def _screen_closed(self):
         store = self.engine.custom_skill_store()
-        self._call(self._screen, dict(store.close()) if store is not None else {"status": "closed", "revision": 0})
+        self._call(
+            self._screen, dict(store.close()) if store is not None else {"status": "closed", "revision": 0}
+        )
 
 
 class _Engine(TurnEngine):
@@ -613,7 +614,9 @@ class _Adapter:
         self.session._queue(self.session._stopped, turn_id)
         return True
 
-    def continue_turn(self, turn_id, start_sample, reason, interactive, pause_playback=False, next_turn_id=None):
+    def continue_turn(
+        self, turn_id, start_sample, reason, interactive, pause_playback=False, next_turn_id=None
+    ):
         if next_turn_id is None:
             return False
         source = "followup" if interactive else "bargein"
@@ -667,6 +670,15 @@ class _Actions:
         if result is None:
             return {"status": "completed"}
         return dict(result) if isinstance(result, dict) else {"status": str(result)}
+
+
+def _working(turn):
+    """Whether an assistant turn is still under way (neither finished nor cancelled)."""
+    if turn is None:
+        return False
+    return not any(
+        getattr(getattr(turn, name, None), "is_set", lambda: False)() for name in ("finished", "cancelled")
+    )
 
 
 def _declared(actions):
