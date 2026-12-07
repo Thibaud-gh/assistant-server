@@ -1,5 +1,4 @@
-"""Audio in and out for the computer device: microphones, speakers, a resampler and the
-playback buffer.
+"""Audio in and out for the computer device: microphones, speakers and the playback buffer.
 
 Inside the device everything is 16 kHz mono int16, in 20 ms frames of 320 samples. The
 hardware runs at its own rate (44.1 or 48 kHz on most computers): the microphone is opened
@@ -20,12 +19,13 @@ its rate. Opening the hardware at its own rate works the same on every system.
 from __future__ import annotations
 
 from collections import deque
-import math
 import threading
 import time
 import wave
 
 import numpy as np
+
+from ...resample import Resampler  # noqa: F401  (the microphone and speaker use it)
 
 RATE = 16000
 FRAME = 320  # 20 ms at 16 kHz
@@ -73,54 +73,6 @@ def as_device(value):
         return str(value)
 
 
-class Resampler:
-    """Streaming sample-rate conversion of int16 mono audio, any length per call.
-
-    Going down, a windowed-sinc low-pass filter removes what the lower rate cannot hold;
-    then samples are interpolated at the output positions, carrying the fractional position
-    from one call to the next. Plenty for speech; adds well under 1 ms of delay."""
-
-    def __init__(self, rate_in, rate_out, taps=63):
-        self.rate_in, self.rate_out = int(rate_in), int(rate_out)
-        self.step = self.rate_in / self.rate_out  # input samples per output sample
-        self.position = 0.0  # where the next output sample falls in self.pending
-        self.pending = np.zeros(0, dtype=np.float64)
-        self.filter = None
-        if self.rate_out < self.rate_in:
-            cutoff = 0.45 * self.rate_out / self.rate_in  # cycles per input sample
-            n = np.arange(taps) - (taps - 1) / 2
-            h = 2 * cutoff * np.sinc(2 * cutoff * n) * np.hamming(taps)
-            self.filter = h / h.sum()
-            self.history = np.zeros(taps - 1, dtype=np.float64)
-
-    def process(self, pcm):
-        audio = np.asarray(pcm, dtype=np.int16).reshape(-1)
-        if self.rate_in == self.rate_out:
-            return audio.copy()
-        x = audio.astype(np.float64)
-        if self.filter is not None:
-            joined = np.concatenate([self.history, x])
-            x = np.convolve(joined, self.filter, mode="valid")
-            self.history = joined[len(joined) - len(self.history) :]
-        buffer = np.concatenate([self.pending, x])
-        last = len(buffer) - 1  # interpolation needs the sample after each position
-        if last <= self.position:
-            self.pending = buffer
-            return np.zeros(0, dtype=np.int16)
-        count = int(math.floor((last - self.position) / self.step)) + 1
-        if self.position + (count - 1) * self.step >= last:
-            count -= 1
-        where = self.position + self.step * np.arange(count)
-        index = np.floor(where).astype(np.int64)
-        frac = where - index
-        out = buffer[index] * (1 - frac) + buffer[index + 1] * frac
-        following = self.position + self.step * count
-        drop = int(math.floor(following))
-        self.pending = buffer[drop:]
-        self.position = following - drop
-        return np.clip(np.round(out), -32768, 32767).astype(np.int16)
-
-
 class PlaybackBuffer:
     """Reply audio waiting for the speaker (16 kHz int16), by piece of speech.
 
@@ -147,6 +99,7 @@ class PlaybackBuffer:
         self.dropped = 0  # samples dropped to catch up (the sender ran ahead of the speaker)
         self.underruns = 0
         self.playing_id = None
+        self.pushed_at = 0.0  # when the last frame arrived
 
     def push(self, play_id, frame):
         frame = np.asarray(frame, dtype=np.int16).reshape(-1)
@@ -154,6 +107,7 @@ class PlaybackBuffer:
             if play_id in self.cut or play_id in self.ended or not len(frame):
                 return
             self.known.add(play_id)
+            self.pushed_at = time.monotonic()
             self.chunks.append([play_id, frame.copy()])
             self.buffered += len(frame)
             if self.buffered > self.max:
@@ -205,8 +159,12 @@ class PlaybackBuffer:
         out = np.zeros(count, dtype=np.int16)
         with self.lock:
             if not self.primed:
-                ready = self.buffered >= self.prebuffer or (
-                    self.chunks and all(chunk[0] in self.ended for chunk in self.chunks)
+                # Enough to start, the piece is complete, or nothing more has come for as
+                # long as the prebuffer lasts (the end of a piece nobody ended).
+                ready = (
+                    self.buffered >= self.prebuffer
+                    or (self.chunks and all(chunk[0] in self.ended for chunk in self.chunks))
+                    or (self.chunks and time.monotonic() - self.pushed_at >= self.prebuffer / RATE)
                 )
                 if ready:
                     self.primed = True

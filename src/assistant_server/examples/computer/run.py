@@ -1,11 +1,10 @@
-"""Run the computer device on one computer, with your assistant in the same process.
+"""Run the computer device on this computer: wake word, echo cancellation and a browser page.
 
-    python -m assistant_server.examples.computer --assistant my_setup:build
+    python -m assistant_server.examples.computer [--assistant my_setup:build]
 
-`my_setup.build()` (any importable module) returns the keyword arguments of the
-DeviceSession: at least `assistant` (an assistant_server.Assistant) and `asr` (the speech
-recogniser), and whatever else your setup passes (`endpoint`, `turn_models`, ...). See
-README.md for an example. `--list-devices` shows the audio devices to choose from.
+Without `--assistant` it runs `Assistant()` (the package's defaults). `my_setup.build()`
+(any importable module) returns your own Assistant instead. `--list-devices` shows the
+audio devices to choose from.
 
 `build_front_end()` is what a program that carries the device's parts to another computer
 uses too: it opens the microphone, the speaker, the wake word, the echo canceller and the
@@ -86,25 +85,17 @@ def wait_for_quit(front, log=print):
     done.wait()
 
 
-def run_local(session_options, args, log=print):
-    from .device import ComputerDevice, ComputerSession
+def run_local(assistant, args, log=print):
+    from .device import computer_session
 
     front = build_front_end(args, log=log)
-    device = ComputerDevice(front, log=log)
-
-    def events(event, **fields):
-        if event.endswith("error") or event.endswith("failed"):
-            log(f"{event} {fields}")
-
-    session = ComputerSession(device, events, **session_options)
-    device.attach(session)
+    session = computer_session(front, assistant)
     front.start()
     open_screen(front, args, log)
     try:
         wait_for_quit(front, log)
     finally:
-        session.close_turns()
-        device.close()
+        session.close()
         front.close()
 
 
@@ -112,18 +103,23 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--assistant", help="module:function returning the DeviceSession's keyword arguments")
+    parser.add_argument("--assistant", help="module:function returning your Assistant (default: Assistant())")
     add_arguments(parser)
     args = parser.parse_args(argv)
     try:
         if args.list_devices:
             print(list_devices())
             return 0
-        if not args.assistant or ":" not in args.assistant:
-            parser.error("--assistant module:function is needed (see README.md)")
-        module, function = args.assistant.split(":", 1)
-        options = getattr(importlib.import_module(module), function)()
-        run_local(dict(options), args)
+        if args.assistant:
+            if ":" not in args.assistant:
+                parser.error("--assistant takes module:function")
+            module, function = args.assistant.split(":", 1)
+            assistant = getattr(importlib.import_module(module), function)()
+        else:
+            from ...assistant import Assistant
+
+            assistant = Assistant()
+        run_local(assistant, args)
     except AudioUnavailable as error:
         print(f"audio unavailable: {error}", file=sys.stderr)
         return 2

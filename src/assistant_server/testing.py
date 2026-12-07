@@ -3,15 +3,15 @@
 Loud frames are speech and quiet frames are silence; the recogniser hears the words
 scripted for each turn; the planner answers from a script; the voice is a short tone.
 
-    from assistant_server.testing import Endpoint, Recogniser, Rules, Speaker, speech, wait
+    from assistant_server.session import DeviceSession
+    from assistant_server.testing import QUIET, Endpoint, Recogniser, Rules, Speaker, speech, wait
 
-    device = LocalDevice(output=Speaker())
-    session = DeviceSession(device, log, assistant=assistant,
-                            asr=Recogniser(["What time is it?"]), endpoint=(Endpoint, Rules))
-    device.attach(session)
-    device.press()
-    device.microphone(speech(30))          # 0.6 s of speech
-    device.microphone(speech(12, QUIET))   # then a pause: the end of speech
+    speaker = Speaker()
+    session = DeviceSession(assistant, play=speaker.write, asr=Recogniser(["What time is it?"]),
+                            endpoint=(Endpoint, Rules))
+    session.start_turn()
+    session.feed(speech(30))           # 0.6 s of speech
+    session.feed(speech(12, QUIET))    # then a pause: the end of speech
 """
 
 from dataclasses import dataclass
@@ -183,6 +183,9 @@ class ScriptedTurn:
         self.heard = None
         self.revision = 0
         self.calls = []
+        # A reply paused at a barge-in (judges.barge.Barge), when this turn is the request
+        # heard over it.
+        self.barge = None
 
     def endpoint(self):
         self.revision += 1
@@ -203,15 +206,26 @@ class ScriptedTurn:
         deadline = time.monotonic() + 3
         while self.heard is None and time.monotonic() < deadline:
             time.sleep(0.005)
+        if self.barge is not None:
+            # Heard over a paused reply: nothing is committed before the judge's verdict.
+            self.barge.heard(self.heard or "")
+            if self.barge.wait(self.cancelled) != "continue":
+                self.finished.set()
+                return
         session.commit_input(self.owner, self.cancelled)
         listen = self.assistant.listen_ms
-        session.stream_speech(iter([speech(10, 50)]), self.owner, self.cancelled, listen_ms=listen)
+        reply = iter([speech(self.assistant.reply_frames, 50)])
+        session.stream_speech(reply, self.owner, self.cancelled, listen_ms=listen)
         session.event(
             "assistant.done",
             {"session": self.owner, "heard": self.heard, "listen_ms": listen},
             owner=self.owner,
         )
         self.finished.set()
+
+    def carries(self, reason):
+        """Whether this request would go on in the next turn (never, for a scripted one)."""
+        return False
 
     def result(self, data):
         self.heard = data["text"]
@@ -235,11 +249,14 @@ class ScriptedTurn:
 
 
 class ScriptedAssistant:
-    """Stands in for assistant_server.Assistant on a DeviceSession: every turn is a
-    ScriptedTurn. `turns` and `sources` (how each capture began) record what happened."""
+    """Stands in for assistant_server.Assistant: every turn is a ScriptedTurn. `turns` and `sources` (how each capture began) record what happened."""
 
-    def __init__(self, listen_ms=3000):
+    # The judge of a reply paused at a barge-in: a callable giving a judge (see Judge).
+    barge_judge_factory = None
+
+    def __init__(self, listen_ms=3000, reply_frames=10):
         self.listen_ms = listen_ms
+        self.reply_frames = reply_frames  # the reply's length in 20 ms frames
         self.turns = []
         self.sources = []
 
@@ -247,6 +264,25 @@ class ScriptedAssistant:
         self.sources.append(session.capture_source)
         self.turns.append(ScriptedTurn(self, session, owner))
         return self.turns[-1]
+
+
+class Judge:
+    """Stands in for a barge-in judge: answers every question with `verdict`, once `hold`
+    (a threading.Event, when given) is set."""
+
+    def __init__(self, verdict="ignore", hold=None):
+        self.verdict, self.hold = verdict, hold
+        self.asked = []
+        self.closed = False
+
+    def ask(self, question):
+        self.asked.append(question)
+        if self.hold is not None:
+            self.hold.wait(10)
+        return self.verdict, 1.0
+
+    def close(self):
+        self.closed = True
 
 
 class Speaker:

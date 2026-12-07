@@ -1,7 +1,7 @@
 """The computer device example (assistant_server.examples.computer) with fake audio devices
 and synthetic audio: the resampler, the playback buffer, the front end (microphone, echo
-canceller, wake word, speaker), the screen's web page, and whole turns of the device on a
-DeviceSession with the scripted stand-ins of assistant_server.testing."""
+canceller, wake word, speaker), the screen's web page, and whole turns of the example's
+DeviceSession (computer_session) with the scripted stand-ins of assistant_server.testing."""
 
 import json
 from pathlib import Path
@@ -18,14 +18,9 @@ import numpy as np
 
 from assistant_server.examples.computer import audio, wakeword
 from assistant_server.examples.computer.audio import NullSpeaker, PlaybackBuffer, Resampler
-from assistant_server.examples.computer.device import (
-    ComputerDevice,
-    ComputerSession,
-    capabilities,
-)
+from assistant_server.examples.computer.device import ScreenView, computer_session
 from assistant_server.examples.computer.frontend import DeviceFrontEnd, make_canceller
 from assistant_server.examples.computer.screen import Screen
-from assistant_server.session import Device
 from assistant_server.testing import (
     speech,
     wait,
@@ -195,8 +190,9 @@ class FrontEndTests(unittest.TestCase):
             front = DeviceFrontEnd(echo=echo, log=lambda line: None)
             self.assertFalse(front.echo_cancelling)
             self.assertFalse(front.barge_in_ready)
-            caps = ComputerDevice(front, log=lambda line: None).capabilities
-            self.assertFalse(caps.echo_cancellation)
+            session = computer_session(front, Assistant(), asr=Recogniser([]), endpoint=(Endpoint, Rules))
+            self.assertFalse(session.echo_cancelled)
+            session.close()
 
     def test_the_echo_canceller_off_and_unknown(self):
         self.assertIsNone(make_canceller("off"))
@@ -377,20 +373,17 @@ class ScreenTests(unittest.TestCase):
 
 
 class Front:
-    """A front end that plays at once: each piece of speech is drained as soon as it ends."""
+    """A front end that plays at once."""
 
     echo_cancelling = False
     barge_in_ready = False
+    has_screen = True
 
     def __init__(self):
         self.shown, self.played, self.stops = [], {}, 0
-        self.on_drained = None
 
     def play(self, play_id, frame):
         self.played.setdefault(play_id, []).append(frame)
-
-    def end_play(self, play_id):
-        threading.Timer(0.05, self.on_drained, (play_id,)).start()
 
     def stop_play(self):
         self.stops += 1
@@ -402,49 +395,41 @@ class Front:
         return [update["state"] for update in self.shown if "state" in update]
 
 
-class ComputerDeviceTests(unittest.TestCase):
+class ComputerSessionTests(unittest.TestCase):
     def make(self, texts, front=None, gate=None, listen_ms=3000):
         Endpoint.made = []
         self.front = front or Front()
         self.problems = []
-        self.device = ComputerDevice(self.front, gate=gate, log=self.problems.append)
         self.assistant = Assistant(listen_ms)
-        self.session = ComputerSession(
-            self.device,
-            lambda event, **fields: None,
-            assistant=self.assistant,
+        self.session = computer_session(
+            self.front,
+            self.assistant,
             asr=Recogniser(texts),
             endpoint=(Endpoint, Rules),
+            gate=gate,
+            output_latency_s=0.05,
+            log=lambda event, **fields: self.problems.append((event, fields)) if "error" in event else None,
         )
-        self.session.output_latency_s = 0.05
-        self.device.attach(self.session)
-        self.addCleanup(self.device.close)
-        self.addCleanup(self.session.close_turns)
+        self.engine = self.session.engine
+        self.addCleanup(self.session.close)
 
     def say(self, frames, level=3000):
         self.front.on_audio(speech(frames, level))
-        self.device.idle()
-
-    def test_it_is_a_device(self):
-        self.make([])
-        self.assertIsInstance(self.device, Device)
-        caps = self.device.capabilities
-        self.assertTrue(caps.session_endpointing and caps.continuous_capture and caps.interim_speech)
+        self.session.idle()
 
     def test_a_wake_word_turn_its_reply_played_and_a_follow_up(self):
         self.make(["What time is it?", "And tomorrow?"])
-        front, device, s = self.front, self.device, self.session
+        front, s = self.front, self.engine
         front.on_trigger("wake_word")
-        device.idle()
+        self.session.idle()
         self.assertEqual(self.assistant.sources, ["wakeword"])
         self.say(30)
         self.say(12, 0)
         first = self.assistant.turns[0]
         self.assertTrue(wait(first.finished.is_set), self.problems)
-        self.assertTrue(wait(lambda: device.results), self.problems)
+        self.session.idle()
         self.assertEqual(sum(len(frames) for frames in front.played.values()), 10, "the reply, 20 ms frames")
-        self.assertIn({"heard": "What time is it?", "final": True}, front.shown)
-        # Drained: the window after the reply is open, and the screen says it listens.
+        # Played: the window after the reply is open, and the screen says it listens.
         self.assertTrue(wait(lambda: s.interactive_waiting), self.problems)
         self.assertTrue(wait(lambda: front.states()[-1] == "listening"), front.states())
         self.assertTrue(wait(lambda: not s.reply_audible()))
@@ -452,7 +437,7 @@ class ComputerDeviceTests(unittest.TestCase):
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.problems)
         self.assertEqual(self.assistant.sources, ["wakeword", "followup"])
         self.say(12, 0)
-        self.assertTrue(wait(lambda: len(device.results) == 2), self.problems)
+        self.assertTrue(wait(self.assistant.turns[1].finished.is_set), self.problems)
         states = front.states()
         for state in ("listening", "thinking", "speaking"):
             self.assertIn(state, states)
@@ -462,25 +447,26 @@ class ComputerDeviceTests(unittest.TestCase):
     def test_the_window_closes_to_idle(self):
         self.make(["Thanks."], listen_ms=200)
         self.front.on_trigger("button")
-        self.device.idle()
+        self.session.idle()
         self.say(20)
         self.say(12, 0)
-        self.assertTrue(wait(lambda: self.device.results), self.problems)
+        self.assertTrue(wait(self.assistant.turns[0].finished.is_set), self.problems)
         self.assertTrue(wait(lambda: self.front.states()[-1] == "idle", 3), self.front.states())
 
     def test_the_screen_gets_only_what_changed(self):
-        self.make([])
+        front = Front()
+        view = ScreenView(front)
         for _ in range(9):
-            self.device.show({"state": "thinking"})
-        self.device.show({"state": "thinking", "reply": "It's late."})
-        self.device.show({"heard": "Hi", "final": False})
-        self.device.show({"heard": "Hi", "final": True})
-        self.device.show({"heard": "Hi", "final": True})
+            view.show({"state": "thinking"})
+        view.show({"state": "thinking", "reply": "It's late."})
+        view.show({"heard": "Hi", "final": False})
+        view.show({"heard": "Hi", "final": True})
+        view.show({"heard": "Hi", "final": True})
         page = {"status": "open", "name": "Counter", "page": "<html></html>", "data": {}}
-        self.device.show({"page": page})
-        self.device.show({"page": page})
+        view.page(page)
+        view.page(page)
         self.assertEqual(
-            self.front.shown,
+            front.shown,
             [
                 {"state": "thinking"},
                 {"reply": "It's late."},
@@ -491,35 +477,41 @@ class ComputerDeviceTests(unittest.TestCase):
             ],
         )
 
+    def test_the_screen_follows_the_assistant_s_events(self):
+        front = Front()
+        view = ScreenView(front, primary="qwen")
+        view.event({"event": "turn.started", "turn_id": "t"})
+        view.event({"event": "transcript.partial", "model": "nemotron", "text": "what"})
+        view.event({"event": "transcript.final", "model": "qwen", "text": "What time is it?"})
+        view.event({"event": "reply.started", "text": "It's late."})
+        view.event({"event": "memory.changed", "changes": ["add:memories:dog", "add:preferences:tea"]})
+        self.assertEqual(
+            front.shown,
+            [
+                {"heard": "", "reply": "", "note": ""},
+                {"heard": "What time is it?", "final": True},
+                {"reply": "It's late."},
+                {"note": "Saved to memories and preferences."},
+            ],
+        )
+
     def test_a_refused_turn_starts_nothing_and_says_why(self):
-        self.make(["Hello."], gate=lambda device: "Another device is talking.")
+        self.make(["Hello."], gate=lambda trigger: "Another device is talking.")
         self.front.on_trigger("wake_word")
-        self.device.idle()
+        self.session.idle()
         self.assertEqual(self.assistant.turns, [])
         self.assertIn({"state": "busy", "note": "Another device is talking."}, self.front.shown)
 
-    def test_the_microphone_is_silenced_while_a_reply_plays_without_a_canceller(self):
-        self.make([])
-        fed = []
-        self.session.feed = lambda pcm: fed.append(rms(pcm))
-        self.device.playing.add("reply")
-        self.front.on_audio(speech(1))
-        self.device.playing.clear()
-        self.front.on_audio(speech(1))
-        self.device.idle()
-        self.assertEqual(fed, [0.0, 3000.0])
-
-    def test_barge_in_waits_for_a_settled_strong_canceller(self):
+    def test_talking_over_a_reply_waits_for_a_settled_strong_canceller(self):
         front = Front()
         front.echo_cancelling = True
         self.make([], front=front)
-        self.assertFalse(self.device.mute_while_playing)
-        self.assertTrue(self.device.capabilities.echo_cancellation)
-        self.assertTrue(self.session.echo_cancellation)
-        self.assertFalse(self.session.barge_in_allowed())
-        front.barge_in_ready = True
-        self.assertTrue(self.session.barge_in_allowed())
-        self.assertEqual(capabilities(True).session_endpointing, True)
+        self.assertFalse(self.session.echo_cancelled, "a strong canceller, not settled yet")
+        front.on_echo({"cancelling": True, "settled": True})
+        self.assertTrue(self.session.echo_cancelled)
+        self.assertTrue(self.engine.barge_in_allowed())
+        front.on_echo({"cancelling": False, "settled": True})
+        self.assertFalse(self.session.echo_cancelled, "a weak canceller never declares it")
 
     def test_the_assistants_screens_and_taps(self):
         self.make([])
@@ -538,19 +530,20 @@ class ComputerDeviceTests(unittest.TestCase):
                 return {"status": "closed", "revision": 2}
 
         store = Store()
-        self.session.custom_skill_store = lambda: store
-        self.session.skill_update({"status": "open", "name": "Counter", "page": "<html></html>", "data": {}})
+        self.assistant.custom_skills = store
+        self.engine.skill_update({"status": "open", "name": "Counter", "page": "<html></html>", "data": {}})
+        self.session.idle()
         self.assertEqual(self.front.shown[-1]["page"]["name"], "Counter")
         self.front.on_tap("Counter", '{"n": 1}', None, False)
         self.front.on_close_screen()
-        self.device.idle()
+        self.session.idle()
         self.assertEqual(store.taps, [("Counter", '{"n": 1}', None, False)])
         self.assertEqual(self.front.shown[-1], {"page": {"status": "closed", "revision": 2}})
 
 
 class RealFrontEndTurnTests(unittest.TestCase):
-    """The device with the real front end: a paced speaker, the playback buffer's drain
-    reports, and the screen updates, through one whole turn."""
+    """The session with the real front end: a paced speaker, the playback buffer, and the
+    screen updates, through one whole turn."""
 
     def test_a_turn_through_the_real_front_end(self):
         Endpoint.made = []
@@ -558,26 +551,18 @@ class RealFrontEndTurnTests(unittest.TestCase):
         front = DeviceFrontEnd(speaker=speaker, log=lambda line: None)
         shown = []
         front.show = shown.append
-        device = ComputerDevice(front, log=lambda line: None)
         assistant = Assistant(300)
-        session = ComputerSession(
-            device,
-            lambda e, **f: None,
-            assistant=assistant,
-            asr=Recogniser(["Hi."]),
-            endpoint=(Endpoint, Rules),
+        session = computer_session(
+            front, assistant, asr=Recogniser(["Hi."]), endpoint=(Endpoint, Rules), output_latency_s=0.05
         )
-        session.output_latency_s = 0.05
-        device.attach(session)
         front.start()
         self.addCleanup(front.close)
-        self.addCleanup(device.close)
-        self.addCleanup(session.close_turns)
+        self.addCleanup(session.close)
         front.press("button")
         self.assertTrue(wait(lambda: assistant.turns, 2))
         for level, frames in ((3000, 20), (0, 12)):
             front.feed_microphone(speech(frames, level))
-        self.assertTrue(wait(lambda: device.results, 5))
+        self.assertTrue(wait(assistant.turns[0].finished.is_set, 5))
         self.assertTrue(wait(lambda: len(speaker.heard) == 10, 5), len(speaker.heard))
         states = [update["state"] for update in shown if "state" in update]
         self.assertTrue(wait(lambda: [u for u in shown if u.get("state") == "idle"], 5), states)
@@ -590,7 +575,10 @@ class PublicExampleTests(unittest.TestCase):
         wake word and canceller packages), not the assistant."""
         for name in ("audio", "frontend", "screen", "wakeword", "echo_cancel"):
             source = (EXAMPLE / f"{name}.py").read_text()
-            self.assertNotRegex(source, r"from \.\.\.|import assistant_server|from \.device", name)
+            # The resampler is numpy alone.
+            self.assertNotRegex(
+                source, r"from \.\.\.(?!resample )|import assistant_server|from \.device", name
+            )
 
 
 if __name__ == "__main__":

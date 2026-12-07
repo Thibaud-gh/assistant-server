@@ -12,9 +12,9 @@ wake word, speaker and screen, with nothing about turns in them.
     front.stop_play()                      # drop what is waiting (a new turn, a barge-in)
     front.show({"state": "thinking"})      # the screen
 
-The device logic that drives it (assistant_server.examples.computer.device.ComputerDevice)
-can run in the same process, or on another computer with these calls carried over a
-network connection: the front end does not care.
+The session that drives it (device.computer_session) can run in the same process, or on
+another computer with these calls carried over a network connection: the front end does
+not care.
 
 The echo canceller runs on every microphone frame, fed with every sample the speaker plays
 (silence included, so the two clocks stay in step). `echo_cancelling` is True only with a
@@ -102,6 +102,10 @@ class DeviceFrontEnd:
             screen.on_close = lambda: self._emit(self.on_close_screen)
 
     # Status.
+
+    @property
+    def has_screen(self):
+        return self.screen is not None
 
     @property
     def echo_cancelling(self):
