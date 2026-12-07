@@ -36,7 +36,7 @@ from typing import NamedTuple
 
 from ..clock_tool import fast_answer
 from ..config import current
-from ..skills.store import EditRefused, check_edits
+from ..skills.edits import EditRefused, check_edits
 from ..tool_timing import ToolTiming
 from .actions import CATALOG, tolerate_mixed_slots
 from .contract import (
@@ -328,19 +328,6 @@ class ClaudeCLIPlanner(CloudLimit):
         self.saved = SavedSessions(self._on_disk)
         # The timers that expire answers not used (cancelled at close).
         self.timers = set()
-
-    # What the saved sessions hold, for tests and benchmarks.
-    @property
-    def cores(self):
-        return self.saved.cores
-
-    @property
-    def building(self):
-        return self.saved.building
-
-    @property
-    def threads(self):
-        return self.saved.threads
 
     @property
     def label(self):

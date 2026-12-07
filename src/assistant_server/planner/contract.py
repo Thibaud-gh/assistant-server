@@ -213,7 +213,7 @@ def turn_notes(state):
     custom = state.get("custom_skill") or {}
     if custom.get("status") == "building":
         notes.append(PICTURE_NOTE if (custom.get("draft") or {}).get("kind") == "picture" else BUILDING_NOTE)
-    if state.get("_three_js"):
+    if state.get("_page_libraries"):
         # A skill turn on a device that serves page libraries: what each one offers.
         from ..skills.pages import LIBRARIES
 

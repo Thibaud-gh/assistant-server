@@ -42,9 +42,6 @@ from .pictures import (
 )
 from .routing import BUILDER, GALLERY, PICTURE, said, slug, words
 
-# TEMPORARY: planner/claude_cli.py still imports these two from here; they live in edits.py.
-# Remove this line once its import reads `from ..skills.edits import EditRefused, check_edits`.
-from .edits import EditRefused, check_edits  # noqa: E402,F401
 
 SKILL_FILE = Path(__file__).with_name("SKILL.md")
 DATA_LIMIT = 4000

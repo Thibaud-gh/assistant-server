@@ -220,7 +220,7 @@ class DeviceSession:
 
             declare_libraries(*page_libraries)
             # The turn adds the libraries' notes to a skill turn on a session marked so.
-            self.engine.three_js = True
+            self.engine.page_libraries = True
         observe = getattr(assistant, "observe", None)
         self._observer = observe(self._observed) if callable(observe) and on_event is not None else None
         self._threads = [

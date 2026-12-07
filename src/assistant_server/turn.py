@@ -327,7 +327,7 @@ class AssistantTurn:
 
     def working_sign(self, on):
         """Show or take away the "working on it" sign on the draft or picture on screen
-        (skills.store WORKING). It belongs to the whole turn: an attempt restarted while
+        (skills.pages). It belongs to the whole turn: an attempt restarted while
         the speaker goes on leaves it up, so it does not flicker, and it goes when the
         reply starts, the turn fails or it is cancelled. Sent without an owner: after
         the wake word cut the turn, the device's capture is already the next one's."""
@@ -603,11 +603,12 @@ class AssistantTurn:
             state["custom_skill"], wanted = self.assistant.custom_skills.context(
                 self.request_text, getattr(self, "asr_alternatives", ())
             )
-            if getattr(self.session, "three_js", False) and (
+            if getattr(self.session, "page_libraries", False) and (
                 wanted or (state["custom_skill"] or {}).get("status") in ("open", "building")
             ):
-                # App 75+ carries three.js for skill screens (skills.store.THREE_JS_NOTE).
-                state["_three_js"] = True
+                # The device serves page libraries: their notes go to this skill turn
+                # (planner.contract.turn_notes).
+                state["_page_libraries"] = True
             if wanted:
                 state["_custom_skill_request"] = True
             else:

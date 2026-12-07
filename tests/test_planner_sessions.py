@@ -87,16 +87,16 @@ class SessionTests(unittest.TestCase):
 
     def wait_core(self):
         deadline = time.time() + 5
-        while self.planner.building and time.time() < deadline:
+        while self.planner.saved.building and time.time() < deadline:
             time.sleep(0.01)
-        self.assertFalse(self.planner.building)
+        self.assertFalse(self.planner.saved.building)
 
     def core(self, stable=None, key=(False, False, False)):
         worker = self.planner._worker(key)
         self.planner._end(worker)
         self.planner._refresh_core(worker.command, stable or {"user_profile": {"memories": {}}})
         self.wait_core()
-        return self.planner.cores[sessions.core_fingerprint(worker.command)]
+        return self.planner.saved.cores[sessions.core_fingerprint(worker.command)]
 
     def answer(self, worker, speech="Hi!", history=()):
         """What _ask records when a request's answer comes back."""
@@ -145,7 +145,7 @@ class SessionTests(unittest.TestCase):
         self.planner._end(worker)
         self.planner.committed(session=worker.session, at=100, speech="Something else")
         self.assertEqual(self.saved(), [core.id])
-        self.assertEqual(self.planner.threads, {})
+        self.assertEqual(self.planner.saved.threads, {})
 
     def test_a_superseded_conversation_goes_once_nothing_reads_it(self):
         core = self.core()
@@ -180,7 +180,7 @@ class SessionTests(unittest.TestCase):
         newer = sessions.Core(command, {"v": 2})
         self.planner._build_core(newer, command)
         self.planner._build_core(older, command)
-        self.assertIs(self.planner.cores[newer.fingerprint], newer)
+        self.assertIs(self.planner.saved.cores[newer.fingerprint], newer)
         self.assertNotIn(older.id, self.saved())
 
     def test_close_deletes_every_session_it_kept(self):
@@ -202,7 +202,7 @@ class SessionTests(unittest.TestCase):
         worker = self.planner._worker((False, False, False))
         self.assertIsNone(worker.resumed(), "never --resume a session that is gone")
         self.wait_core()
-        self.assertNotEqual(self.planner.cores[core.fingerprint].id, core.id)
+        self.assertNotEqual(self.planner.saved.cores[core.fingerprint].id, core.id)
 
     def test_a_session_in_use_is_touched_so_no_sweep_takes_it(self):
         core = self.core()
@@ -296,7 +296,7 @@ class SessionTests(unittest.TestCase):
         self.answer(worker)
         self.planner._end(worker)
         self.planner.committed(session=worker.session, at=None, speech="Hi!")
-        self.assertEqual(self.planner.threads, {})
+        self.assertEqual(self.planner.saved.threads, {})
         self.assertNotIn(worker.session, self.saved())
 
     def test_history_without_times_retires_a_session_that_held_exchanges(self):

@@ -107,5 +107,5 @@ adapter. A device whose protocol must follow the engine frame by frame (its own 
 the reply audio, its own capture state, its own pause) can instead implement the engine's
 callbacks itself: `assistant_server.session.adapter.DeviceAdapter` lists them. Most devices
 never need this. Such a device declares its page libraries with
-`assistant_server.skills.pages.declare_libraries(...)` and sets `three_js = True` on its
+`assistant_server.skills.pages.declare_libraries(...)` and sets `page_libraries = True` on its
 engine for the planner to read their notes.

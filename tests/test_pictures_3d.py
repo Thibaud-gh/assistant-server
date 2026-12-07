@@ -153,7 +153,7 @@ class FullScreenTests(Case):
 
 class LibraryTests(Case):
     def test_the_planner_reads_the_note_on_a_skill_turn_of_a_device_that_serves_it(self):
-        self.assertIn(THREE.note, turn_notes({"_three_js": True}))
+        self.assertIn(THREE.note, turn_notes({"_page_libraries": True}))
         self.assertNotIn(THREE.note, turn_notes({}))
 
     def test_only_the_declared_tag_loads(self):
@@ -171,7 +171,7 @@ class LibraryTests(Case):
             with self.assertRaisesRegex(ValueError, "external"):
                 check_html(TAG + "<p>a planet</p>")
             self.assertIn("script-src 'unsafe-inline'; img-src data:", shell())
-            self.assertEqual(turn_notes({"_three_js": True}), [])
+            self.assertEqual(turn_notes({"_page_libraries": True}), [])
 
     def test_a_name_is_declared_once(self):
         pages.declare_libraries(THREE, {"name": "three.js", "url": THREE.url, "note": THREE.note})
