@@ -190,7 +190,8 @@ html (the screen):
   inline SVG. The screen's font is from 2017: only long-established emoji
   work (star, heart, book, check mark, sun, music note); newer ones show as
   empty boxes, so prefer SVG or text when unsure.
-  Aim for under 6000 characters (hard limit 16000): compact CSS, no comments.
+  Aim for under 6000 characters (hard limit 16000, 24000 for a picture):
+  compact CSS, no comments.
 - Landscape touch screen, about 890x430 CSS pixels, read from across a room:
   dark background unless asked otherwise, text at least 24px, tap targets at
   least 64px. Fill the space with 100vw and 100vh and avoid scrolling.
