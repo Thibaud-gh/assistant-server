@@ -468,6 +468,29 @@ class ComputerDeviceTests(unittest.TestCase):
         self.assertTrue(wait(lambda: self.device.results), self.problems)
         self.assertTrue(wait(lambda: self.front.states()[-1] == "idle", 3), self.front.states())
 
+    def test_the_screen_gets_only_what_changed(self):
+        self.make([])
+        for _ in range(9):
+            self.device.show({"state": "thinking"})
+        self.device.show({"state": "thinking", "reply": "It's late."})
+        self.device.show({"heard": "Hi", "final": False})
+        self.device.show({"heard": "Hi", "final": True})
+        self.device.show({"heard": "Hi", "final": True})
+        page = {"status": "open", "name": "Counter", "page": "<html></html>", "data": {}}
+        self.device.show({"page": page})
+        self.device.show({"page": page})
+        self.assertEqual(
+            self.front.shown,
+            [
+                {"state": "thinking"},
+                {"reply": "It's late."},
+                {"heard": "Hi", "final": False},
+                {"heard": "Hi", "final": True},
+                {"page": page},
+                {"page": page},
+            ],
+        )
+
     def test_a_refused_turn_starts_nothing_and_says_why(self):
         self.make(["Hello."], gate=lambda device: "Another device is talking.")
         self.front.on_trigger("wake_word")

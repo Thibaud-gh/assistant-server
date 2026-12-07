@@ -65,6 +65,19 @@ class ComputerDevice(LocalDevice):
         self.turn = None  # the turn the screen is about
         self.speaking = False
         self.lock = threading.RLock()
+        self.shown = {}  # what the screen shows now, as this device last set it
+
+    def show(self, update):
+        """Update the screen with what changed: a key whose value is already shown is left
+        out, and nothing is sent when nothing changed (a turn reports "thinking" from several
+        stages in a row). The words heard go with their `final` flag. Pages always go."""
+        with self.lock:
+            changed = {k: v for k, v in update.items() if k == "page" or self.shown.get(k, self) != v}
+            if "heard" in changed or "final" in changed:
+                changed.update({k: update[k] for k in ("heard", "final") if k in update})
+            self.shown.update(update)
+        if changed:
+            self.front.show(changed)
 
     def attach(self, session):
         super().attach(session)
@@ -95,7 +108,7 @@ class ComputerDevice(LocalDevice):
     def _refused(self):
         reason = self.gate(self) if self.gate is not None else None
         if reason:
-            self.front.show({"state": "busy", "note": reason})
+            self.show({"state": "busy", "note": reason})
         return reason
 
     def _start(self, trigger):
@@ -106,7 +119,7 @@ class ComputerDevice(LocalDevice):
         self.speaking = False
         turn = self.session.begin(trigger)
         self.turn = turn
-        self.front.show({"state": "listening", "heard": "", "reply": "", "note": ""})
+        self.show({"state": "listening", "heard": "", "reply": "", "note": ""})
 
     # Device callbacks (made with the session's lock held: never block, never call the session).
 
@@ -119,7 +132,7 @@ class ComputerDevice(LocalDevice):
         self.playing.add(speech.state)
         if not self.speaking:
             self.speaking = True
-            self.front.show({"state": "speaking"})
+            self.show({"state": "speaking"})
         return True
 
     def send_reply_frame(self, speech, frame):
@@ -147,7 +160,7 @@ class ComputerDevice(LocalDevice):
 
     def close_mic(self, turn_id, barge_in, keep_monitoring):
         if not self.speaking:
-            self.front.show({"state": "thinking"})
+            self.show({"state": "thinking"})
         return super().close_mic(turn_id, barge_in, keep_monitoring)
 
     def continue_turn(
@@ -160,23 +173,23 @@ class ComputerDevice(LocalDevice):
         )
         if accepted:
             self.front.stop_play()
-            self.front.show({"state": "listening", "heard": "", "reply": "", "note": ""})
+            self.show({"state": "listening", "heard": "", "reply": "", "note": ""})
         return accepted
 
     def show_transcript(self, turn_id, result):
         primary = getattr(getattr(self.session, "comparison", None), "primary", None)
         if not result.get("error") and (primary is None or result.get("model") == primary):
-            self.front.show({"heard": result.get("text", ""), "final": bool(result.get("final"))})
+            self.show({"heard": result.get("text", ""), "final": bool(result.get("final"))})
         return True
 
     def show_progress(self, turn_id, event):
         stage = event.get("stage")
         if stage == "reply":
-            self.front.show({"reply": event.get("label", "")})
+            self.show({"reply": event.get("label", "")})
         elif stage == "error":
-            self.front.show({"note": event.get("label", "")})
+            self.show({"note": event.get("label", "")})
         elif stage in {"asr", "gpt", "tool", "commit", "memory", "tts", "device"} and not self.speaking:
-            self.front.show({"state": "thinking"})
+            self.show({"state": "thinking"})
         return True
 
     def end_turn(self, turn_id, result):
@@ -224,7 +237,7 @@ class ComputerDevice(LocalDevice):
             if not self._refused():
                 self.turn = self.session.begin(Trigger.FOLLOW_UP)
                 self.speaking = False
-                self.front.show({"state": "listening", "heard": "", "note": ""})
+                self.show({"state": "listening", "heard": "", "note": ""})
                 return
         self._settle(turn)
 
@@ -241,7 +254,7 @@ class ComputerDevice(LocalDevice):
             state = "listening"
         else:
             state = "idle"
-        self.front.show({"state": state})
+        self.show({"state": state})
 
     def _later(self, seconds, call, *args):
         if getattr(call, "__name__", "") == "monitor_ended":
@@ -263,12 +276,12 @@ class ComputerSession(DeviceSession):
 
     def skill_update(self, screen, owner=None):
         """The assistant shows (or clears) a screen: a skill's page, a picture, a draft."""
-        self.device.front.show({"page": dict(screen)})
+        self.device.show({"page": dict(screen)})
         return True
 
     def memory_changed(self, changes, owner=None):
         kinds = sorted({change.get("kind", "memory") for change in changes})
-        self.device.front.show({"note": "Saved to " + " and ".join(kinds) + "."})
+        self.device.show({"note": "Saved to " + " and ".join(kinds) + "."})
 
     def tap(self, name, data=None, state=None, has_state=False):
         """A touch on the skill's page changed its data, or the page saved its own state."""
