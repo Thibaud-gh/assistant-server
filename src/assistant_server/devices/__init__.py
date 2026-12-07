@@ -1,6 +1,14 @@
-"""Reference devices for assistant_server.session.DeviceSession."""
+"""Ready-made devices on DeviceSession: this computer (LocalDevice) and a WAV file (FileDevice)."""
 
 from .file import FileDevice, ScriptedRecogniser, read_wav
-from .local import LocalDevice
 
 __all__ = ["FileDevice", "LocalDevice", "ScriptedRecogniser", "read_wav"]
+
+
+def __getattr__(name):
+    # Imported when first named: only it needs the optional sounddevice.
+    if name == "LocalDevice":
+        from .local import LocalDevice
+
+        return LocalDevice
+    raise AttributeError(name)

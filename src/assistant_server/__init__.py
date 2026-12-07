@@ -13,11 +13,12 @@ assistant_server.config); the package itself holds code and starter files only.
 # The main entry points, imported when first named (importing the package stays cheap).
 _EXPORTS = {
     "Assistant": "assistant",
-    "Capabilities": "session",
     "Config": "config",
     "Decision": "rules",
-    "Device": "session",
+    "DeviceAdapter": "session",
     "DeviceSession": "session",
+    "Rule": "rules",
+    "TurnEngine": "session",
     "Trigger": "session",
 }
 

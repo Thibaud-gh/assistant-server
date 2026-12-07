@@ -1,24 +1,27 @@
-"""One DeviceSession per device connection: the turn engine, and what a device implements.
+"""Sessions: a device's turns, from the microphone to the reply.
 
-    from assistant_server.session import Capabilities, DeviceSession, Trigger
+    from assistant_server.session import DeviceSession
 
-    session = DeviceSession(device, log, assistant=assistant, asr=recogniser,
-                            endpoint=(Endpoint, ResumeRules), capabilities=Capabilities(...))
-    session.begin(Trigger.BUTTON)
-    session.feed(pcm)            # int16 mono, 16 kHz
+    session = DeviceSession(assistant, play=speaker.write)
+    session.start_turn()         # a wake word fired, or a button was pressed once
+    session.feed(pcm)            # microphone audio, 16 kHz mono int16, all the time
+
+`DeviceSession` is the class a device uses; its docstring lists everything a device can
+declare. `TurnEngine` (engine.py) is the layer under it, for an adapter with its own wire
+format (adapter.py: the callbacks such an adapter implements).
 """
 
-from .device import FRAME, RATE, Capabilities, Device, Listening, Speech, Trigger
-from .engine import DeviceSession, audio_levels
+from .adapter import FRAME, RATE, DeviceAdapter, Speech, Trigger
+from .device_session import DeviceSession
+from .engine import TurnEngine, audio_levels
 
 __all__ = [
     "FRAME",
     "RATE",
-    "Capabilities",
-    "Device",
+    "DeviceAdapter",
     "DeviceSession",
-    "Listening",
     "Speech",
     "Trigger",
+    "TurnEngine",
     "audio_levels",
 ]

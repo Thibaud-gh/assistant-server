@@ -3,11 +3,12 @@
 One `Assistant` per install. Built with no arguments, everything comes from defaults and
 the data folder (assistant_server.config):
 
-    from assistant_server import Assistant
+    from assistant_server import Assistant, DeviceSession
 
     assistant = Assistant()
+    session = DeviceSession(assistant, play=speaker.write)
 
-A DeviceSession (assistant_server.session) asks it for a turn when listening starts
+A device session (assistant_server.session) asks it for a turn when listening starts
 (`begin(session, turn_id)`); the turn hears, plans, carries out and speaks
 (assistant_server.turn). An integration adds its own features by subclassing and
 overriding the hooks below (its screens, its own action sets, a journal, its wording);

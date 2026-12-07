@@ -1,8 +1,8 @@
 """Acoustic echo cancellation in the device: the computer device plays the reply through its own
 speaker and hears it again at its microphone, so it removes it before the microphone audio
 leaves the device. (The assistant itself does no echo cancellation: a device either cancels
-its own echo and says so, `Capabilities.echo_cancellation`, or the session does not listen
-over its replies.)
+its own echo and says so, `DeviceSession(echo_cancelled=True)`, or the session does not
+listen over its replies.)
 
 The device knows exactly what went to its speaker. Pass every piece of audio the speaker
 takes to `reference()`, and every microphone block through `process_pair()`:
