@@ -1,0 +1,84 @@
+# Devices
+
+A device is anything with a microphone and a speaker: this computer, a Raspberry Pi, a
+satellite speaker, a phone app. It talks to the assistant through one `DeviceSession`.
+
+## The simple case
+
+```python
+from assistant_server import Assistant, DeviceSession
+
+assistant = Assistant()
+session = DeviceSession(assistant, play=speaker.write)
+
+session.start_turn()        # your wake word fired, or a button was pressed once
+session.feed(pcm)           # microphone audio, 16 kHz mono int16, all the time
+```
+
+That is a complete device. The session decides when the request ends (its own end of
+speech, from the microphone audio alone), answers through `play` (int16 mono, 20 ms
+pieces paced at real time) and listens a few seconds for a follow-up without a new
+trigger. It assumes no screen, no echo cancellation and no detector on the device.
+
+`python -m assistant_server` runs exactly this on this computer's microphone and speakers
+(`assistant_server.devices.LocalDevice`, Enter starts a turn).
+`assistant_server.devices.FileDevice` uses a WAV file as the microphone, for tests and
+offline runs.
+
+## Options
+
+Everything else is a keyword option of `DeviceSession`; each adds one thing. The class
+docstring has the same table, and `__init__`'s docstring says more about each.
+
+| Option | Default | What it adds |
+| --- | --- | --- |
+| `stop=` | None | a callable that cuts playback now (a new turn, a barge-in, a cancel) |
+| `echo_cancelled=` | False | the microphone is echo-cancelled: speech over a reply may interrupt it |
+| `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it |
+| `device_score_weight=` | 0.0 | weight of the device's end-of-speech score (`session.device_score`) |
+| `screen=` | None | a callable that shows the assistant's pages; taps come back with `session.tap` |
+| `actions=` / `perform=` | None | the device's own actions (JSON schemas) and what carries one out |
+| `state=` | None | a callable giving the device's state (a dict) to the rules and the planner |
+| `on_event=` | None | a callable given observation events (state, transcripts, plan, reply) |
+| `output_rate=` | 16000 | the sample rate `play` receives |
+| `output_latency_s=` | 0.6 | how long after the last sample given to `play` the reply may be heard |
+| `gate=` | None | a callable that may refuse a new turn (several devices on one recogniser) |
+
+Advanced: `asr=` (the recogniser, default `assistant.asr`), `endpoint=` (your own
+end-of-speech detector), `models=` (the CPU models of the package's own), `log=` and
+`tuning=` (the engine's tuned settings).
+
+Without echo cancellation the microphone reaches nothing while a reply may be audible
+(until `output_latency_s` after its last sample), so the assistant never answers its own
+voice; a new `start_turn` still interrupts a reply. `echo_cancelled` may change during a
+session: the computer example sets it once its canceller has settled on the room.
+
+The calls in are `start_turn()`, `feed(pcm)`, `device_score(sample, p)`, `tap(name, data)`,
+`close_screen()`, `cancel()` and `close()`. Each is queued and done in order on the
+session's own thread; your callables are never called with the engine's lock held, and
+`play` runs on a thread of its own.
+
+## Events
+
+`on_event` gets dicts `{"event": name, ...}`:
+
+- `state`: `listening`, `thinking`, `speaking` or `idle`, when it changes;
+- `refused` (reason, trigger): the gate refused a turn;
+- `cancelled` (turn_id, reason): `cancel()` ended a turn;
+- the assistant's events for this session's turns: `turn.started`, `transcript.partial`,
+  `transcript.final`, `endpoint.proposed`, `plan.ready`, `reply.started`, `reply.ended`,
+  `turn.ended` and the others `Assistant.observe` lists.
+
+## A richer example
+
+`assistant_server.examples.computer` is the same session with a wake word (it calls
+`start_turn`), an echo canceller (it sets `echo_cancelled`) and a browser page (the
+`screen`). Its README shows how the parts fit.
+
+## A device with its own wire
+
+`DeviceSession` is the turn engine (`assistant_server.session.TurnEngine`) with a built-in
+adapter. A device whose protocol must follow the engine frame by frame (its own framing of
+the reply audio, its own capture state, its own pause) can instead implement the engine's
+callbacks itself: `assistant_server.session.adapter.DeviceAdapter` lists them. Most devices
+never need this.
