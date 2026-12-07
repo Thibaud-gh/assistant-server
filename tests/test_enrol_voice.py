@@ -22,7 +22,20 @@ TEN_VAD = config.current().ten_vad
 HAVE_RUNTIME = all(
     importlib.util.find_spec(name) for name in ("onnxruntime", "torch", "torchaudio", "transformers")
 )
-HAVE_TEN = (TEN_VAD / "site").exists() or importlib.util.find_spec("ten_vad") is not None
+
+
+def ten_loads():
+    """Whether the ten-vad package loads here (it needs the system's libc++)."""
+    try:
+        from assistant_server.turn_models import TenVadStream
+
+        TenVadStream()
+        return True
+    except Exception:
+        return False
+
+
+HAVE_TEN = (TEN_VAD / "site").exists() or (importlib.util.find_spec("ten_vad") is not None and ten_loads())
 HAVE_DETECTOR = HAVE_TEN or (MODELS / "silero-vad.onnx").exists()
 
 
