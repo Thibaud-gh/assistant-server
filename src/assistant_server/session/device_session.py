@@ -31,6 +31,11 @@ from .engine import TurnEngine
 
 _TRIGGERS = {"wake_word": Trigger.WAKE_WORD, "wakeword": Trigger.WAKE_WORD, "button": Trigger.BUTTON}
 _MISSING = object()
+# The open sessions whose actions= the planner offers. The planner's prompt and schema are
+# the process's (planner.actions.CATALOG, one "device" set), so sessions open together
+# must declare the same actions.
+_DECLARING = set()
+_DECLARING_LOCK = threading.Lock()
 
 
 class DeviceSession:
@@ -115,7 +120,8 @@ class DeviceSession:
         ignores it and the session decides alone.
 
         `screen(page)`: shows a page of the assistant's (a saved skill, a picture, a card):
-        a dict with "status" and, while open, the page's html and data. Touches on it come
+        a dict with "status" and, while open, "name", "page" (the whole HTML document) and
+        "data". Touches on it come
         back with `session.tap(name, data)`, its close button with `session.close_screen()`.
         Without it nothing is drawn.
 
@@ -130,7 +136,9 @@ class DeviceSession:
         ([{"name", "description", "arguments_schema"}], or the path of a JSON file with
         {"actions": [...]}); they are offered to the planner. `perform(action, arguments)`
         carries one out, its arguments already checked against the schema, and returns a
-        status ("completed", "error", ...) or a dict {"status", "state"}.
+        status ("completed", "error", ...) or a dict {"status", "state"}. The planner offers
+        one set of device actions per process: sessions open at the same time declare the
+        same actions, and one with other actions raises ValueError.
 
         `state()`: the device's state as a dict (what is playing, its timers, ...), read
         when a turn needs it.
@@ -209,9 +217,7 @@ class DeviceSession:
         self.engine.output_latency_s = float(output_latency_s)
         self.engine.gateway = _Actions(_declared(actions), perform, state)
         if actions:
-            from ..planner.actions import CATALOG, ActionSet
-
-            CATALOG.register(ActionSet("device", self.engine.gateway.actions))
+            _declare(self, self.engine.gateway.actions)
         if screen is not None:
             # The assistant's turns draw only on a session that has this.
             self.engine.skill_update = self._skill_update
@@ -291,6 +297,7 @@ class DeviceSession:
         if self._closed.is_set():
             return
         self._closed.set()
+        _undeclare(self)
         for timer in self._timers:
             timer.cancel()
         if self._observer is not None:
@@ -694,6 +701,32 @@ def _working(turn):
     return not any(
         getattr(getattr(turn, name, None), "is_set", lambda: False)() for name in ("finished", "cancelled")
     )
+
+
+def _declare(session, actions):
+    """Offer the session's actions to the planner; another open session with other actions
+    is an error (the planner has one set of device actions per process)."""
+    from ..planner.actions import CATALOG, ActionSet
+
+    with _DECLARING_LOCK:
+        if _DECLARING and CATALOG.named("device").actions != actions:
+            raise ValueError(
+                "Another DeviceSession of this process declared other actions=: the planner offers "
+                "one set of device actions per process. Close that session first, or declare the same."
+            )
+        CATALOG.register(ActionSet("device", actions))
+        _DECLARING.add(session)
+
+
+def _undeclare(session):
+    """The session closed: its actions go once no open session declares them."""
+    from ..planner.actions import CATALOG
+
+    with _DECLARING_LOCK:
+        if session in _DECLARING:
+            _DECLARING.discard(session)
+            if not _DECLARING:
+                CATALOG.unregister("device")
 
 
 def _declared(actions):

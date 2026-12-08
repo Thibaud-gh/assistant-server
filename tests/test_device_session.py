@@ -384,6 +384,24 @@ class ActionTests(SessionTest):
         )
         self.assertEqual(len(done), 1)
 
+    def test_sessions_open_together_declare_the_same_actions(self):
+        perform = lambda action, arguments: "completed"  # noqa: E731
+        self.make(actions=[self.LIGHTS], perform=perform)
+        options = dict(asr=Recogniser([]), endpoint=(Endpoint, Rules), perform=perform)
+        same = DeviceSession(ScriptedAssistant(), play=print, actions=[self.LIGHTS], **options)
+        other = {**self.LIGHTS, "name": "fan.set"}
+        with self.assertRaisesRegex(ValueError, "other actions="):
+            DeviceSession(ScriptedAssistant(), play=print, actions=[other], **options)
+        self.assertEqual(list(CATALOG.named("device").actions), ["lights.set"])
+        same.close()
+        self.assertIn("lights.set", CATALOG.named("device").actions, "the first session's still")
+        self.session.close()
+        with self.assertRaises(StopIteration):
+            CATALOG.named("device")
+        later = DeviceSession(ScriptedAssistant(), play=print, actions=[other], **options)
+        self.addCleanup(later.close)
+        self.assertEqual(list(CATALOG.named("device").actions), ["fan.set"])
+
     def test_without_state_or_actions(self):
         self.make()
         gateway = self.engine.gateway

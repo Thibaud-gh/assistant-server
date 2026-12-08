@@ -6,7 +6,7 @@ __all__ = ["FileDevice", "LocalDevice", "ScriptedRecogniser", "read_wav"]
 
 
 def __getattr__(name):
-    # Imported when first named: only it needs the optional sounddevice.
+    # Imported when first named: only it needs sounddevice and the system's PortAudio.
     if name == "LocalDevice":
         from .local import LocalDevice
 

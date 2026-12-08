@@ -62,6 +62,18 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(self.built, ["planner", "recogniser", "voice"])
         self.assertTrue(self.config.memory.is_dir())
 
+    def test_a_data_folder_given_as_text(self):
+        config = Config(str(self.config.data))
+        self.assertEqual(config.memory, self.config.data / "memory")
+
+    def test_prepare_starts_the_planner_once(self):
+        self.planner.started = False
+        self.planner.start = mock.Mock(side_effect=lambda: setattr(self.planner, "started", True))
+        assistant = Assistant(config=self.config)
+        assistant.prepare()
+        assistant.prepare()
+        self.planner.start.assert_called_once_with()
+
     def test_the_stores_live_in_the_data_folder(self):
         assistant = Assistant(config=self.config)
         self.assertEqual(list(assistant.history), [])
@@ -134,6 +146,14 @@ class SetupErrorTests(unittest.TestCase):
             with self.assertRaises(defaults.SetupError) as raised:
                 defaults.recogniser(self.config)
         self.assertIn("Assistant(asr=...)", str(raised.exception))
+
+    def test_a_loaded_driver_pytorch_cannot_use_is_named(self):
+        driver = Path(self.config.data) / "version"
+        driver.write_text("NVRM version: NVIDIA UNIX x86_64 Kernel Module  570.10  Mon Jan 1 2026\n")
+        hint = defaults.driver_hint("13.0", driver)
+        self.assertIn("(570.10)", hint)
+        self.assertIn("CUDA 13.0 (CUDA 13 needs driver 580 or newer)", hint)
+        self.assertEqual(defaults.driver_hint("13.0", Path(self.config.data) / "none"), "")
 
     def test_the_voice_model_not_downloaded(self):
         try:

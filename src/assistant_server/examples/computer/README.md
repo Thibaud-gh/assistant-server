@@ -93,8 +93,8 @@ front.start()
 - **music**: run on this computer (`run.run_local`), the session declares `music.play_uri`
   (`assistant_server.services.music`) and carries it out by opening the `spotify:` uri with
   the system's opener (`xdg-open`, `open`), which hands it to the Spotify app
-  (`device.play_on_this_computer`). `computer_session` alone declares no actions: give it
-  `actions=[PLAY_ACTION], perform=play_on_this_computer` (or your own) in your program.
+  (`services.music.play_on_this_computer`). `computer_session` alone declares no actions:
+  give it `actions=[PLAY_ACTION], perform=play_on_this_computer` (or your own) in your program.
 - **`screen`**: the web page (`screen.html`), served on 127.0.0.1 only; every request
   carries a token made for the run.
 

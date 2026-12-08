@@ -267,8 +267,8 @@ class ScriptedAssistant:
 
 
 class Judge:
-    """Stands in for a barge-in judge: answers every question with `verdict`, once `hold`
-    (a threading.Event, when given) is set."""
+    """Stands in for a judge process (Assistant.judge_factory, barge_judge_factory): answers
+    every question with `verdict`, once `hold` (a threading.Event, when given) is set."""
 
     def __init__(self, verdict="ignore", hold=None):
         self.verdict, self.hold = verdict, hold

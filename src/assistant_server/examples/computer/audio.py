@@ -5,8 +5,8 @@ hardware runs at its own rate (44.1 or 48 kHz on most computers): the microphone
 at its default rate and resampled down, and the speaker is fed through a resampler up to
 its rate. Opening the hardware at its own rate works the same on every system.
 
-- `SoundDeviceMicrophone`, `SoundDeviceSpeaker`: the computer's audio through the optional
-  `sounddevice` package (pip install sounddevice; it brings PortAudio with it on macOS and
+- `SoundDeviceMicrophone`, `SoundDeviceSpeaker`: the computer's audio through the
+  `sounddevice` package (installed with this one; it brings PortAudio with it on macOS and
   Windows, on Linux it needs the system's libportaudio2).
 - `WavMicrophone`, `NullSpeaker`: a WAV file (or samples) for a microphone and a speaker
   that plays into a list, both paced at real time or faster: for tests and replays.

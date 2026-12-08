@@ -8,6 +8,7 @@ data folder, so using the pipeline never shows up as a change in git.
 """
 
 import json
+import re
 import subprocess
 
 from . import models
@@ -73,13 +74,35 @@ def recogniser(config=None, log=None):
     if not torch.cuda.is_available():
         raise SetupError(
             "The default recogniser runs on an NVIDIA GPU with CUDA, and PyTorch sees none here.\n"
-            "  Give your own: Assistant(asr=...)"
+            + driver_hint(torch.version.cuda)
+            + "  Give your own: Assistant(asr=...)"
         )
     for name in RECOGNISERS:
         models.require(name, config, hash_files=False)
     from .asr.recognisers import Recognisers
 
     return Recognisers.load(log or (lambda *a, **kw: None), names=RECOGNISERS, model_root=config.asr_models)
+
+
+# The NVIDIA kernel driver writes its version here once it is loaded.
+DRIVER_FILE = "/proc/driver/nvidia/version"
+
+
+def driver_hint(cuda, driver_file=DRIVER_FILE):
+    """A line for a GPU that PyTorch cannot use: when the NVIDIA driver is loaded, its
+    version and the CUDA this PyTorch was built for (a driver too old for it is the usual
+    cause); otherwise nothing."""
+    try:
+        with open(driver_file) as file:
+            found = re.search(r"Kernel Module\s+(\S+)", file.read())
+    except OSError:
+        return ""
+    driver = found[1] if found else "of unknown version"
+    needs = " (CUDA 13 needs driver 580 or newer)" if str(cuda).startswith("13.") else ""
+    return (
+        f"  An NVIDIA driver is loaded ({driver}), but this PyTorch is built for CUDA {cuda}{needs}:\n"
+        "  update the driver, or install a PyTorch built for the CUDA your driver supports.\n"
+    )
 
 
 # The voice.

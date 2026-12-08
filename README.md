@@ -42,10 +42,16 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
 - Linux and Python 3.10 or newer.
 - An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
   weights, and Nemotron streaming 0.6B, 2.5 GB). It is tested on a 12 GB card holding both.
+  The PyTorch that `pip` installs (2.11 from PyPI) is built for CUDA 13.0, which needs an
+  NVIDIA driver of the 580 series or newer.
 - A Claude account, for the planner (see [One-time setup](#one-time-setup)).
-- Three system packages (Debian and Ubuntu: `apt install bubblewrap libportaudio2 libc++1`):
-  bubblewrap, the sandbox the actions of skills built by voice run in; PortAudio, for this
-  computer's microphone and speakers; libc++, for the speech detector (TEN VAD).
+- Four system packages (Debian and Ubuntu:
+  `apt install python3-venv bubblewrap libportaudio2 libc++1`): venv, for the package's own
+  Python environment; bubblewrap, the sandbox the actions of skills built by voice run in;
+  PortAudio, for this computer's microphone and speakers; libc++, for the speech detector
+  (TEN VAD).
+- About 12 GB of disk: the Python environment takes about 5 GB (PyTorch and its CUDA
+  libraries), the models about 6.8 GB (6.4 GiB).
 
 The voice, the speech detector and the end-of-turn models run on the CPU.
 
@@ -53,8 +59,14 @@ The voice, the speech detector and the end-of-turn models run on the CPU.
 
 ```bash
 git clone <this repository> assistant-server && cd assistant-server
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -e .
 ```
+
+The package installs into its own environment (`.venv`): recent Debian and Ubuntu refuse
+`pip install` into the system's Python. Activate it (`source .venv/bin/activate`) in each
+new shell before the commands below. It fills about 5 GB.
 
 The computer example's wake word and echo canceller are the one optional install:
 `pip install -e ".[computer]"`.
@@ -70,22 +82,35 @@ The computer example's wake word and echo canceller are the one optional install
    ```
 
    The planner runs it headless, in a folder of its own outside your projects. Its use
-   follows your account's terms.
+   follows your account's terms. The first request the planner answers makes two requests
+   to Claude: the answer, and one in the background that saves the stable context (the
+   instructions, memories, preferences and saved skills) for the requests after it; that
+   one is made again whenever the stable context changes.
 
    The calendar and Spotify come through your Claude account's own connectors: to use
    them, make sure Google Calendar and Spotify are connected in your Claude account
    (Settings, Connectors); there is nothing else to install. Travel times (Google Maps)
    need a key: see [`docs/services.md`](docs/services.md), which also gives the details and
    limits of all three (the calendar is read-only, and playing music is the device's job).
+   To see which are set up:
+
+   ```bash
+   python -m assistant_server.services
+   ```
 
 2. **Download the models.** No model is part of this package. One command fetches each
    from its publisher, at a pinned revision, checks every file's size and SHA-256, and
    prints each model's licence and source:
 
    ```bash
-   python -m assistant_server.models download       # about 6.8 GB
-   python -m assistant_server.models status         # what is there, and whether it loads
+   python -m assistant_server.models download       # about 6.8 GB (6.4 GiB)
+   python -m assistant_server.models status         # which files are there, at their sizes
    ```
+
+   A download that stops (a dropped connection) goes on where it stopped when you run the
+   same command again. `status` checks that every file is there at its pinned size
+   (`--verify` also checks its SHA-256) and that the speech detector loads; the models
+   themselves load when the assistant starts.
 
 3. **Optional: teach it your voices.** Enrol each person from a few clips of their speech,
    or from a short guided recording:
@@ -110,7 +135,8 @@ The computer example's wake word and echo canceller are the one optional install
 
 The assistant on this computer's microphone and speakers. Press Enter, then speak; it
 decides when you have finished and answers, and within a few seconds of its reply you can
-go on without pressing Enter. `q` then Enter quits.
+go on without pressing Enter. `q` then Enter quits. It prints a line for each step: when it
+listens and thinks, the words it heard (`you: ...`) and its reply (`assistant: ...`).
 
 ```bash
 python -m assistant_server                  # on speakers
@@ -122,9 +148,10 @@ The same in your own code:
 ```python
 from assistant_server import Assistant
 from assistant_server.devices import LocalDevice
+from assistant_server.devices.local import EventPrinter
 
 assistant = Assistant().prepare()    # every default; prepare() loads them now
-LocalDevice(assistant, echo_cancelled=False).run()
+LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter()).run()
 ```
 
 `echo_cancelled` says whether the microphone is free of the reply:
@@ -142,7 +169,9 @@ For a wake word and a real echo canceller on speakers, run the computer example:
 
 A smart speaker in another room streams its microphone to the server. It cancels its own
 echo, has its own end-of-speech detector and a touch screen. Your code receives what it
-sends, over whatever connection it has, and gives it to one `DeviceSession`:
+sends, over whatever connection it has, and gives it to one `DeviceSession`. This example
+is illustrative and does not run as it is: `speaker` stands for your device's own code, and
+`pcm`, `sample`, `p`, `name` and `data` for what its messages carry.
 
 ```python
 from assistant_server import Assistant, DeviceSession
@@ -248,6 +277,13 @@ assistant = Assistant(rules=[*default_rules(), Dice()])
 When a default cannot be built, the error says what to run: a model to download, the
 `claude` command to install or sign in, or no GPU (then pass `asr=`).
 
+Two judges are on by default: whether more speech after a pause changes the request being
+planned, and, on a device that can pause its speaker, whether speech over a reply is meant
+for the assistant. Each question is a small request through the `claude` command, asked
+only when there is something to judge; a judge that cannot run changes nothing. To turn
+them off: `assistant.resume_judge = False` and `assistant.barge_pause = False`
+([`docs/how-it-works.md`](docs/how-it-works.md)).
+
 ## Dashboard
 
 ```bash
@@ -256,15 +292,21 @@ python -m assistant_server.dashboard --port 8780      # http://127.0.0.1:8780/
 
 A live map of each request (listening, pauses and resumes, the planner, the reply), read
 from the event log in the data folder; `/?history=FROM/TO` replays a past stretch. To fill
-the event log, give the assistant and its sessions the same `EventLog`:
+the event log, give the assistant and its sessions the same `EventLog`. Example 1 with an
+event log:
 
 ```python
+from assistant_server import Assistant
 from assistant_server.config import EventLog
+from assistant_server.devices import LocalDevice
+from assistant_server.devices.local import EventPrinter
 
 log = EventLog()
-assistant = Assistant(log=log)
-session = DeviceSession(assistant, play=speaker.play, log=log)
+assistant = Assistant(log=log).prepare()
+LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter(), log=log).run()
 ```
+
+With a device of your own, pass the same `log=log` to its `DeviceSession`.
 
 See `src/assistant_server/dashboard/README.md`.
 
@@ -279,11 +321,24 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | CPU models (end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
 | the voice | `models/tts/` |
 | memories and preferences | `memory/` |
-| saved skills | `skills/` |
-| people and their voice signatures | `people/people.json` |
-| the planner's working folder | `planner/` |
-| recorded turns | `recordings/` |
-| the event log | `events.jsonl` |
+| saved skills, and pictures in the gallery | `skills/default/skills/`, `skills/default/pictures/` |
+| people and their voice signatures (`enrol`) | `people/people.json` |
+| the planner's own files: its tool servers' settings, `calendars.json`, `google-maps.key` | `planner/` |
+| recorded turns, which the dashboard replays (an integration's recorder writes them) | `recordings/` |
+| the event log (when you give an `EventLog`) | `events.jsonl` |
+
+Enrolment also creates the empty folders `voices/`, `journal/` and `recordings/`: the places
+the layout keeps for an integration's own records; the package itself writes nothing there.
+
+Not in the data folder:
+
+- the folder the `claude` command runs in for the planner and the judges:
+  `~/.cache/assistant-server/planner-cwd` (`ASSISTANT_SERVER_PLANNER_CWD` names another),
+  empty, outside any repository so that no project's instructions reach the planner;
+- the `claude` command's own files: its sign-in, and the sessions the planner saves under
+  `~/.claude/projects/` (in the folder named after the one above). The planner deletes each
+  session once nothing uses it, and at start those an earlier run left behind for more than
+  an hour.
 
 `python -m assistant_server.models status` prints each model's folder. An install made
 before this layout keeps its own with a `layout.json` in its data folder: every entry of

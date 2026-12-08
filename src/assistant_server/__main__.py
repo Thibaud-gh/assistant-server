@@ -36,15 +36,28 @@ def main(argv=None):
         print(sounddevice.query_devices())
         return 0
     from .assistant import Assistant
-    from .devices.local import LocalDevice
+    from .defaults import SetupError
+    from .devices.local import EventPrinter, LocalDevice
+    from .models import MissingModel
+    from .services.music import PLAY_ACTION, play_on_this_computer
 
     device = lambda value: int(value) if value is not None and value.isdigit() else value  # noqa: E731
-    # prepare(): the models load before the first request, and a missing one says so now.
+    print("Loading the models and starting the planner...", flush=True)
+    try:
+        # prepare(): the models load before the first request, and a missing one says so now.
+        assistant = Assistant().prepare()
+    except (SetupError, MissingModel) as error:
+        print(error, file=sys.stderr)
+        return 1
     LocalDevice(
-        Assistant().prepare(),
+        assistant,
         input=device(args.input),
         output=device(args.output),
         echo_cancelled=args.headphones,
+        on_event=EventPrinter(),
+        # Music found by the planner opens in this computer's Spotify app.
+        actions=[PLAY_ACTION],
+        perform=play_on_this_computer,
     ).run()
     return 0
 

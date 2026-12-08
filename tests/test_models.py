@@ -3,10 +3,12 @@ and hashes, nothing replaced by a bad download, status and the recogniser manife
 
 import contextlib
 import hashlib
+import http.server
 import io
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -63,6 +65,43 @@ class ModelsTests(unittest.TestCase):
         (self.folder / "publisher/weights.bin").write_bytes(b"w" * 2000)
         with self.assertRaisesRegex(ValueError, "larger"):
             models.download("toy", self.config, log=lambda *a: None)
+
+    def test_a_download_cut_short_goes_on_where_it_stopped(self):
+        data = bytes(range(256)) * 400
+        asked = []
+
+        class Publisher(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.headers.get("Range"))
+                start = int(self.headers["Range"][6:-1]) if self.headers.get("Range") else 0
+                body = data[start:]
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                # The first answer stops after 30,000 bytes, as a dropped connection does.
+                self.wfile.write(body if len(asked) > 1 else body[:30000])
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Publisher)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = "http://127.0.0.1:%d/big.bin" % server.server_port
+        file = models.File("big.bin", url, len(data), hashlib.sha256(data).hexdigest())
+        target = self.folder / "out" / "big.bin"
+        lines = []
+        with mock.patch.object(models, "PROGRESS_FROM", 1):
+            with self.assertRaises(Exception):
+                models.fetch(file, target, lines.append)
+            self.assertEqual(target.with_name("big.bin.part").stat().st_size, 30000, "kept")
+            models.fetch(file, target, lines.append)
+        self.assertEqual(target.read_bytes(), data)
+        self.assertEqual(asked, [None, "bytes=30000-"])
+        self.assertIn("    resuming at 30.0 kB of 102.4 kB", lines)
+        self.assertIn("    100%  102.4 kB of 102.4 kB", lines)
+        self.assertFalse(target.with_name("big.bin.part").exists())
 
     def test_a_missing_model_says_what_to_run(self):
         with self.assertRaises(models.MissingModel) as raised:

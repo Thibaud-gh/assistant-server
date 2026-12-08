@@ -35,7 +35,7 @@ docstring has the same table, and `__init__`'s docstring says more about each.
 | --- | --- | --- |
 | `stop=` | None | a callable that cuts playback now (a new turn, a barge-in, a cancel) |
 | `echo_cancelled=` | False | the microphone is echo-cancelled: speech over a reply may interrupt it |
-| `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it |
+| `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it (with `echo_cancelled=True`; `Assistant.barge_pause`, on by default) |
 | `device_score_weight=` | 0.0 | weight of the device's end-of-speech score (`session.device_score`) |
 | `screen=` | None | a callable that shows the assistant's pages; taps come back with `session.tap` |
 | `page_libraries=` | None | scripts the device serves to those pages (three.js, say): pages may load them |
@@ -49,6 +49,10 @@ docstring has the same table, and `__init__`'s docstring says more about each.
 Advanced: `asr=` (the recogniser, default `assistant.asr`), `endpoint=` (your own
 end-of-speech detector), `models=` (the CPU models of the package's own), `log=` and
 `tuning=` (the engine's tuned settings).
+
+The planner offers one set of device actions per process: sessions open at the same time
+must declare the same `actions=` (a session with other actions raises `ValueError`); they
+go when the last session that declared them closes.
 
 Without echo cancellation the microphone reaches nothing while a reply may be audible
 (until `output_latency_s` after its last sample), so the assistant never answers its own

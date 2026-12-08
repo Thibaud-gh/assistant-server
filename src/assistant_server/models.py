@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -328,28 +329,71 @@ def require(name, config=None, hash_files=True, folder=None):
     return folder
 
 
+# A file at least this large shows its progress, every PROGRESS_STEP of it.
+PROGRESS_FROM = 50_000_000
+PROGRESS_STEP = 0.1
+
+
 def fetch(file, target, log=print):
-    """Download one file to `target`, checking its size and hash before it replaces anything."""
+    """Download one file to `target`, checking its size and hash before it replaces anything.
+
+    The bytes go to `<target>.part` first. A download cut short leaves that file, and the
+    next one asks the publisher for the rest only (an HTTP Range request); a publisher that
+    sends the whole file again starts it over. A file that fails its size or hash check is
+    deleted. Large files print a progress line every tenth."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
-    request = urllib.request.Request(file.url, headers={"User-Agent": USER_AGENT})
+    have = partial.stat().st_size if partial.is_file() else 0
+    if have > file.bytes:
+        partial.unlink()
+        have = 0
+    headers = {"User-Agent": USER_AGENT}
+    if 0 < have < file.bytes:
+        headers["Range"] = "bytes=%d-" % have
     result = hashlib.sha256()
-    total = 0
     try:
-        with urllib.request.urlopen(request, timeout=90) as response, partial.open("wb") as output:
-            while chunk := response.read(4 * 1024 * 1024):
-                total += len(chunk)
-                if total > file.bytes:
-                    raise ValueError("%s is larger than its pinned size" % file.path)
-                result.update(chunk)
-                output.write(chunk)
-        if total != file.bytes:
-            raise ValueError("%s: %d bytes, pinned %d" % (file.path, total, file.bytes))
+        if have < file.bytes:
+            request = urllib.request.Request(file.url, headers=headers)
+            with urllib.request.urlopen(request, timeout=90) as response:
+                if have and getattr(response, "status", None) != 206:
+                    have = 0  # the whole file came again
+                if have:
+                    log("    resuming at %s of %s" % (size_label(have), size_label(file.bytes)))
+                    with partial.open("rb") as kept:
+                        for chunk in iter(lambda: kept.read(4 * 1024 * 1024), b""):
+                            result.update(chunk)
+                total, shown = have, int(have / file.bytes / PROGRESS_STEP)
+                with partial.open("ab" if have else "wb") as output:
+                    while chunk := response.read(4 * 1024 * 1024):
+                        total += len(chunk)
+                        if total > file.bytes:
+                            raise ValueError("%s is larger than its pinned size" % file.path)
+                        result.update(chunk)
+                        output.write(chunk)
+                        step = int(total / file.bytes / PROGRESS_STEP)
+                        if file.bytes >= PROGRESS_FROM and step > shown:
+                            shown = step
+                            log(
+                                "    %3d%%  %s of %s"
+                                % (100 * total // file.bytes, size_label(total), size_label(file.bytes))
+                            )
+        else:
+            with partial.open("rb") as kept:
+                for chunk in iter(lambda: kept.read(4 * 1024 * 1024), b""):
+                    result.update(chunk)
+        total = partial.stat().st_size
+        if total < file.bytes:
+            # Kept: the next download goes on from here.
+            raise ConnectionError(
+                "%s: the download stopped at %d of %d bytes" % (file.path, total, file.bytes)
+            )
         if result.hexdigest() != file.sha256:
             raise ValueError("%s: SHA-256 does not match its pin" % file.path)
         partial.replace(target)
-    finally:
+    except ValueError:
+        # Not what was pinned: nothing of it is kept.
         partial.unlink(missing_ok=True)
+        raise
 
 
 def download(name, config=None, log=print):
@@ -452,7 +496,14 @@ def main(argv=None):
         return 1
     for name in names:
         print(describe(MODELS[name], config))
-        download(name, config)
+        try:
+            download(name, config)
+        except (OSError, http.client.HTTPException) as error:
+            print("  stopped: %s\n  run the same command again: it goes on where it stopped" % error)
+            return 1
+        except ValueError as error:
+            print("  refused: %s (the file was deleted)" % error)
+            return 1
         print("  ok: %s" % MODELS[name].folder(config))
     return 0
 

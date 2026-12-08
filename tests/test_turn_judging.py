@@ -140,6 +140,22 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(turn.invalidations, 1)
         self.assertFalse(turn.judging.kept_first)
 
+    def test_a_judge_that_cannot_start_lets_the_longer_request_be_planned(self):
+        # The default judge is a `claude` process: without the command it cannot start.
+        assistant = Assistant(verdict="ignore")
+        assistant.make_judge = lambda: (_ for _ in ()).throw(FileNotFoundError("claude"))
+        turn = Turn(assistant)
+        first = turn.active
+        with turn.lock:
+            turn.judging.set_aside(None)
+            turn.active = Plan()
+            turn.judging.ask("Set a timer for ten minutes", ended=True)
+        self.assertTrue(until(lambda: turn.judging.base is None))
+        self.assertEqual(first.reasons, ["judge_continued"])
+        verdicts = [fields for name, fields in assistant.logged if name == "judge.verdict"]
+        self.assertEqual(verdicts[0]["verdict"], "continue")
+        self.assertIn("no judge process", verdicts[0]["error"])
+
     def test_what_code_can_decide_asks_no_judge(self):
         turn = Turn(Assistant(rule=("ignore", "wake word only")))
         with turn.lock:

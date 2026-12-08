@@ -6,8 +6,10 @@
     from assistant_server.devices import LocalDevice
     LocalDevice(assistant).run()                # Enter talks; q then Enter quits
 
-Audio goes through the optional `sounddevice` package (pip install sounddevice). There is
-no echo cancellation, so on speakers a reply is interrupted by Enter, not by voice. With
+Audio goes through the `sounddevice` package and the system's PortAudio (on Debian and
+Ubuntu: apt install libportaudio2). `EventPrinter()` prints what happens (listening, the words
+heard, the reply): pass it as `on_event=`, as the command does. There is no echo
+cancellation, so on speakers a reply is interrupted by Enter, not by voice. With
 headphones the microphone does not hear the reply: `LocalDevice(assistant,
 echo_cancelled=True)` then listens over replies, and speech over one may interrupt it.
 Every other keyword goes to the DeviceSession (on_event=, asr=, ...).
@@ -20,13 +22,43 @@ import sys
 from ..session import FRAME, RATE, DeviceSession
 
 
+class EventPrinter:
+    """An `on_event` that prints, one short line each, what a person at the computer needs
+    to see: when it listens, thinks and is idle again, the words it heard, its reply, and
+    errors."""
+
+    def __init__(self, say=print):
+        self.say = say
+        # The words last printed for each turn still going on.
+        self.heard = {}
+        # A reply was printed since listening last started (what follows it is no thinking).
+        self.replied = False
+
+    def __call__(self, event):
+        name, state = event.get("event"), event.get("state")
+        if name == "state" and (state in ("listening", "idle") or (state == "thinking" and not self.replied)):
+            self.replied = self.replied and state != "listening"
+            self.say("(%s)" % state)
+        elif name == "transcript.final" and self.heard.get(event.get("turn_id")) != event.get("text"):
+            # A request heard again once it went on after a pause is printed again.
+            self.heard[event.get("turn_id")] = event.get("text")
+            self.say("you: " + (event.get("text") or "(nothing heard)"))
+        elif name == "reply.started" and event.get("text"):
+            self.replied = True
+            self.say("assistant: " + event["text"])
+        elif name == "error":
+            self.say("(error: %s)" % event.get("error"))
+        elif name == "turn.ended":
+            self.heard.pop(event.get("turn_id"), None)
+
+
 class LocalDevice:
     def __init__(self, assistant, *, input=None, output=None, **options):
         """`input`, `output`: sounddevice device names or indexes (None: the system's)."""
         try:
             import sounddevice as sd
         except (ImportError, OSError) as error:
-            raise RuntimeError(f"this needs sounddevice and PortAudio (pip install sounddevice): {error}")
+            raise RuntimeError(f"this needs sounddevice and PortAudio (apt install libportaudio2): {error}")
         # The speaker at its own rate (the session resamples); the microphone at 16 kHz.
         self.speaker = sd.OutputStream(channels=1, dtype="int16", device=output)
         self.session = DeviceSession(
