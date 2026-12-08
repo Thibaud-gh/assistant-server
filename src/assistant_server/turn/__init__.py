@@ -9,12 +9,14 @@ features plug in through the Assistant's hooks (assistant_server.assistant).
 
 The modules:
     assistant_turn  AssistantTurn: one transcript planned and answered
+    record          TurnRecord: what a turn reports (progress, timeline, sign, history)
     speculative     SpeculativeTurn: plans while the speaker may go on
     text            joining, comparing and checking transcripts
     limits          every time limit of a turn
 """
 
-from .assistant_turn import EVENT_NAMES, AssistantTurn, Lane
+from .assistant_turn import AssistantTurn, Lane
+from .record import EVENT_NAMES, TurnRecord
 from .speculative import SpeculativeTurn, TranscriptUnconfirmed
 from .text import echo_of, ends_unfinished, join_request, plan_text_key, second_view, transcript_key
 
@@ -24,6 +26,7 @@ __all__ = [
     "Lane",
     "SpeculativeTurn",
     "TranscriptUnconfirmed",
+    "TurnRecord",
     "echo_of",
     "ends_unfinished",
     "join_request",

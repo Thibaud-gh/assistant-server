@@ -14,29 +14,12 @@ from ..progress_speech import ProgressSpeech
 from ..rules import Decision
 from ..skills.routing import building_request, close_request, is_action as custom_action
 from . import limits
+from .record import TurnRecord
 from .text import echo_of, second_view, transcript_key
 
 # Below this likeness the voice is not the assistant's: measured, the users' follow-ups
 # and interruptions scored at most 0.21 against its voice, its own echo 0.23 to 0.46.
 OWN_VOICE = 0.22
-
-
-# Observation (Assistant.observe): every line of a turn's timeline (`AssistantTurn.mark`)
-# is also an event for the observers, under its own name or under the public name below.
-# The events with public names are the stable ones.
-EVENT_NAMES = {
-    "listening": "turn.listening",
-    "endpoint.resumed": "resume.accepted",
-    "rule.match": "rule.matched",
-    "planner.start": "planner.started",
-    "commit": "turn.committed",
-    "action.start": "action.started",
-    "memory.saved": "memory.changed",
-    "tts.first_audio": "reply.started",
-    "speech.end": "reply.ended",
-    "unfinished.hold": "endpoint.held",
-    "attempt": "attempt.started",
-}
 
 
 @dataclass
@@ -77,10 +60,8 @@ class AssistantTurn:
         self.owner = owner
         self.cancelled = threading.Event()
         self.started = time.perf_counter()
-        # Every asynchronous step of the turn, with its time since listening
-        # started. A speculative attempt writes into its turn's timeline.
+        # A speculative attempt's turn (SpeculativeTurn), or None.
         self.root = root
-        self.timeline = []
         # Early answer (spoken before the request has settled): see limits.SETTLE_S.
         self.on_early = on_early
         self.early = False
@@ -105,7 +86,6 @@ class AssistantTurn:
         # Other plausible hearings when ASR was unsure; the planner decides.
         self.asr_alternatives = []
         self.recording = session.recording
-        self.sequence = 0
         if self.recording:
             self.recording.data["assistant_profile"] = (
                 assistant.memory.profile if assistant.memory else "default"
@@ -128,110 +108,29 @@ class AssistantTurn:
         self.second_text = ""
         self.second_source = None
         self.endpoint_at = None
-        self.history_entry = None
         self.capture_source = getattr(session, "capture_source", "wakeword")
         self.tool_uses = []
         self.progress_voice = ProgressSpeech(self) if getattr(session, "progress_speech", False) else None
         self.final_speech_started = False
+        # What the turn reports: progress lines, its timeline, the sign, its history entry.
+        self.record = TurnRecord(self)
         self.signal("listening", "Listening", state="active")
         if root is None:
-            self.observe("turn.started", trigger=self.capture_source)
+            self.record.observe("turn.started", trigger=self.capture_source)
 
     def signal(self, stage, label, state="complete", duration_ms=None, **extra):
-        with self.lock:
-            if self.cancelled.is_set():
-                return False
-            if self.signal_sink:
-                return self.signal_sink(stage, label, state=state, duration_ms=duration_ms, **extra)
-            event = {
-                "session": self.owner,
-                "sequence": self.sequence,
-                "stage": stage,
-                "label": label[: 800 if stage == "reply" else 160],
-                "state": state,
-                "elapsed_ms": round((time.perf_counter() - self.started) * 1000, 2),
-                **extra,
-            }
-            if duration_ms is not None:
-                event["duration_ms"] = round(duration_ms, 2)
-            self.sequence += 1
-            try:
-                sent = self.session.event("assistant.event", event, owner=self.owner, scope="asr")
-                if sent and self.recording:
-                    self.recording.pipeline_event(event)
-            except OSError:
-                self.cancelled.set()
-                return False
-            self.assistant.log(
-                "assistant.stage",
-                session=self.owner,
-                stage=stage,
-                state=state,
-                elapsed_ms=event["elapsed_ms"],
-                duration_ms=event.get("duration_ms"),
-            )
-            return sent
+        """A progress line for the device and the log (TurnRecord.signal): how the session,
+        the integration's hooks and the progress voice report through the turn."""
+        return self.record.signal(stage, label, state=state, duration_ms=duration_ms, **extra)
 
     def mark(self, event, observed=None, name=None, **values):
-        """One line in the turn's timeline: what happened and when (ms since listening started).
-        Observers get it as an event named `name` or by EVENT_NAMES, with `observed`'s fields
-        added: what the timeline leaves out (the words of a plan or a reply)."""
-        root = self.root or self
-        ms = round((time.perf_counter() - root.started) * 1000, 1)
-        root.timeline.append({"ms": ms, "event": event, **values})
-        self.observe(name or EVENT_NAMES.get(event, event), ms=ms, **values, **(observed or {}))
-
-    def observe(self, event, **fields):
-        """An event for the assistant's observers only (Assistant.observe); nothing is logged."""
-        emit = getattr(self.assistant, "emit", None)
-        if emit is not None:
-            emit(event, turn_id=self.owner, **fields)
-
-    def working_sign(self, on):
-        """Show or take away the "working on it" sign on the draft or picture on screen
-        (skills.pages). It belongs to the whole turn: an attempt restarted while
-        the speaker goes on leaves it up, so it does not flicker, and it goes when the
-        reply starts, the turn fails or it is cancelled. Sent without an owner: after
-        the wake word cut the turn, the device's capture is already the next one's."""
-        root = self.root or self
-        publish = getattr(self.session, "skill_update", None)
-        with root.lock:
-            if bool(on) == getattr(root, "sign_shown", False) or not publish:
-                return
-            if on and (self.cancelled.is_set() or root.cancelled.is_set()):
-                return  # an attempt dropped a moment ago must not put it up after the turn ended
-            root.sign_shown = False
-            if self.assistant.screen_covered():
-                # Another screen covers it (or has just taken its place): sending the draft
-                # again would put it back over that screen.
-                return
-            screen = self.assistant.custom_skills.working_screen(on)
-            root.sign_shown = bool(on) and screen is not None
-            if screen is not None:
-                self.mark("sign.on" if on else "sign.off")
-                try:
-                    publish(screen)
-                except OSError:
-                    pass
-
-    def turn_over(self):
-        """The whole turn has ended: write its timeline once and let the planner go idle."""
-        self.working_sign(False)
-        root = self.root or self
-        with root.lock:
-            if getattr(root, "timeline_written", False):
-                return
-            root.timeline_written = True
-        events = list(root.timeline)
-        self.assistant.log("assistant.timeline", session=self.owner, events=events)
-        self.observe("turn.ended", route=root.route, listen_ms=self.listen_ms or None, timeline=events)
-        if self.recording:
-            self.recording.pipeline_event({"stage": "timeline", "events": events})
-        self.assistant.planner_hook("idle")
+        """A line in the turn's timeline (TurnRecord.mark): how the session and the judges
+        note what happened through the turn."""
+        self.record.mark(event, observed=observed, name=name, **values)
 
     def second_hearing(self, model, text, final=False):
         """Latest text of the streaming second recogniser (the session passes `final`)."""
-        self.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
+        self.record.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
         self.second_text = text
 
     def second_opinion(self, text):
@@ -253,7 +152,7 @@ class AssistantTurn:
 
     def transcript(self, data):
         """The `transcript.partial` / `transcript.final` event of a recogniser's result."""
-        self.observe(
+        self.record.observe(
             "transcript.final" if data["final"] else "transcript.partial",
             model=data["model"],
             text=data.get("full_text", data["text"]),
@@ -340,7 +239,7 @@ class AssistantTurn:
             if publish:
                 publish(screen, self.owner)
                 # The new screen carries no "working on it" sign.
-                (self.root or self).sign_shown = False
+                (self.root or self).record.sign_shown = False
             result = {
                 "status": "completed",
                 "state": {k: screen.get(k) for k in ("status", "revision", "name")},
@@ -683,7 +582,7 @@ class AssistantTurn:
                         self.metrics["asr_second_hearing"] = other[:300]
                     self.mark("planner.start", second_hearing=bool(other))
                     # Understood, and it will take seconds: a draft or picture on screen says so.
-                    self.working_sign(True)
+                    self.record.working_sign(True)
                 else:
                     self.mark("rule.match", tool=fixed_tool)
                     if fixed_tool in ("clock", "weather"):
@@ -926,7 +825,7 @@ class AssistantTurn:
                     notify = getattr(self.session, "memory_changed", None)
                     if callable(notify) and changes:
                         notify(changes, self.owner)
-            self.working_sign(False)
+            self.record.working_sign(False)
             # The fast route now speaks too: a brief confirmation, or the failure line.
             if self.route in (self.assistant.planner_route, "fast"):
                 ack_wait = time.perf_counter()
@@ -1061,30 +960,7 @@ class AssistantTurn:
                 metrics=self.metrics,
             )
             if not self.cancelled.is_set():
-                entry = {
-                    "request": text[:600],
-                    "reply": plan["speech"][:400],
-                    "actions": self.assistant.history_actions(plan["actions"]),
-                    "action_status": "failed_or_unknown" if failed else "acknowledged",
-                    "route": self.route,
-                    # When it happened: the planner is told how long ago (contract.with_ages).
-                    "at": round(time.time()),
-                }
-                if plan.get("voice"):
-                    # So the planner knows how each earlier reply was spoken.
-                    entry["voice"] = plan["voice"]
-                if self.memory_changes:
-                    # Which saved entries this exchange made or changed: if the user
-                    # removes one later, this exchange leaves the history with it.
-                    entry["memory_changes"] = self.memory_changes
-                if getattr(self, "speaker_name", None):
-                    # And who asked, when the voice was recognised.
-                    entry["speaker"] = self.speaker_name
-                with self.assistant.history_lock:
-                    kept = self.history_entry is None
-                    if kept:
-                        self.history_entry = entry
-                        self.assistant.history.append(entry)
+                entry, kept = self.record.remember(text, plan, failed)
                 if kept and not failed:
                     # The planner's next request forks from the session that made this
                     # answer, when it is the one used (ClaudeCLIPlanner.committed). Not
@@ -1095,9 +971,7 @@ class AssistantTurn:
                         at=entry["at"],
                         speech=plan["speech"],
                     )
-                if self.assistant.memory:
-                    with self.assistant.history_lock:
-                        self.assistant.memory.save_recent(self.assistant.history)
+                self.record.save_history()
                 self.review_outcome("failed" if failed else "completed")
         except Cancelled:
             pass
@@ -1148,7 +1022,7 @@ class AssistantTurn:
                     self.session.event("assistant.done", done, owner=self.owner)
                 except OSError:
                     pass
-                self.turn_over()
+                self.record.turn_over()
 
     def apply_actions(self, actions):
         """Carry the plan's actions out in order. False when the device did not confirm one."""
@@ -1314,20 +1188,7 @@ class AssistantTurn:
             and not self.cancelled.is_set()
         )
         if interrupted and self.request_text and not self.carried:
-            with self.assistant.history_lock:
-                if self.history_entry is None:
-                    self.history_entry = {
-                        "request": self.request_text[:600],
-                        "reply": self.planned_speech[:400],
-                        "actions": self.assistant.history_actions(self.action_records),
-                        "action_status": "check_current_state",
-                        "route": self.route,
-                        "at": round(time.time()),
-                    }
-                    self.assistant.history.append(self.history_entry)
-                self.history_entry["reply_status"] = "interrupted; reply may only have been partly heard"
-                if self.assistant.memory:
-                    self.assistant.memory.save_recent(self.assistant.history)
+            self.record.remember_interrupted()
             if self.commit is None or self.commit.is_set():
                 self.review_outcome("interrupted")
         if self.finished.is_set() or self.cancelled.is_set():
@@ -1356,7 +1217,7 @@ class AssistantTurn:
             reason=reason,
         )
         if self.root is None:
-            self.turn_over()
+            self.record.turn_over()
 
     FAILURE_REPLY = "Sorry, something went wrong with that one. Please try again."
 
@@ -1373,7 +1234,7 @@ class AssistantTurn:
             return False
         if self.progress_voice:
             self.progress_voice.finish()
-        self.working_sign(False)
+        self.record.working_sign(False)
         self.planned_speech = self.FAILURE_REPLY
         try:
             self.signal("reply", self.FAILURE_REPLY, state="error")

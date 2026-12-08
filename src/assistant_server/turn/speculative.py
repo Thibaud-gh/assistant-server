@@ -486,7 +486,7 @@ class SpeculativeTurn(AssistantTurn):
         """Latest text of the streaming second recogniser. Once it has settled, a
         plan already with the planner is restarted, at most once per end-of-speech
         proposal, if it differs from what the planner was given."""
-        self.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
+        self.record.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
         self.second_tail = text
         if self.carry:
             text = join_request(
@@ -913,7 +913,7 @@ class SpeculativeTurn(AssistantTurn):
         if over:
             # No usable transcript: no attempt will end the turn, so it ends here (its
             # timeline written, the planner idle).
-            self.turn_over()
+            self.record.turn_over()
 
     def _result(self, data):
         """A transcript of this capture; True when it ended the turn. Called with the lock held."""
@@ -1037,7 +1037,7 @@ class SpeculativeTurn(AssistantTurn):
             alternatives = list(data.get("alternatives") or [])
             if data["error"] or not text.strip():
                 self._invalidate("invalid_final")
-                self.working_sign(False)
+                self.record.working_sign(False)
                 self.signal("error", "No usable " + name.title() + " transcript", state="error")
                 self.finished.set()
                 if self.barge is not None and self.barge.verdict is None:

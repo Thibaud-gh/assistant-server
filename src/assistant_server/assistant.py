@@ -356,7 +356,7 @@ class Assistant:
             self.observers.remove(callback)
 
     def emit(self, event, **fields):
-        """Give one event to the observers (AssistantTurn.observe calls it)."""
+        """Give one event to the observers (TurnRecord.observe calls it)."""
         observers = list(getattr(self, "observers", ()))
         if not observers:
             return
