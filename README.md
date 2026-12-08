@@ -35,6 +35,8 @@ Claude through the `claude` command, signed in with your own account (no API key
   say): the device carries those actions out. Travel times need a key of your own
   ([`docs/services.md`](docs/services.md)).
 
+How the end of speech, resumes and the Claude sessions work, with two figures: [`docs/how-it-works.md`](docs/how-it-works.md).
+
 ## Requirements
 
 - Linux and Python 3.10 or newer.
