@@ -55,6 +55,11 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
 
 The voice, the speech detector and the end-of-turn models run on the CPU.
 
+The expressive voice ([below](#the-expressive-voice)) runs on the same GPU beside the
+recognisers. Measured on a 12 GB card (RTX 4070 Ti) with both recognisers and the voice
+resident: the voice's worker reserves about 3.5 GB and 1.2 to 1.9 GB of the card stay free.
+Its weights take 7.7 GB more of disk.
+
 ## Install
 
 ```bash
@@ -235,6 +240,33 @@ What the assistant returns to the device:
 Every option is in [`docs/devices.md`](docs/devices.md). A device whose own wire must
 follow the engine frame by frame can implement the lower-level adapter instead (same page).
 
+## The expressive voice
+
+The default voice reads the reply. The expressive voice performs it: Breeze TTS 2 on the GPU,
+speaking as Young Velvet, a voice designed from a description. The planner chooses how each
+reply is delivered (excited, cheeky, sarcastic, whisper, sad, serious, dramatic, or the usual
+voice) and may write a laugh or a sigh into it; asked to "say it sarcastically", it does.
+
+```bash
+python -m assistant_server.models download --only expressive-voice    # 7.7 GB
+```
+
+```python
+from assistant_server import Assistant
+from assistant_server.tts.breeze import BreezeVoice
+
+assistant = Assistant(tts=BreezeVoice()).prepare()
+```
+
+`prepare()` loads it (about a minute the first time) and lets it take turns on the GPU with
+the recognisers. To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)"
+--style cheeky`. How the voice is made, how to design your own from a description, and the
+styles: [`docs/voices.md`](docs/voices.md).
+
+**Its licence is narrower than this package's.** The weights, and the audio they make when
+you run them yourself, are for research and non-commercial use only (the BreezeBlue Research
+and Non-Commercial License, printed by the download command). See [Licences](#licences).
+
 ## Replace a default
 
 `Assistant()` builds each part the first time it is used. Each is one keyword:
@@ -351,7 +383,8 @@ unknown is an error, never a silent default).
   the `Assistant` hooks and the data folder's layout will change.
 - **Only the Claude CLI planner** is included; it needs a signed-in `claude` command.
 - **The default recognisers need an NVIDIA GPU.** There is no CPU recogniser.
-- **One CPU voice** (Pocket TTS), English.
+- **Two voices**, English: Pocket TTS on the CPU (the default) and the expressive voice,
+  Breeze TTS 2 on the GPU, for research and non-commercial use only.
 - Tuned and tested in English, with one kind of smart speaker and a laptop. The end of
   speech defaults were fitted on recorded requests from a device with hardware echo
   cancellation.
@@ -367,8 +400,14 @@ They need no model and no GPU; tests that need a downloaded model skip without i
 
 ## Licences
 
-The code is MIT (`LICENSE`). The models are not part of it: each is downloaded from its
-publisher under its own terms.
+The code is MIT (`LICENSE`), except two things in the repository that are not ours (both
+listed in `NOTICE`): the expressive voice's inference code, carried from its publishers and
+adapted, Apache-2.0 (`src/assistant_server/tts/breeze/third_party/`), and Young Velvet's
+reference clip (`src/assistant_server/tts/breeze/voices/young-velvet/reference.wav`), audio
+the Breeze TTS 2 model generated for us from the voice's description, which is under the
+model's terms for self-hosted outputs: research and non-commercial use only (`NOTICE.md`
+beside it). The models are not part of the repository: each is downloaded from its publisher
+under its own terms.
 
 | Model | Used for | Licence | Source |
 | --- | --- | --- | --- |
@@ -379,6 +418,7 @@ publisher under its own terms.
 | smart-turn v3.2 | the end-of-turn model | BSD-2-Clause | huggingface.co/pipecat-ai/smart-turn-v3 |
 | streaming turn detection | the streaming end-of-turn model | Apache-2.0 (keep its NOTICE) | huggingface.co/strangelab/streaming-turn-detection-onnx |
 | Pocket TTS, voice "alba" | the voice | CC-BY-4.0 (model; voice by Alba MacKenna) | huggingface.co/kyutai/pocket-tts-without-voice-cloning |
+| Breeze TTS 2 | the expressive voice | BreezeBlue Research and Non-Commercial License: the weights **and the audio they make** for research and non-commercial use only | huggingface.co/BreezeBlue/Breeze-TTS-2 |
 
 Audio, transcripts, voice signatures and memories stay in the data folder on your desktop.
 Only the planner's request and its context go to the `claude` command, and only for
