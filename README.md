@@ -1,27 +1,48 @@
 # assistant-server
 
 A voice assistant that runs on your desktop for any device with a microphone and a
-speaker. A turn starts on the device (a wake word, or a button pressed once); from then on
-the device streams 16 kHz microphone audio and the server does the rest: it decides when
-the request is over and whether you went on, recognises the words, answers simple requests
-with rules and everything else with a planner (the Claude command-line tool), speaks the
-reply, and listens a few seconds for a follow-up. Memories, preferences and skills built by
-voice are kept in a local data folder.
+speaker: this computer, or a separate smart speaker that streams its microphone to it.
 
 It runs a real home assistant every day, but as a library it is young: read
 [Status and limits](#status-and-limits) first.
+
+## Why we built it
+
+**1. Conversations, not commands.** A smart speaker only starts a turn (its wake word, or
+a button) and streams its microphone. The server decides the rest:
+
+- when you have finished speaking, from the audio itself (a speech detector, end-of-turn
+  models and two recognisers), so a pause to think does not cut you off;
+- when you go on after a pause: it reopens the request and hears it as one, even once it
+  has begun to plan the answer;
+- whether speech over its reply is meant for it: on a device that can pause playback, the
+  reply is held while a judge decides, then resumed, or dropped for an answer to the new
+  request;
+- which speech to ignore: another voice in the room, background talk, its own voice;
+- when to listen again: a few seconds after a reply, for a follow-up without a wake word.
+
+**2. A Claude subscription as the brain.** Requests that simple rules do not answer go to
+Claude through the `claude` command, signed in with your own account (no API key):
+
+- it plans from context: the conversation so far, who is speaking, what the device is
+  doing, and the household's memories and preferences;
+- it keeps those memories and preferences itself (for the household or for one person) and
+  says when it saves or forgets one;
+- it builds new skills by voice: a small interactive page on the device's screen, saved and
+  opened again by name, and pictures kept in a gallery;
+- it can search the web, and it uses what your device declares it can do (music playback or
+  timers, say): the device carries those actions out. Nothing else is connected by default:
+  the default planner switches off the connectors of your Claude account.
 
 ## Requirements
 
 - Linux and Python 3.10 or newer.
 - An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
-  weights, and Nemotron streaming, 2.5 GB). It is tested on a 12 GB card holding both.
-- The `claude` command (Claude Code), signed in with your own Claude account:
-  `claude auth login`. The planner runs it headless, in a folder outside your projects.
-  Its use follows your account's terms.
+  weights, and Nemotron streaming 0.6B, 2.5 GB). It is tested on a 12 GB card holding both.
+- A Claude account, for the planner (see [One-time setup](#one-time-setup)).
 - Three system packages (Debian and Ubuntu: `apt install bubblewrap libportaudio2 libc++1`):
   bubblewrap, the sandbox the actions of skills built by voice run in; PortAudio, for this
-  computer's microphone and speakers; libc++, for the speech detector.
+  computer's microphone and speakers; libc++, for the speech detector (TEN VAD).
 
 The voice, the speech detector and the end-of-turn models run on the CPU.
 
@@ -32,41 +53,149 @@ git clone <this repository> assistant-server && cd assistant-server
 pip install -e .
 ```
 
-## Download the models
+The computer example's wake word and echo canceller are the one optional install:
+`pip install -e ".[computer]"`.
 
-No model is part of this package. One command fetches each from its publisher, at a pinned
-revision, checks every file's size and SHA-256, and prints each model's licence and source:
+## One-time setup
 
-```bash
-python -m assistant_server.models download       # about 6.8 GB
-python -m assistant_server.models status         # what is there, and whether it loads
-```
+1. **Sign in to Claude.** Install the `claude` command (Claude Code,
+   https://docs.claude.com/en/docs/claude-code/setup), then sign in with your own account:
+
+   ```bash
+   claude auth login
+   claude auth status        # "loggedIn": true
+   ```
+
+   The planner runs it headless, in a folder of its own outside your projects. Its use
+   follows your account's terms.
+
+2. **Download the models.** No model is part of this package. One command fetches each
+   from its publisher, at a pinned revision, checks every file's size and SHA-256, and
+   prints each model's licence and source:
+
+   ```bash
+   python -m assistant_server.models download       # about 6.8 GB
+   python -m assistant_server.models status         # what is there, and whether it loads
+   ```
+
+3. **Optional: teach it your voices.** Enrol each person from a few clips of their speech,
+   or from a short guided recording:
+
+   ```bash
+   python -m assistant_server.enrol "Sam" clip1.wav clip2.wav clip3.wav
+   python -m assistant_server.enrol "Sam" --record 6
+   ```
+
+   At least three clips of one person speaking, half a second of speech each. Then:
+
+   - the assistant names who spoke each request, and tells the planner;
+   - memories and preferences can belong to one person: the planner reads the household's
+     and the speaker's own;
+   - when you go on after a pause, a short continuation in your voice is recognised, and
+     someone else talking in the background is less likely to be taken for you. Without
+     enrolment the check compares the new speech with the voice of the request itself.
 
 ## Quick start
 
+### Example 1: this computer
+
+The assistant on this computer's microphone and speakers. Press Enter, then speak; it
+decides when you have finished and answers, and within a few seconds of its reply you can
+go on without pressing Enter. `q` then Enter quits.
+
 ```bash
-python -m assistant_server        # Enter, then speak; q then Enter quits
+python -m assistant_server                  # on speakers
+python -m assistant_server --headphones     # with headphones
 ```
 
-That is the whole assistant on this computer's microphone and speakers. The same in your
-own code:
+The same in your own code:
 
 ```python
-import sounddevice as sd
-from assistant_server import Assistant, DeviceSession
+from assistant_server import Assistant
+from assistant_server.devices import LocalDevice
 
-assistant = Assistant().prepare()       # every default; prepare() loads them now
-speaker = sd.OutputStream(samplerate=16000, channels=1, dtype="int16")
-speaker.start()
-session = DeviceSession(assistant, play=lambda pcm: speaker.write(pcm.reshape(-1, 1)))
-with sd.InputStream(samplerate=16000, channels=1, dtype="int16", blocksize=320,
-                    callback=lambda data, *_: session.feed(data[:, 0])):
-    while input("Enter to talk, q to quit: ") != "q":
-        session.start_turn()
+assistant = Assistant().prepare()    # every default; prepare() loads them now
+LocalDevice(assistant, echo_cancelled=False).run()
 ```
 
-Without echo cancellation the assistant does not listen while it speaks: only a new turn
-interrupts a reply. Use headphones, or see the computer example below.
+`echo_cancelled` says whether the microphone is free of the reply:
+
+- `False` (speakers, no echo cancellation): it does not listen while it speaks, so it never
+  answers its own voice; only Enter (a new turn) interrupts a reply.
+- `True` (headphones, or a device that cancels its own echo): it listens all the time, and
+  speech over a reply may interrupt it.
+
+For a wake word and a real echo canceller on speakers, run the computer example:
+`python -m assistant_server.examples.computer` (with the optional install; see
+`src/assistant_server/examples/computer/README.md`).
+
+### Example 2: a separate smart speaker
+
+A smart speaker in another room streams its microphone to the server. It cancels its own
+echo, has its own end-of-speech detector and a touch screen. Your code receives what it
+sends, over whatever connection it has, and gives it to one `DeviceSession`:
+
+```python
+from assistant_server import Assistant, DeviceSession
+
+assistant = Assistant().prepare()
+session = DeviceSession(
+    assistant,
+    play=speaker.play,                 # reply audio to play
+    stop=speaker.stop,                 # drop what is still playing
+    pause=speaker.pause,               # hold the reply while speech over it is judged
+    resume=speaker.resume,
+    echo_cancelled=True,               # its microphone does not hear its own reply
+    device_score_weight=1.0,           # count its end-of-speech score
+    screen=speaker.show,               # pages to show on its screen
+    actions=[{
+        "name": "timer.start",
+        "description": "Start a timer on the speaker",
+        "arguments_schema": {
+            "type": "object",
+            "properties": {"seconds": {"type": "integer", "minimum": 1}},
+            "required": ["seconds"],
+        },
+    }],
+    perform=speaker.perform,           # carries out an action, returns "completed" or "error"
+    state=speaker.state,               # what it is doing now, as a dict
+)
+
+# Then, as the speaker's messages arrive:
+session.start_turn("wake_word")        # its wake word fired ("button" for a button)
+session.feed(pcm)                      # microphone audio, all the time
+session.device_score(sample, p)        # its end-of-speech score
+session.tap(name, data)                # a touch on the page it shows
+session.cancel()                       # end the open turn
+```
+
+**What the device must do.** The package brings no network protocol: the connection between
+the speaker and the server is the device's own, and your code turns its messages into these
+calls.
+
+What the assistant takes from the device:
+
+| What | Call | Format |
+| --- | --- | --- |
+| a turn starts | `session.start_turn("wake_word")` or `("button")` | on its wake word or a button press; a reply playing is cut |
+| microphone audio | `session.feed(pcm)` | int16 mono at 16 kHz, any length, streamed all the time (after its echo canceller) |
+| its end-of-speech score (optional) | `session.device_score(sample, p)` | `sample`: samples fed since the session began; `p` near 1 finished, near 0 speaking |
+| taps on its screen | `session.tap(name, data)`, `session.close_screen()` | `name`: the page shown; `data`: what the page posted through its bridge (`EchoBridge.post`, `skills/pages.py`) |
+| its state | `state()` | a dict, read when a turn needs it |
+| a cancel | `session.cancel()` | ends the open turn: its capture, plan and reply |
+
+What the assistant returns to the device:
+
+| What | Callable | Format |
+| --- | --- | --- |
+| reply audio | `play(pcm)` | int16 mono at `output_rate` (16 kHz unless set), 20 ms pieces paced at real time |
+| playback control | `stop()`, `pause()`, `resume()` | cut now; hold without dropping; go on (`pause`/`resume` need `echo_cancelled=True`) |
+| pages to show | `screen(page)` | a dict: `status` (`open`, `building` or `closed`), `name`, `page` (a whole HTML document that loads nothing from outside), `data` |
+| actions to carry out | `perform(action, arguments)` | one of its declared `actions=`, arguments already checked against its JSON schema; returns a status or `{"status", "state"}` |
+| events (optional) | `on_event(event)` | `{"event": "state", "state": "listening"}` (or `thinking`, `speaking`, `idle`), transcripts, the plan, the reply |
+
+Every option is in [`docs/devices.md`](docs/devices.md). A device whose own wire must
+follow the engine frame by frame can implement the lower-level adapter instead (same page).
 
 ## Replace a default
 
@@ -85,53 +214,30 @@ Assistant(
 )
 ```
 
-- **Planner.** The default is `planner.claude_cli.ClaudeCLIPlanner` (Sonnet, medium
-  effort). Any object with `ask` will do; the optional hooks (`listening`, `idle`,
-  `committed`, `invalidate`, `close`) are in the class docstring of `Assistant`.
-- **Rules.** One list in front of the planner. An answer rule subclasses
-  `assistant_server.Rule` (`matches(text, state)`, `answer(text, state, cancel, progress)`);
-  a command rule is any object with `classify(text, state) -> Decision` for device
-  commands said in full. The built-in rules answer thanks, "say that again" and the time:
+The defaults are the Claude CLI planner (`planner.claude_cli.ClaudeCLIPlanner`, Sonnet at
+medium effort; its optional hooks are in `Assistant`'s class docstring), the recognisers
+Qwen3-ASR and Nemotron on the GPU (`asr.recognisers.Recognisers`), the voice Pocket TTS on
+the CPU (`tts.pocket.PocketVoice`), and memories and saved skills in the data folder. The
+built-in rules answer thanks, "say that again" and the time. A rule of your own is an
+answer rule like this one, or any object with `classify(text, state) -> Decision` for a
+device command said in full:
 
-  ```python
-  from assistant_server import Assistant, Rule
-  from assistant_server.rules import default_rules
+```python
+from assistant_server import Assistant, Rule
+from assistant_server.rules import default_rules
 
-  class Dice(Rule):
-      name, planners, label = "dice", ("dice.roll",), "Dice"
-      def matches(self, text, state):
-          return "roll a die" in text.lower()
-      def answer(self, text, state, cancel, progress):
-          return {"speech": "Four.", "actions": []}, {"planner": "dice.roll"}
+class Dice(Rule):
+    name, planners, label = "dice", ("dice.roll",), "Dice"
+    def matches(self, text, state):
+        return "roll a die" in text.lower()
+    def answer(self, text, state, cancel, progress):
+        return {"speech": "Four.", "actions": []}, {"planner": "dice.roll"}
 
-  assistant = Assistant(rules=[*default_rules(), Dice()])
-  ```
-
-- **Recogniser.** The default is `asr.recognisers.Recognisers` with Qwen3-ASR and Nemotron
-  on the GPU. A `DeviceSession` uses `assistant.asr` unless it
-  is given `asr=`.
-- **Voice.** The default is `tts.pocket.PocketVoice` (Pocket TTS on the CPU, the voice
-  "alba"). Any object with `chunks` will do (`assistant_server.tts.TTS`).
-- **Stores.** Memories (`memory.lists.MemoryLists`) and saved skills
-  (`skills.store.SkillStore`) live in the data folder. The pages the skills are drawn in
-  are `skills.pages` (and `skills.pictures` for pictures and the gallery); a device that
-  serves a script library to them declares it (`page_libraries=`, docs/devices.md).
+assistant = Assistant(rules=[*default_rules(), Dice()])
+```
 
 When a default cannot be built, the error says what to run: a model to download, the
 `claude` command to install or sign in, or no GPU (then pass `asr=`).
-
-## Devices
-
-A device is one `DeviceSession`: `start_turn()`, `feed(pcm)` and a `play` callable.
-Everything else (stopping playback, echo cancellation, a screen, the device's own actions,
-its own end-of-speech score, events) is a keyword option, described in
-[`docs/devices.md`](docs/devices.md), with the adapter protocol for a device that has its
-own wire.
-
-`python -m assistant_server.examples.computer` turns this computer into a richer device:
-a wake word (openWakeWord) or Enter, echo cancellation so you can talk over a reply, and a
-status page in the browser. Its wake word and echo canceller are the one optional install
-(`pip install -e ".[computer]"`). See `src/assistant_server/examples/computer/README.md`.
 
 ## Dashboard
 
@@ -148,21 +254,10 @@ from assistant_server.config import EventLog
 
 log = EventLog()
 assistant = Assistant(log=log)
-session = DeviceSession(assistant, play=..., log=log)
+session = DeviceSession(assistant, play=speaker.play, log=log)
 ```
 
 See `src/assistant_server/dashboard/README.md`.
-
-## Voice enrolment
-
-```bash
-python -m assistant_server.enrol "Sam" clip1.wav clip2.wav clip3.wav
-python -m assistant_server.enrol "Sam" --record 6      # or a guided recording
-```
-
-At least three clips of one person speaking. The voice signature is
-saved with the name in the data folder's people file, and the assistant then names who
-spoke each request.
 
 ## The data folder
 
@@ -172,7 +267,7 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | What | Where |
 | --- | --- |
 | recognisers | `models/asr/` |
-| CPU models (speech detector, end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
+| CPU models (end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
 | the voice | `models/tts/` |
 | memories and preferences | `memory/` |
 | saved skills | `skills/` |
@@ -190,9 +285,9 @@ unknown is an error, never a silent default).
 
 - **The API is not stable.** `DeviceSession`'s options, the `TurnEngine` adapter protocol,
   the `Assistant` hooks and the data folder's layout will change; some names still carry
-  their history (`window.Echo` in skill pages).
+  their history (`window.Echo` and `EchoBridge` in skill pages).
 - **Only the Claude CLI planner** is included; it needs a signed-in `claude` command.
-- **The default recogniser needs an NVIDIA GPU.** There is no CPU recogniser.
+- **The default recognisers need an NVIDIA GPU.** There is no CPU recogniser.
 - **One CPU voice** (Pocket TTS), English.
 - Tuned and tested in English, with one kind of smart speaker and a laptop. The end of
   speech defaults were fitted on recorded requests from a device with hardware echo
