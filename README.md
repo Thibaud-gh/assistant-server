@@ -350,6 +350,12 @@ unknown is an error, never a silent default).
   cancellation.
 - Linux with CUDA is the only tested platform.
 
+## Security
+
+What the package protects against and what it does not (anyone who can speak to the
+microphone can ask it things), how the sandbox and the page checks work, and how to report
+a problem: [`SECURITY.md`](SECURITY.md).
+
 ## Tests
 
 ```bash
