@@ -44,8 +44,9 @@ class Assistant:
     the data folder the first time it is used, so `Assistant()` itself is cheap.
 
     planner: answers what the rules do not: `ask(text, state, cancel, progress=, effort=,
-        timeout=) -> (plan, metrics)`, with the optional hooks `listening(custom=)`,
-        `idle()`, `committed(session=, at=, speech=)`, `invalidate()` and `close()`.
+        timeout=) -> (plan, metrics)`, with the optional hooks `start()` (with
+        `started`, called by prepare()), `listening(custom=)`, `idle()`,
+        `committed(session=, at=, speech=)`, `invalidate()` and `close()`.
         Default: the Claude CLI planner (planner.claude_cli.ClaudeCLIPlanner: Sonnet, on
         the `claude` command's own sign-in).
     rules: one list of rules tried before the planner (assistant_server.rules): answer
@@ -235,8 +236,14 @@ class Assistant:
 
     def prepare(self):
         """Build every part now (the planner, the recogniser, the voice, the stores), so the
-        first request waits for none of them and a missing one fails at once. Returns self."""
+        first request waits for none of them and a missing one fails at once, and start the
+        planner (its `start()`, unless it says it has `started`): the default lists the
+        account's connectors there, and starts its processes when listening starts only
+        once it has. Returns self."""
         self.planner, self.asr, self.tts, self.memory, self.custom_skills, self.history
+        start = getattr(self.planner, "start", None)
+        if callable(start) and not getattr(self.planner, "started", False):
+            start()
         return self
 
     # The rules, then the planner.

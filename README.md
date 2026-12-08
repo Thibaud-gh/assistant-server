@@ -82,7 +82,10 @@ The computer example's wake word and echo canceller are the one optional install
    ```
 
    The planner runs it headless, in a folder of its own outside your projects. Its use
-   follows your account's terms.
+   follows your account's terms. The first request the planner answers makes two requests
+   to Claude: the answer, and one in the background that saves the stable context (the
+   instructions, memories, preferences and saved skills) for the requests after it; that
+   one is made again whenever the stable context changes.
 
    The calendar and Spotify come through your Claude account's own connectors: to use
    them, make sure Google Calendar and Spotify are connected in your Claude account
