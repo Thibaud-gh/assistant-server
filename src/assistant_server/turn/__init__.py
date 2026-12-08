@@ -10,6 +10,7 @@ features plug in through the Assistant's hooks (assistant_server.assistant).
 The modules:
     assistant_turn  AssistantTurn: one transcript planned and answered
     speculative     SpeculativeTurn: plans while the speaker may go on
+    carry           Carry: a request cut short, continued as one sentence
     judging         ResumeJudging: whether more sound adds to a request already planned
     confirmation    Confirmation: when a speculative turn's ready plan is committed
     commit          Commit: from a ready plan to carried out (actions, memories)
@@ -22,6 +23,7 @@ The modules:
 """
 
 from .assistant_turn import AssistantTurn
+from .carry import Carry
 from .commit import Commit
 from .confirmation import Confirmation, TranscriptUnconfirmed
 from .judging import ResumeJudging
@@ -36,6 +38,7 @@ __all__ = [
     "EVENT_NAMES",
     "Answer",
     "AssistantTurn",
+    "Carry",
     "Commit",
     "Confirmation",
     "Lane",

@@ -15,10 +15,11 @@ import time
 from ..text_norm import hearing_key
 from . import limits
 from .assistant_turn import AssistantTurn
+from .carry import Carry
 from .confirmation import Confirmation
 from .judging import ResumeJudging
 from .router import Router
-from .text import join_request, plan_text_key, second_view, transcript_key
+from .text import plan_text_key, second_view, transcript_key
 
 
 class SpeculativeTurn(AssistantTurn):
@@ -55,6 +56,8 @@ class SpeculativeTurn(AssistantTurn):
         self.judging = ResumeJudging(self)
         # When a ready plan is committed: at once, or once its words are confirmed.
         self.confirmation = Confirmation(self)
+        # A request cut short, handed to the next turn or continued here (Carry).
+        self.carrying = Carry(self)
         # Heard over a paused reply: the barge-in this request waits on.
         self.barge = None
 
@@ -137,9 +140,7 @@ class SpeculativeTurn(AssistantTurn):
         self.record.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
         self.second_tail = text
         if self.carry:
-            text = join_request(
-                self.carry.get("second") or self.carry["text"], text, self.assistant.wake_word
-            )
+            text = self.carrying.join_second(text)
         with self.lock:
             if text != self.second_text:
                 self.second_text = text
@@ -311,20 +312,10 @@ class SpeculativeTurn(AssistantTurn):
             return
         name = data["model"]
         if self.carry and name == self.assistant.primary_asr and not data["error"]:
-            self.drop_carry_on_stop(data)
+            self.carrying.drop_on_stop(data)
         if self.carry and name == self.assistant.primary_asr and not data["error"]:
             # This turn continues a cut-short request: what is heard now is its second part.
-            head, wake = self.carry["text"], self.assistant.wake_word
-            data = dict(
-                data,
-                text=join_request(head, data["text"], wake),
-                full_text=join_request(head, data.get("full_text", data["text"]), wake),
-                **(
-                    {"alternatives": [join_request(head, alt, wake) for alt in data["alternatives"]]}
-                    if data.get("alternatives")
-                    else {}
-                ),
-            )
+            data = self.carrying.join(data)
         text = data.get("full_text", data["text"])
         self.transcript(data)
         if name == self.assistant.primary_asr and not data["error"] and text.strip():
@@ -481,81 +472,14 @@ class SpeculativeTurn(AssistantTurn):
         # would be said a second time).
         return True
 
-    def drop_carry_on_stop(self, data):
-        """The wake word said again and then a lone "stop" ends the unfinished request
-        instead of continuing it: the first part is dropped and "stop" is the whole
-        request (a speaker who says the wake word and "stop" wants to start afresh, not
-        to have "stop" joined to what came before). Not when the first part already
-        created something (a timer): the planner is told and corrects it, as for any
-        continuation."""
-        proposed = self.waiting and data.get("endpoint_revision") == self.revision
-        if (
-            self.carry.get("reason") != "new_wake"
-            or not (proposed or data["final"])
-            or not self.assistant.only_stop(data.get("full_text", data["text"]))
-            or any(a["action"] not in self.assistant.immediate_actions for a in self.carry.get("done", []))
-        ):
-            return
-        self.mark("carry.dropped", reason="lone_stop", first_part=self.carry["text"][:200])
-        self.carry = None
-        self.latest_text = ""
-        self.second_text = self.second_tail
-
-    def unfinished(self, reason):
-        """(text, plan) a cancel for `reason` would hand to the next turn, or None: an
-        interruption of a reply being spoken is a new request, not a continuation."""
-        if reason not in {"speech_barge_in", "new_wake"} or self.cancelled.is_set() or self.finished.is_set():
-            return None
-        child = self.active
-        if self.accepted is None and self.audio_end is None:
-            # Still listening, or waiting to see whether the speaker goes on.
-            if reason != "new_wake":
-                return None
-            text, child = self.latest_text, None
-        elif child is not None and not child.cancelled.is_set() and not child.finished.is_set():
-            unsettled = child.early and time.perf_counter() < (child.settle_at or 0) + limits.CARRY_GRACE_S
-            unanswered = reason == "new_wake" and not child.final_speech_started
-            if not (unsettled or unanswered):
-                # The reply was being spoken: this is an interruption, a new request.
-                return None
-            text = self.candidate_text
-        else:
-            return None
-        return (text, child) if text.strip() else None
-
     def carries(self, reason):
         """Whether a cancel for `reason` would continue this request in the next turn."""
         with self.lock:
-            return self.unfinished(reason) is not None
-
-    def keep_unfinished(self, reason):
-        """More speech, or the wake word again, cut this request short: hand what was
-        heard to the turn that follows, so both parts are planned as one sentence."""
-        found = self.unfinished(reason)
-        if found is None:
-            return
-        text, child = found
-        done = []
-        if child is not None:
-            # Including an action sent a moment ago and not yet acknowledged.
-            done = self.assistant.history_actions(child.actions_begun)
-            child.carried = True
-        self.carried = True
-        self.mark("carry.saved", reason=reason, done=[a["action"] for a in done])
-        self.assistant.keep_unfinished(
-            {
-                "text": text,
-                "second": self.second_text,
-                "done": done,
-                "reason": reason,
-                "owner": self.owner,
-                "at": time.monotonic(),
-            }
-        )
+            return self.carrying.unfinished(reason) is not None
 
     def cancel(self, reason="cancelled"):
         with self.lock:
-            self.keep_unfinished(reason)
+            self.carrying.keep(reason)
             self.judging.close(reason)
             self._invalidate(reason)
             super().cancel(reason)
