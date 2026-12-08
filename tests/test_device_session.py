@@ -289,6 +289,89 @@ class PauseTests(SessionTest):
         self.assertFalse(self.engine.barge_ready())
 
 
+class Recordings:
+    """A recording store whose recordings keep the reply (TurnEngine "Recordings")."""
+
+    def __init__(self):
+        self.made = []
+
+    def begin(self, turn, connection):
+        self.made.append(Recording(turn))
+        return self.made[-1]
+
+
+class Recording:
+    def __init__(self, owner):
+        self.owner, self.data, self.closed = owner, {}, False
+        self.reply, self.marks = [], []
+
+    def write(self, frame):
+        return True
+
+    def reply_write(self, speech, frame):
+        self.reply.append(np.array(frame))
+        return True
+
+    def reply_mark(self, speech, event):
+        self.marks.append(event)
+
+    def finish(self, reason, data=None):
+        self.closed = True
+
+    def __getattr__(self, name):  # the traces this test does not look at
+        return lambda *args, **kwargs: None
+
+
+class ReplyRecordingTests(PauseTests):
+    """A recording that keeps the reply gets every frame as the device got it, and how the
+    reply was held and ended."""
+
+    def barge(self, verdict):
+        self.recordings = Recordings()
+        self.make_session = self.make
+        self.make = lambda **options: self.recorded(**options)
+        return super().barge(verdict)
+
+    def recorded(self, **options):
+        session = self.make_session(**options)
+        self.engine.recording_store = self.recordings
+        return session
+
+    def first(self):
+        return self.recordings.made[0]
+
+    def test_ignored_speech_resumes_the_reply(self):
+        turn = self.barge("ignore")
+        self.assertTrue(wait(turn.finished.is_set, 6))
+        self.assertTrue(wait(lambda: self.first().marks[-1:] == ["end"]))
+        self.assertEqual(self.first().marks, ["held", "released", "end"])
+        self.assertTrue(
+            np.array_equal(np.concatenate(self.first().reply), np.concatenate(self.device.played))
+        )
+
+    def test_a_request_over_the_reply_stops_it(self):
+        self.barge("continue")
+        self.assertTrue(wait(lambda: self.first().marks[-1:] == ["cut"]))
+        self.assertEqual(self.first().marks, ["held", "cut"])
+        second = self.recordings.made[1]
+        self.assertTrue(wait(lambda: second.marks[-1:] == ["end"]), "the request over the reply answers")
+        kept = np.concatenate(self.first().reply + second.reply)
+        self.assertTrue(np.array_equal(kept, np.concatenate(self.device.played)))
+
+    def test_without_echo_cancellation_nothing_pauses(self):
+        pass
+
+    def test_a_whole_reply(self):
+        self.recordings = Recordings()
+        self.make()
+        self.engine.recording_store = self.recordings
+        self.request()
+        turn = self.assistant.turns[0]
+        self.assertTrue(wait(turn.finished.is_set, 6))
+        self.assertTrue(wait(lambda: self.first().marks == ["end"]))
+        self.assertEqual(sum(len(f) for f in self.first().reply), 10 * 320)
+
+
 class DeviceScoreTests(SessionTest):
     def test_the_device_score_reaches_the_detector_on_its_capture_clock_only_with_a_weight(self):
         for weight, expected in ((0.0, 0), (1.0, 1)):

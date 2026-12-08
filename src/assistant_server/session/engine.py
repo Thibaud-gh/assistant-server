@@ -13,7 +13,8 @@ Use it directly only for a device with its own wire that must follow it frame by
 
 Collaborators are passed in: the recogniser (`asr`: begin(turn, publish, complete) -> a
 streaming turn with feed, count, condition, request_snapshot, finish), the assistant, an
-optional recording store, and optionally the end-of-speech and resume detector
+optional recording store (`begin(turn, connection)` -> a turn's recording: see "Recordings"
+below), and optionally the end-of-speech and resume detector
 (`endpoint`: a pair (Endpoint class, ResumeRules class)). Without one the engine builds
 the package's SpeechEndpoint on the CPU models (`models`, by default those of the data
 folder, shared by every engine): the learned end of speech when the device sends no
@@ -25,6 +26,16 @@ may be audible its microphone reaches nothing, only a new trigger interrupts the
 and the window after a reply opens once the reply has played (when the adapter reports it
 drained; its audio stays silent until `output_latency_s` after the last frame, so the
 reply's own tail opens nothing), closing by itself after its quiet time.
+
+Recordings: a turn's recording is given the microphone audio of its capture (`write`), what
+the microphone hears after it (`monitor_write`), and the recognisers' and the endpoint's
+traces. A recording that also has `reply_write(speech, frame)` and `reply_mark(speech,
+event)` keeps the reply: every frame exactly as sent to the device (after the level, FRAME
+int16 samples at RATE), right after it was sent, and the moments the reply was held for a
+barge-in ("held", "released") and how each piece of speech ended ("end": sent whole, "cut":
+stopped part way). `speech` is the Speech being played (one per piece: interim speech, the
+reply), so a recording can tell the pieces apart. The recording is that of the turn whose
+reply it is, kept while the reply plays even if another turn has begun meanwhile.
 
 The names of the state below are those of the code this was extracted from: `session`
 is the turn whose capture is open, `asr_owner` the turn the recogniser and the device's
@@ -1060,6 +1071,10 @@ class TurnEngine:
             with self.lock:
                 self.speech_waiters[speech_id] = waiter
         speech.speech_id, speech.interim = speech_id, bool(intermediate)
+        # The recording of the turn whose reply this is, if it keeps the reply (see "Recordings").
+        recording = self.recording if self.recording is not None and self.recording.owner == owner else None
+        keep = getattr(recording, "reply_write", None)
+        kept = False
 
         def frames():
             pending = np.empty(0, dtype=np.int16)
@@ -1094,13 +1109,21 @@ class TurnEngine:
                 # A delayed send/chunk must not trigger a burst to catch up.
                 next_frame = max(next_frame, time.monotonic()) + 0.02
                 encoded = self.adapter.encode_reply_frame(speech, sequence, frame)
+                held = False
                 while (sent := self.send_speech(speech, encoded)) is None:
                     # The reply is paused for a barge-in: the rest waits.
+                    if keep and kept and not held:
+                        recording.reply_mark(speech, "held")
+                    held = True
                     if not self.hold_speech(owner, cancel):
                         return
                     next_frame = time.monotonic() + 0.02
                 if not sent:
                     return
+                if keep:
+                    if held and kept:
+                        recording.reply_mark(speech, "released")
+                    kept = keep(speech, frame) or kept
                 # This frame is heard until about one output latency after it was sent.
                 self.audible_until = time.monotonic() + 0.02 + self.output_latency_s
                 sequence += 1
@@ -1147,6 +1170,8 @@ class TurnEngine:
                     self._tell(owner, "audio", self.adapter.end_reply, speech, follow_up=False)
                 except OSError:
                     pass
+            if kept:
+                recording.reply_mark(speech, "end" if ended else "cut")
             self.adapter.release_reply(speech)
             if waiter is not None:
                 with self.lock:
