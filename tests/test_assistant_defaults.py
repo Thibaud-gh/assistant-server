@@ -135,6 +135,14 @@ class SetupErrorTests(unittest.TestCase):
                 defaults.recogniser(self.config)
         self.assertIn("Assistant(asr=...)", str(raised.exception))
 
+    def test_a_loaded_driver_pytorch_cannot_use_is_named(self):
+        driver = Path(self.config.data) / "version"
+        driver.write_text("NVRM version: NVIDIA UNIX x86_64 Kernel Module  570.10  Mon Jan 1 2026\n")
+        hint = defaults.driver_hint("13.0", driver)
+        self.assertIn("(570.10)", hint)
+        self.assertIn("CUDA 13.0 (CUDA 13 needs driver 580 or newer)", hint)
+        self.assertEqual(defaults.driver_hint("13.0", Path(self.config.data) / "none"), "")
+
     def test_the_voice_model_not_downloaded(self):
         try:
             import pocket_tts  # noqa: F401
