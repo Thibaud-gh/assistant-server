@@ -277,6 +277,13 @@ assistant = Assistant(rules=[*default_rules(), Dice()])
 When a default cannot be built, the error says what to run: a model to download, the
 `claude` command to install or sign in, or no GPU (then pass `asr=`).
 
+Two judges are on by default: whether more speech after a pause changes the request being
+planned, and, on a device that can pause its speaker, whether speech over a reply is meant
+for the assistant. Each question is a small request through the `claude` command, asked
+only when there is something to judge; a judge that cannot run changes nothing. To turn
+them off: `assistant.resume_judge = False` and `assistant.barge_pause = False`
+([`docs/how-it-works.md`](docs/how-it-works.md)).
+
 ## Dashboard
 
 ```bash

@@ -45,10 +45,16 @@ said over the reply.
   judge counts as "continue", and a reply is never held for more than 8 s.
 - After a reply the device listens for 3 more seconds: the same voice can start a new request
   without the wake word.
-- Both judges are off by default, so that tests and replays start no process: set
-  `assistant.resume_judge = True` and `assistant.barge_pause = True`. Without them a resume
-  drops the plan in progress, and speech over the reply cuts it. Pausing also needs a device
-  that can pause its speaker (`pause=`, `resume=` and `echo_cancelled=True`).
+- Both judges are on by default. Each question goes to a `claude` process of its own
+  (Sonnet, low effort), started ahead so that it is ready: a question is a request on your
+  Claude account, made only when there is something to judge. Where a judge cannot run (no
+  `claude` command, a process that fails or answers late) the turn goes on as described
+  above: "continue". Pausing also needs a device that can pause its speaker (`pause=`,
+  `resume=` and `echo_cancelled=True`); on any other device speech over the reply cuts it.
+  To turn them off, set `assistant.resume_judge = False` (a resume then drops the plan in
+  progress) and `assistant.barge_pause = False` (speech over the reply then cuts it).
+  Tests give stand-ins instead (`assistant.judge_factory`, `assistant.barge_judge_factory`,
+  `assistant_server.testing.Judge`).
 
 ### Where it lives in the code
 

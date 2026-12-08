@@ -35,7 +35,7 @@ docstring has the same table, and `__init__`'s docstring says more about each.
 | --- | --- | --- |
 | `stop=` | None | a callable that cuts playback now (a new turn, a barge-in, a cancel) |
 | `echo_cancelled=` | False | the microphone is echo-cancelled: speech over a reply may interrupt it |
-| `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it |
+| `pause=` / `resume=` | None | callables: hold a reply while a judge decides about speech over it (with `echo_cancelled=True`; `Assistant.barge_pause`, on by default) |
 | `device_score_weight=` | 0.0 | weight of the device's end-of-speech score (`session.device_score`) |
 | `screen=` | None | a callable that shows the assistant's pages; taps come back with `session.tap` |
 | `page_libraries=` | None | scripts the device serves to those pages (three.js, say): pages may load them |

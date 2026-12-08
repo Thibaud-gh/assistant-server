@@ -96,13 +96,16 @@ class Assistant:
     catalog_label = "catalog search"
     # The judge of resumes (assistant_server.judges.resume): whether it acts, the
     # module-like object that holds its rules (AFTER_S, ROUNDS, rule(first, now),
-    # question(...)) and a factory of judge processes (make_judge). Off unless the host
-    # turns it on, so tests and replays start no process.
-    resume_judge = False
+    # question(...)) and a factory of judge processes (make_judge). Each question is a
+    # `claude` process of its own; one that cannot start, fails or is late changes nothing
+    # (the longer request is planned). False: a resume drops the plan in the making.
+    resume_judge = True
     judge_rules = resume_rules
     judge_factory = None
-    # The barge-in pause: the reply paused while a judge decides (off unless the host says).
-    barge_pause = False
+    # The barge-in pause: on a device that can pause its speaker (pause=, resume= and
+    # echo_cancelled=True), speech over the reply holds it while a judge decides; a failed
+    # or late judge counts as "continue". False: speech over the reply cuts it.
+    barge_pause = True
     barge_judge_factory = None
 
     def __init__(

@@ -22,6 +22,7 @@ from assistant_server.testing import (
     QUIET,
     Commands,
     Endpoint,
+    Judge,
     Planner,
     Recogniser,
     Rules,
@@ -69,6 +70,8 @@ class PublicAssistantTests(unittest.TestCase):
             on_event=self.events.append,
             log=log,
         )
+        # Both judges are on by default; each would be a `claude` process: stand-ins here.
+        self.assistant.judge_factory = self.assistant.barge_judge_factory = lambda: Judge("continue")
         self.addCleanup(self.assistant.close)
         self.addCleanup(self.session.close)
 
@@ -78,6 +81,10 @@ class PublicAssistantTests(unittest.TestCase):
 
     def ended(self):
         return [e for e in self.events if e["event"] == "turn.ended"]
+
+    def test_both_judges_are_on_by_default(self):
+        self.assertIs(Assistant.resume_judge, True)
+        self.assertIs(Assistant.barge_pause, True)
 
     def test_the_stand_ins_are_what_the_assistant_needs(self):
         self.assertIsInstance(self.voice, TTS)
