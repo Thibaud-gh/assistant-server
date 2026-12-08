@@ -277,6 +277,13 @@ class ServerTests(unittest.TestCase):
         data = json.loads(self.get(f"/history/{T0 - 1}/{T0 + 10}")[2])
         self.assertEqual([t["session"] for t in data["turns"]], ["turn-1"])
 
+    def test_the_page_loads_nothing_from_the_network(self):
+        for path in ("/", "/model.js"):
+            body = self.get(path)[2].decode()
+            self.assertNotIn("http://", body, path)
+            self.assertNotIn("https://", body, path)
+            self.assertNotIn("//fonts.", body, path)
+
     def test_bad_requests(self):
         for path, code in (
             ("/history/x/y", 400),

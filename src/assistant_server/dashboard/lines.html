@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Assistant Lines</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght%4062..125,400..800&display=swap" rel="stylesheet">
 <!--
   Live view of one request as a metro map, for following what the pipeline does.
 
@@ -47,10 +44,12 @@
   --son-tint: #f6b48c; --asr-tint: #8fb6dd;
   --rest: #8b8e88;
   --skill: #f2b100; --skill-ink: #1d1600;
+  /* System fonts only: the page loads nothing from the network. */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); overflow: hidden;
-  font-family: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  font-family: var(--font); }
 #wrap { width: 100vw; height: 100vh; display: flex; align-items: flex-start; justify-content: center; }
 #stage { width: 1080px; height: 675px; flex: none; transform-origin: top center; position: relative; background: var(--paper);
   font-variant-numeric: tabular-nums; overflow: hidden; }
@@ -77,7 +76,7 @@ html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink
 #replyText b { font-weight: 800; letter-spacing: .08em; font-size: 13px; text-transform: uppercase; margin-right: 8px; }
 #map { position: absolute; left: 0; top: 146px; width: 1080px; height: 384px; }
 #map svg { display: block; }
-svg text { font-family: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
+svg text { font-family: var(--font); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
 #bottom { position: absolute; left: 0; top: 530px; width: 1080px; height: 145px; border-top: 3px solid var(--ink);
   display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); }
 #cands { padding: 8px 26px 0; min-width: 0; }
