@@ -84,3 +84,42 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(status, 200, host)
                 self.assertIn("turns", json.loads(body))
 
+
+class ComputerScreenTests(unittest.TestCase):
+    def setUp(self):
+        self.screen = Screen(port=0).start()
+        self.taps = []
+        self.screen.on_tap = lambda *tap: self.taps.append(tap)
+
+    def tearDown(self):
+        self.screen.stop()
+
+    def test_the_page_keeps_the_assistants_screens_in_their_frame(self):
+        status, headers, body = request(self.screen.port, "GET", "/?k=" + self.screen.token)
+        self.assertEqual(status, 200)
+        policy = headers["Content-Security-Policy"]
+        self.assertIn("frame-src 'self'", policy, "the frame cannot be sent to another address")
+        self.assertIn("frame-ancestors 'none'", policy)
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer", "the token never leaves as a referrer")
+        self.assertIn(b'sandbox="allow-scripts"', body, "no popups, no navigation of the page")
+
+    def test_without_the_token_nothing_is_served_or_done(self):
+        for method, path in (("GET", "/"), ("GET", "/events"), ("POST", "/tap"), ("POST", "/press")):
+            for query in ("", "?k=", "?k=" + self.screen.token[:-1] + "x"):
+                status, _, _ = request(self.screen.port, method, path + query, body=b"{}")
+                self.assertEqual(status, 403, (method, path, query))
+        self.assertEqual(self.taps, [])
+
+    def test_a_body_over_the_limit_or_of_a_negative_length_is_refused(self):
+        path = "/tap?k=" + self.screen.token
+        for length in ("64001", "-1", "many"):
+            status, _, _ = request(
+                self.screen.port, "POST", path, body=b"{}", headers={"Content-Length": length}
+            )
+            self.assertIn(status, (400, 413), length)
+        status, _, _ = request(
+            self.screen.port, "POST", path, body=json.dumps({"name": "x", "data": {}}).encode()
+        )
+        self.assertEqual(status, 204)
+        self.assertEqual(len(self.taps), 1)
+
