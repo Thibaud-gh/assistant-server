@@ -43,7 +43,8 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
 - An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
   weights, and Nemotron streaming 0.6B, 2.5 GB) and the voice (Breeze TTS 2, 7.7 GB of
   weights, quantized on the GPU). Measured on a 12 GB card (RTX 4070 Ti) holding all three:
-  the voice's process reserves about 3.5 GB and 1.2 to 1.9 GB of the card stay free.
+  the voice's process reserved 3,540 MiB at its peak, and at least 2,323 MiB of the card
+  stayed free.
   The PyTorch that `pip` installs (2.11 from PyPI) is built for CUDA 13.0, which needs an
   NVIDIA driver of the 580 series or newer.
 - A Claude account, for the planner (see [One-time setup](#one-time-setup)).

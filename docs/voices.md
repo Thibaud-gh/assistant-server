@@ -12,7 +12,8 @@ are and how they speak. It runs in a worker process of its own, started with the
 so that its GPU memory is its own and goes when it ends. Beside the recognisers it takes
 turns on the GPU: they wait while it speaks and it waits while they listen
 (`BreezeVoice.share_gpu`, which `Assistant.prepare()` calls). By default its weights stay
-on the GPU (`resident=True`, about 3.5 GB); `resident=False` moves what can move to the CPU
+on the GPU (`resident=True`: its process reserved 3,540 MiB at its peak beside both
+recognisers on a 12 GB card); `resident=False` moves what can move to the CPU
 while the recognisers work, for a smaller card, at about 0.3 s more before each reply's
 first sound.
 
