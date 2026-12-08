@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Assistant Lines</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght%4062..125,400..800&display=swap" rel="stylesheet">
 <!--
   Live view of one request as a metro map, for following what the pipeline does.
 
@@ -47,10 +44,14 @@
   --son-tint: #f6b48c; --asr-tint: #8fb6dd;
   --rest: #8b8e88;
   --skill: #f2b100; --skill-ink: #1d1600;
+  /* System fonts only: the page loads nothing from the network. */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
+#caption { position: fixed; left: 10px; bottom: 6px; font: 600 13px var(--font); color: var(--voice);
+  background: var(--paper); padding: 2px 6px; z-index: 5; }
 html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); overflow: hidden;
-  font-family: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  font-family: var(--font); }
 #wrap { width: 100vw; height: 100vh; display: flex; align-items: flex-start; justify-content: center; }
 #stage { width: 1080px; height: 675px; flex: none; transform-origin: top center; position: relative; background: var(--paper);
   font-variant-numeric: tabular-nums; overflow: hidden; }
@@ -70,6 +71,7 @@ html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink
 .k { font-size: 14px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); font-stretch: 95%; }
 #heardText { font-size: 28px; line-height: 1.15; font-weight: 600; margin-top: 2px; letter-spacing: -.01em;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#heardText.long { font-size: 23px; }
 #heardText.tentative { color: var(--ink2); font-weight: 500; }
 #heardText.empty { color: var(--pending); font-weight: 500; }
 #heard.replied #heardText { -webkit-line-clamp: 1; font-size: 25px; }
@@ -77,7 +79,7 @@ html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink
 #replyText b { font-weight: 800; letter-spacing: .08em; font-size: 13px; text-transform: uppercase; margin-right: 8px; }
 #map { position: absolute; left: 0; top: 146px; width: 1080px; height: 384px; }
 #map svg { display: block; }
-svg text { font-family: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif; paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
+svg text { font-family: var(--font); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
 #bottom { position: absolute; left: 0; top: 530px; width: 1080px; height: 145px; border-top: 3px solid var(--ink);
   display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); }
 #cands { padding: 8px 26px 0; min-width: 0; }
@@ -847,7 +849,7 @@ function drawMap(m, F, T) {
         over.push(station(xst, y, "done", "var(--fast)", T, 8));
         const room = Math.floor((xA - 14 - x1 - 120) / 7.4), ny = y === MY ? y + 30 : y - 27;  // under the main line: clear of "answer"
         over.push(`<text x="${f1(x1)}" y="${f1(ny)}" font-size="15"><tspan font-weight="800" letter-spacing="1.2" fill="var(--fast)">RULES</tspan><tspan dx="8" font-weight="600" fill="var(--dim)">${fmtS(ra.t - rl.t)}</tspan>` +
-          (room >= 4 ? `<tspan dx="10" font-weight="700" fill="var(--ink)">${esc(clip(rl.answer, room))}</tspan>` : "") + `</text>`);
+          (room >= 4 && rl.answer ? `<tspan dx="10" font-weight="700" fill="var(--ink)">${esc(clip(rl.answer, room))}</tspan>` : "") + `</text>`);
       }
     }
 
@@ -1003,7 +1005,10 @@ function render(m, T) {
   $("mode").className = m.mode === "live" ? "live" : "";
   $("stage").className = (m.state === "resting" && m.since > 60 && m.mode === "live" ? "faded" : "");
   const ht = $("heardText");
-  if (m.heard.text) { ht.textContent = m.heard.text; ht.className = m.heard.tentative ? "tentative" : ""; }
+  if (m.heard.text) {
+    ht.textContent = m.heard.text; ht.className = m.heard.tentative ? "tentative" : "";
+    if (ht.scrollHeight > 40) ht.classList.add("long");  // two lines: smaller, so both fit above the map
+  }
   else { ht.textContent = has && m.state === "listening" ? "…" : (WAKE ? `Say ${WAKE_Q}…` : "Say the wake word…"); ht.className = "empty"; }
   $("heardK").textContent = m.heard.text && m.heard.tentative ? "Hearing" : "Heard";
   $("heard").className = m.reply ? "replied" : "";
@@ -1021,6 +1026,12 @@ function render(m, T) {
   if (sk) $("skillTag").innerHTML = sk.name ? `${sk.status === "building" ? "Building" : "Open"} · <b>${esc(sk.name)}</b>` : (sk.status === "building" ? "Building a skill" : (sk.status === "saved" ? "Skill saved" : "Skill open"));
   $("map").innerHTML = drawMap(m, F, T);
 }
+
+// A line in the corner, given by the video renderer (a reply said again, not recorded).
+window.dashCaption = text => {
+  const c = document.createElement("div");
+  c.id = "caption"; c.textContent = text; document.body.appendChild(c); return true;
+};
 
 // model.js shares the data it loaded as window.__dashData (the turns and the judges' verdicts).
 startDash((m, T) => render(m, T));
