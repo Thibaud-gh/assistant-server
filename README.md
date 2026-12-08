@@ -99,8 +99,13 @@ The computer example's wake word and echo canceller are the one optional install
 
    ```bash
    python -m assistant_server.models download       # about 6.8 GB (6.4 GiB)
-   python -m assistant_server.models status         # what is there, and whether it loads
+   python -m assistant_server.models status         # which files are there, at their sizes
    ```
+
+   A download that stops (a dropped connection) goes on where it stopped when you run the
+   same command again. `status` checks that every file is there at its pinned size
+   (`--verify` also checks its SHA-256) and that the speech detector loads; the models
+   themselves load when the assistant starts.
 
 3. **Optional: teach it your voices.** Enrol each person from a few clips of their speech,
    or from a short guided recording:
