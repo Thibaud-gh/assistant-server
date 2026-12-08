@@ -26,11 +26,16 @@ HTML_LIMIT = 16000
 # in code: it may be larger than a skill's screen. Its full screen must still fit one
 # device packet (pictures.picture_fits).
 PICTURE_HTML_LIMIT = 24000
+# What the check refuses on sight. The page's policy is what stops a request; this catches
+# a screen written to reach out before a device shows it. WebRTC is here because no
+# content security policy governs it: a peer connection to a server of anyone's choosing
+# would carry what the page holds past the policy.
 FORBIDDEN_HTML = re.compile(
     r"<\s*(?:iframe|object|embed|link|base|form|meta|frame|applet)\b"
     r"|(?:src|href|action|srcset|poster)\s*=\s*[\"']?\s*(?:[a-z][a-z0-9+.-]*:)?//"
     r"|@import|url\(\s*[\"']?\s*(?:https?:)?//"
-    r"|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts|sendBeacon)\b|\bimport\s*\(",
+    r"|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts|sendBeacon)\b|\bimport\s*\("
+    r"|RTC(?:PeerConnection|DataChannel)",
     re.I,
 )
 
