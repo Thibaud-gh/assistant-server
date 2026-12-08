@@ -75,7 +75,7 @@ def huggingface(repository, revision, files):
 QWEN = ("Qwen/Qwen3-ASR-1.7B-hf", "bcd2b5b7f32b480ab5790554cfa8347f246a14f3")
 NEMOTRON = ("nvidia/nemotron-speech-streaming-en-0.6b", "ebe59e5a817142986528bbbee5dba8db7b38ed50")
 STREAMING_TURN = ("strangelab/streaming-turn-detection-onnx", "8c4e53f0c70da7d9127b2180e3ac30bde5e9b7c5")
-VOICE = ("kyutai/pocket-tts-without-voice-cloning", "a7056f505a4a8ca72d8b5fb1440071d6f1a35739")
+VOICE = ("BreezeBlue/Breeze-TTS-2", "3e28c5151381a722f1d8661b4118c298caa77aa4")
 
 MODELS = {
     "qwen": Model(
@@ -236,34 +236,77 @@ MODELS = {
     ),
     "voice": Model(
         "voice",
-        "voice (CPU): Pocket TTS, English, the voice 'alba'",
+        "voice (GPU): Breeze TTS 2, styles and vocal events, the voice 'Young Velvet'",
         "tts_models",
-        "pocket-tts",
-        "CC-BY-4.0 (the model, and the voice 'alba' by Alba MacKenna)",
+        "breeze-tts-2",
+        "BreezeBlue Research and Non-Commercial License: the weights, and the audio they make, for "
+        "research and non-commercial use only (its LICENSE comes with them)",
         "https://huggingface.co/" + VOICE[0],
         huggingface(
             *VOICE,
             [
+                ("LICENSE", 18719, "f158b88cd51473925e1ce8c39f4c7c9e419304ad71371896c4ff18fa1351dca2"),
+                ("README.md", 9818, "0d15450e77dae7a606ce692d904d25e508111187ec95f14901d7d848e8ad5a19"),
+                ("config.json", 10161, "57849eb756ca1602efe89afcc5c70379dd127f8deeb9f655204d4340190ea929"),
                 (
-                    "languages/english_2026-10/model.safetensors",
-                    219029196,
-                    "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d",
-                    "model.safetensors",
+                    "generation_config.json",
+                    251,
+                    "2ef3f2c0ab8d9ad241059138a795433c5410fd9954efb9625674ecd2a9529434",
                 ),
                 (
-                    "languages/english_2026-10/tokenizer.json",
-                    245020,
-                    "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687",
+                    "model.safetensors.index.json",
+                    109004,
+                    "19977e3d96bb502ed3165b48adff094f6bd71ec3d349940d1a3ba6a0060bd5e3",
+                ),
+                (
+                    "model-00001-of-00002.safetensors",
+                    4961989890,
+                    "abf813781256e10cbe81f2dbb415f897556225d4dfa0282d67aa8ea164e114a9",
+                ),
+                (
+                    "model-00002-of-00002.safetensors",
+                    2004567152,
+                    "36aa73b1a11361e1774db90d9c63c63303b294c022de112aa51904d940edcef1",
+                ),
+                (
+                    "special_tokens_map.json",
+                    886,
+                    "194f265bb588d142a16f27d9576104eb3dab3d7ba9961541d2d6e3d5e77e6470",
+                ),
+                (
                     "tokenizer.json",
+                    33386945,
+                    "d3ec9ac3eb2392389b9f5112e85d8b43316494addb587ba7b7a9d61eac23af96",
                 ),
                 (
-                    "languages/english_2026-10/embeddings/alba.safetensors",
-                    6244152,
-                    "5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c",
-                    "alba.safetensors",
+                    "tokenizer_config.json",
+                    1157960,
+                    "2c084fd6725c2284e8aa6da095a8d036d48fe79665595bfcd50371821b620e44",
+                ),
+                (
+                    "audio_tokenizer/config.json",
+                    2336,
+                    "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167",
+                ),
+                (
+                    "audio_tokenizer/configuration.json",
+                    76,
+                    "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd",
+                ),
+                (
+                    "audio_tokenizer/model.safetensors",
+                    682293092,
+                    "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+                ),
+                (
+                    "audio_tokenizer/preprocessor_config.json",
+                    234,
+                    "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb",
                 ),
             ],
         ),
+        repository=VOICE[0],
+        revision=VOICE[1],
     ),
 }
 

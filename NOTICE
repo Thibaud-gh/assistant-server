@@ -1,0 +1,29 @@
+assistant-server
+Copyright (c) the assistant-server contributors. MIT (LICENSE), except as listed below.
+
+Third-party code carried in this repository, under the Apache License 2.0 (a copy is in
+src/assistant_server/tts/breeze/third_party/LICENSE-APACHE-2.0):
+
+- src/assistant_server/tts/breeze/third_party/breeze_tts/
+  The Breeze TTS 2 inference code by BreezeBlue (RESONIA, INC.), which adapts code of Hugging
+  Face Transformers (Copyright 2025 Sesame and The HuggingFace Inc. team).
+  From https://github.com/breezeblue-ai/breeze-tts at 6eba901d1845353802652c708a4740fdfc5baa75.
+- src/assistant_server/tts/breeze/third_party/qwen_tts/
+  The 12 Hz audio tokenizer of qwen-tts 0.1.1, Copyright 2026 The Alibaba Qwen team.
+- src/assistant_server/tts/breeze/third_party/hf457.py
+  Parts of Hugging Face Transformers 4.57.3, Copyright 2025 The Qwen team, Alibaba Group and
+  the HuggingFace Inc. team.
+
+Changes: this code was written for transformers 4.57.3 and is adapted to transformers 5. The
+imports name this package's copies; the causal masks, the static key/value cache, the RoPE
+frequencies and the Qwen3 decoder layers it relies on are the 4.57.3 versions (hf457.py); the
+buffers and tied weights that transformers 5 no longer sets after loading are set by the
+models; the audio tokenizer's encoder attends to the whole clip, as with 4.57.3; the 25 Hz
+tokenizer and the HTTP server are left out. Each changed file says at its top what changed.
+
+Model weights are not part of this repository. The voice's weights (Breeze TTS 2)
+are downloaded from their publisher and are under the BreezeBlue Research and Non-Commercial
+License: research and non-commercial use only, the audio they make included.
+
+src/assistant_server/tts/breeze/voices/young-velvet/reference.wav is audio made with Breeze
+TTS 2 and is not MIT: see the NOTICE.md beside it.

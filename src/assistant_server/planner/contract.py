@@ -28,6 +28,15 @@ def instructions():
     return wording.apply(INSTRUCTIONS_FILE.read_text())
 
 
+def voice_note():
+    """What the planner is told about choosing a delivery style and writing vocal events, when
+    the voice can perform styles (Assistant offers them: CATALOG.voices); otherwise nothing."""
+    from ..tts.styles import planner_note
+    from .actions import CATALOG
+
+    return planner_note(CATALOG.voices) if len(CATALOG.voices) > 1 else ""
+
+
 class Cancelled(Exception):
     pass
 

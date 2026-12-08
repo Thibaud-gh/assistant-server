@@ -8,12 +8,16 @@ Any object with `chunks` will do; the rest is optional. The turn calls
 and stops early when `cancel` (a threading.Event) is set. `on_chunk(stats)` is given
 {"compute_ms", "audio_ms"} for each piece of audio made. `owner` (the turn id) is passed
 only to a voice with `needs_owner = True` (one that shares a GPU with the recognisers and
-must know whose turn it speaks for), and `style` (a voice style the planner chose) only to
-a voice with `styles = True`; to any other voice the text is given without its vocal
-events (Assistant.unstyled). `voice_label` names it in the progress labels, and `close()`
-is called when the Assistant closes.
+must know whose turn it speaks for), and `style` (a delivery style the planner chose) only
+to a voice with `styles = True`, one that performs the styles of tts.styles: the Assistant
+offers them to the planner, which may then also write vocal events such as "(laugh)" into
+the speech; to any other voice the text is given without them (Assistant.unstyled).
+`voice_label` names it in the progress labels, `prepare()` (optional) loads its model,
+`share_gpu(recognisers)` (optional) lets a voice on the GPU take turns with the recognisers,
+and `close()` is called when the Assistant closes.
 
-Voices in the package: `tts.pocket.PocketVoice`, on the CPU (the default).
+The voice in the package: `tts.breeze.BreezeVoice`, Breeze TTS 2 on the GPU (styles and
+vocal events), the default.
 """
 
 from __future__ import annotations

@@ -57,7 +57,10 @@ class Assistant:
         the turn's audio sink (asr.recognisers.Recognisers). Default: Qwen and the streaming
         second hearing (Nemotron) on the GPU (defaults.RECOGNISERS).
     tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
-        audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice).
+        audio at 16 kHz). Default: Breeze TTS 2 on the GPU, speaking as Young Velvet
+        (tts.breeze.BreezeVoice): the planner chooses a style for each reply (the voice's
+        `styles = True`), and the voice takes turns on the GPU with the default recognisers (its
+        `share_gpu`, before the first capture: prepare() does it, and loads the voice).
     memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
         folder.
     skills: the saved skills (skills.store.SkillStore; `assistant.custom_skills`).
@@ -126,6 +129,7 @@ class Assistant:
         self._asr = asr
         self._own_asr = False
         self._tts = tts
+        self._offer_styles(tts)
         self._memory = memory
         self._custom_skills = skills
         self._label = None
@@ -164,17 +168,40 @@ class Assistant:
         if self._asr is None:
             self._asr = defaults.recogniser(self.config, self.log)
             self._own_asr = True
+            self._share_gpu()
         return self._asr or None
 
     @property
     def tts(self):
         if self._tts is None:
             self._tts = defaults.voice(self.config, self.log)
+            self._offer_styles(self._tts)
         return self._tts or None
 
     @tts.setter
     def tts(self, value):
         self._tts = value
+        self._offer_styles(value)
+
+    def _offer_styles(self, voice):
+        """A voice that performs the delivery styles (`styles = True`) lets the planner choose
+        one per reply, from tts.styles.VOICES (plan["voice"], planner.actions.CATALOG.voices),
+        and the planner is told how. An integration that set its own choices keeps them."""
+        if voice and getattr(voice, "styles", False) is True:
+            from .planner.actions import CATALOG
+            from .tts.styles import VOICES
+
+            if CATALOG.voices == ("normal",):
+                CATALOG.voices = VOICES
+
+    def _share_gpu(self):
+        """A voice on the GPU takes turns with the recognisers this Assistant built (its
+        `share_gpu`). Only before the first capture, so only from prepare() and when the
+        recognisers are built: a voice given or built later runs alone on the GPU."""
+        voice, asr = self._tts, self._asr
+        share = getattr(voice, "share_gpu", None) if voice else None
+        if callable(share) and asr and self._own_asr and getattr(voice, "gpu", None) is None:
+            share(asr)
 
     @property
     def memory(self):
@@ -244,6 +271,11 @@ class Assistant:
         account's connectors there, and starts its processes when listening starts only
         once it has. Returns self."""
         self.planner, self.asr, self.tts, self.memory, self.custom_skills, self.history
+        self._share_gpu()
+        # A voice that loads a model (Breeze TTS 2) loads it now.
+        load = getattr(self.tts, "prepare", None)
+        if callable(load):
+            load()
         start = getattr(self.planner, "start", None)
         if callable(start) and not getattr(self.planner, "started", False):
             start()
@@ -658,7 +690,9 @@ class Assistant:
 
     def unstyled(self, text):
         """The words to say with a voice that has no styles (no laughs or sighs to read out)."""
-        return text
+        from .tts.styles import strip_vocal_events
+
+        return strip_vocal_events(text)
 
     def record_outcome(self, turn, status, extra):
         """A committed turn ended: "completed", "failed" or "interrupted" (a journal)."""

@@ -156,15 +156,9 @@ class SetupErrorTests(unittest.TestCase):
         self.assertEqual(defaults.driver_hint("13.0", Path(self.config.data) / "none"), "")
 
     def test_the_voice_model_not_downloaded(self):
-        try:
-            import pocket_tts  # noqa: F401
-        except ImportError:
-            with self.assertRaises(ImportError) as raised:
-                defaults.voice(self.config)
-            self.assertIn("pip install -e .", str(raised.exception))
-            return
+        voice = defaults.voice(self.config)
         with self.assertRaises(models.MissingModel) as raised:
-            defaults.voice(self.config)
+            voice.worker()
         self.assertIn("download --only voice", str(raised.exception))
 
     def test_a_missing_second_hearing_says_what_to_run_like_qwen(self):

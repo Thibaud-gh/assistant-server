@@ -115,7 +115,7 @@ class Config:
 
     @property
     def tts_models(self):
-        """The CPU voice's model and voices (tts.pocket)."""
+        """The voice's model, and its worker's log and compile caches (tts.breeze)."""
         return self.data / self.layout.tts_models
 
     @property

@@ -20,6 +20,7 @@ from __future__ import annotations
 import sys
 
 from ..session import FRAME, RATE, DeviceSession
+from ..tts.styles import strip_vocal_events
 
 
 class EventPrinter:
@@ -45,7 +46,8 @@ class EventPrinter:
             self.say("you: " + (event.get("text") or "(nothing heard)"))
         elif name == "reply.started" and event.get("text"):
             self.replied = True
-            self.say("assistant: " + event["text"])
+            # The words as read: no "(laugh)" (tts.styles.VOCAL_EVENTS).
+            self.say("assistant: " + strip_vocal_events(event["text"]))
         elif name == "error":
             self.say("(error: %s)" % event.get("error"))
         elif name == "turn.ended":

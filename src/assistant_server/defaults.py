@@ -109,10 +109,10 @@ def driver_hint(cuda, driver_file=DRIVER_FILE):
 
 
 def voice(config=None, log=None):
-    """The CPU voice (tts.pocket.PocketVoice)."""
-    from .tts.pocket import PocketVoice
+    """The voice: Breeze TTS 2 on the GPU, speaking as Young Velvet (tts.breeze.BreezeVoice)."""
+    from .tts.breeze import BreezeVoice
 
-    return PocketVoice(config=config or current())
+    return BreezeVoice(config=config or current(), log=log)
 
 
 # The stores.

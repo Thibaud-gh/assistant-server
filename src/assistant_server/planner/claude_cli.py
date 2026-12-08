@@ -53,6 +53,7 @@ from .contract import (
     spoken_text,
     stable_context,
     turn_input,
+    voice_note,
 )
 from .sessions import SavedSessions, exchange_key, forget_session, removed, session_folder, sweep_sessions
 
@@ -393,8 +394,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         return services.flags(self.services_ready(), self.connectors, self.config, CATALOG.everything())
 
     def base_instructions(self):
-        """The standing rules, first in the system prompt."""
-        return instructions()
+        """The standing rules, first in the system prompt (with the voice's styles, when it
+        has any)."""
+        return instructions() + voice_note()
 
     def active(self, key, variant=None):
         """The optional action sets a request of this shape is offered."""

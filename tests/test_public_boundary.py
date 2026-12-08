@@ -23,15 +23,19 @@ DECLARED = {
     "torch",
     "torchaudio",
     "transformers",
+    "accelerate",
+    "bitsandbytes",
+    "librosa",
     "onnxruntime",
-    "pocket_tts",
-    "yaml",
     "ten_vad",
     "soundfile",
     "sounddevice",
     "openwakeword",
     "livekit",
 }
+# Imported only inside a function, for an option the package does not use (flash attention in
+# the carried text encoder of the expressive voice).
+UNUSED_OPTIONAL = {"flash_attn"}
 PATTERNS = {
     "email address": re.compile(r"[\w.+-]+@[\w-]+\.[\w.]{2,}"),
     "IP address": re.compile(
@@ -73,7 +77,9 @@ class PublicBoundaryTests(unittest.TestCase):
                     names = [node.module.split(".")[0]]
                 for name in names:
                     self.assertTrue(
-                        name in sys.stdlib_module_names or name == "assistant_server" or name in DECLARED,
+                        name in sys.stdlib_module_names
+                        or name == "assistant_server"
+                        or name in DECLARED | UNUSED_OPTIONAL,
                         f"{path.relative_to(PACKAGE)}:{node.lineno} imports {name}",
                     )
 

@@ -42,7 +42,7 @@ class StreamingPCM16:
             or output_rate <= 0
         ):
             raise ValueError("Sample rates must be positive integers")
-        # Above 1 only for a quiet voice with its own gain (voice_styles personas).
+        # Above 1 only for a quiet voice with its own gain (a voice folder's gain_db, tts.styles).
         if not math.isfinite(gain) or not 0 <= gain <= 4:
             raise ValueError("Gain must be finite and in[0,4]")
         factor = math.gcd(input_rate, output_rate)
