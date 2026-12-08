@@ -182,6 +182,8 @@ def replies(sources, start, end):
                 cut = round(max(0.0, stopped - plays - held), 3)
                 why = "stopped: " + (reasons[0] if reasons else "no end of playback")
             ended = stopped if cut is None else plays + held + cut
+            if ended < start or plays > end:
+                continue  # not heard in this stretch
             style = requests[n].get("voice") if n < len(requests) else None
             entry = {
                 "session": session,
