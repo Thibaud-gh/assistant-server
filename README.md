@@ -219,8 +219,7 @@ publisher under its own terms.
 | --- | --- | --- | --- |
 | Qwen3-ASR 1.7B | the recogniser | Apache-2.0 | huggingface.co/Qwen/Qwen3-ASR-1.7B-hf |
 | Nemotron speech streaming 0.6B | the optional second hearing | NVIDIA Open Model License | huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b |
-| TEN VAD | the default speech detector (`ten-vad` package) | Apache-2.0 with additional conditions | github.com/TEN-framework/ten-vad |
-| Silero VAD | the other speech detector | MIT | github.com/snakers4/silero-vad |
+| TEN VAD | the speech detector (`ten-vad` package) | Apache-2.0 with additional conditions | github.com/TEN-framework/ten-vad |
 | WeSpeaker ResNet34 | the speaker model | Apache-2.0 | huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34 |
 | smart-turn v3.2 | the end-of-turn model | BSD-2-Clause | huggingface.co/pipecat-ai/smart-turn-v3 |
 | streaming turn detection | the streaming end-of-turn model | Apache-2.0 (keep its NOTICE) | huggingface.co/strangelab/streaming-turn-detection-onnx |

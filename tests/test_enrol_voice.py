@@ -35,8 +35,7 @@ def ten_loads():
         return False
 
 
-HAVE_TEN = (TEN_VAD / "site").exists() or (importlib.util.find_spec("ten_vad") is not None and ten_loads())
-HAVE_DETECTOR = HAVE_TEN or (MODELS / "silero-vad.onnx").exists()
+HAVE_TEN = ten_loads()
 
 
 def fake_speaker(pcm):
@@ -169,7 +168,7 @@ class EnrolTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    HAVE_RUNTIME and HAVE_DETECTOR and (MODELS / "wespeaker-resnet34.onnx").exists(),
+    HAVE_RUNTIME and HAVE_TEN and (MODELS / "wespeaker-resnet34.onnx").exists(),
     "the pipeline's CPU models are not installed",
 )
 class RealModelTests(unittest.TestCase):
@@ -179,9 +178,7 @@ class RealModelTests(unittest.TestCase):
     def test_an_enrolled_voice_is_named_by_the_pipelines_rule(self):
         import soundfile
 
-        environment = {"ASSISTANT_SERVER_DATA": "", "ASSISTANT_SERVER_VAD": "silero"}
-        if HAVE_TEN:
-            environment.update(ASSISTANT_SERVER_TEN_VAD_DIR=str(TEN_VAD), ASSISTANT_SERVER_VAD="ten")
+        environment = {"ASSISTANT_SERVER_DATA": "", "ASSISTANT_SERVER_TEN_VAD_DIR": str(TEN_VAD)}
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", environment):
             folder = Path(folder)
             data = folder / "data"

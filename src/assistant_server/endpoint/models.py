@@ -28,7 +28,7 @@ class EndpointModels:
         from .streaming_turn import StreamingTurn
         from .turn_models import TurnModels
 
-        self.turn = TurnModels(config.turn_models, vad=config.vad)
+        self.turn = TurnModels(config.turn_models)
         self.streaming = StreamingTurn(config.streaming_turn)
 
     def turn_stream(self):

@@ -88,8 +88,6 @@ class LayoutError(ValueError):
 @dataclass(frozen=True)
 class Config:
     data: Path
-    # The speech detector (endpoint.turn_models): "ten" (TEN VAD) or "silero".
-    vad: str = "ten"
     # The folder names inside `data`. Default: the data folder's own (Layout.of: its
     # layout.json, else the defaults). Tests may give one.
     layout: Layout | None = None
@@ -105,7 +103,7 @@ class Config:
 
     @property
     def turn_models(self):
-        """Pinned CPU models: VAD, end of turn, speaker embedding (assistant_server.models)."""
+        """Pinned CPU models: end of turn, speaker embedding (assistant_server.models)."""
         return self.data / self.layout.turn_models
 
     @property
@@ -120,7 +118,8 @@ class Config:
 
     @property
     def ten_vad(self):
-        """TEN VAD's private runtime folder; ASSISTANT_SERVER_TEN_VAD_DIR overrides it."""
+        """A folder with TEN VAD's C++ runtime, for a machine where it is not a system library
+        (endpoint.turn_models.load_ten_vad); ASSISTANT_SERVER_TEN_VAD_DIR overrides it."""
         return Path(os.environ.get("ASSISTANT_SERVER_TEN_VAD_DIR") or self.data / self.layout.ten_vad)
 
     # What the install learns (filled by using the pipeline).
@@ -173,9 +172,8 @@ def data_dir():
 
 
 def current():
-    """The configuration of this process (read when called, so tests may set the variables):
-    the data folder, and the speech detector (ASSISTANT_SERVER_VAD, default "ten")."""
-    return Config(data_dir(), vad=os.environ.get("ASSISTANT_SERVER_VAD") or "ten")
+    """The configuration of this process (read when called, so tests may set the variables)."""
+    return Config(data_dir())
 
 
 class EventLog:
