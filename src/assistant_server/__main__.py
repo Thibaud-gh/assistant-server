@@ -3,6 +3,10 @@
 Press Enter, then speak; the assistant decides when you have finished and answers. Within a
 few seconds of its reply you can go on without pressing Enter. q then Enter quits.
 
+On speakers there is no echo cancellation: the assistant does not listen while it speaks,
+and only Enter interrupts a reply. With headphones (--headphones) the microphone does not
+hear the reply, so it listens all the time and speech over a reply may interrupt it.
+
 For a wake word, echo cancellation and a
 screen, run the computer example: python -m assistant_server.examples.computer
 """
@@ -20,6 +24,11 @@ def main(argv=None):
     parser.add_argument("--input", help="microphone: index or name (see --list-devices)")
     parser.add_argument("--output", help="speakers: index or name (see --list-devices)")
     parser.add_argument("--list-devices", action="store_true", help="show the audio devices and stop")
+    parser.add_argument(
+        "--headphones",
+        action="store_true",
+        help="the reply plays in headphones: listen while it speaks (DeviceSession echo_cancelled=True)",
+    )
     args = parser.parse_args(argv)
     if args.list_devices:
         import sounddevice
@@ -31,7 +40,12 @@ def main(argv=None):
 
     device = lambda value: int(value) if value is not None and value.isdigit() else value  # noqa: E731
     # prepare(): the models load before the first request, and a missing one says so now.
-    LocalDevice(Assistant().prepare(), input=device(args.input), output=device(args.output)).run()
+    LocalDevice(
+        Assistant().prepare(),
+        input=device(args.input),
+        output=device(args.output),
+        echo_cancelled=args.headphones,
+    ).run()
     return 0
 
 
