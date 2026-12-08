@@ -257,6 +257,9 @@ class PauseTests(SessionTest):
         self.request()
         turn = self.assistant.turns[0]
         self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        # The speech comes once some of the reply is out: `speaking` is set just before the
+        # first frame is sent, and a hold before it has no reply to hold yet.
+        self.assertTrue(wait(self.reply_out), self.logged)
         self.resume_over_the_reply(turn)
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
         self.assertTrue(wait(lambda: "pause" in self.device.calls))
@@ -271,6 +274,9 @@ class PauseTests(SessionTest):
         self.assertTrue(wait(barge.decided.is_set), self.logged)
         self.session.idle()
         return turn
+
+    def reply_out(self):
+        return bool(self.device.played)
 
     def test_ignored_speech_resumes_the_reply(self):
         turn = self.barge("ignore")
@@ -339,6 +345,11 @@ class ReplyRecordingTests(PauseTests):
 
     def first(self):
         return self.recordings.made[0]
+
+    def reply_out(self):
+        # Kept by the recording, not only played: its marks name a hold only once some of
+        # the reply is kept (TurnEngine "Recordings").
+        return bool(self.recordings.made and self.first().reply)
 
     def test_ignored_speech_resumes_the_reply(self):
         turn = self.barge("ignore")
