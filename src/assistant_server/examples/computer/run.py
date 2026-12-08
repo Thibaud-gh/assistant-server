@@ -86,10 +86,11 @@ def wait_for_quit(front, log=print):
 
 
 def run_local(assistant, args, log=print):
-    from .device import computer_session
+    from .device import PLAY_ACTION, computer_session, play_on_this_computer
 
     front = build_front_end(args, log=log)
-    session = computer_session(front, assistant)
+    # Music found by the planner opens in this computer's Spotify app.
+    session = computer_session(front, assistant, actions=[PLAY_ACTION], perform=play_on_this_computer)
     front.start()
     open_screen(front, args, log)
     try:
