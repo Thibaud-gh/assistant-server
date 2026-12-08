@@ -83,7 +83,7 @@ class SessionTest(unittest.TestCase):
     def resume_over_the_reply(self, turn):
         """The detector's word that the person went on, heard over the reply."""
         with self.engine.packet_lock:
-            self.engine.desktop_decision(
+            self.engine.endpoint_decision(
                 turn.owner,
                 "resume",
                 {"start_samples": 0, "reason": "verified", "speaker_similarity": 0.9, "confirmation_ms": 1.0},
@@ -126,7 +126,7 @@ class SimpleCaseTests(SessionTest):
         assistant.asr = Recogniser(["Hello."])
         session = DeviceSession(assistant, play=print, endpoint=(Endpoint, Rules))
         self.addCleanup(session.close)
-        self.assertIs(session.engine.comparison, assistant.asr)
+        self.assertIs(session.engine.recognisers, assistant.asr)
 
     def test_a_follow_up_in_the_window_after_the_reply_on_the_same_stream(self):
         session = self.make()

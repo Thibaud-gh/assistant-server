@@ -431,7 +431,7 @@ class SpeculativeTurn(AssistantTurn):
         if name == self.assistant.primary_asr and not self.final_received:
             if self._first_final(data, text):
                 return True
-        self.compare_finals()
+        self.report_agreement()
 
     def _first_final(self, data, text):
         """The primary recogniser's first final: no usable words end the turn (True); the same

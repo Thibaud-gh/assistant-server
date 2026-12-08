@@ -147,9 +147,9 @@ class AssistantTurn:
                     target=self.run, args=(text, data["error"]), name="assistant-turn", daemon=True
                 )
                 self.thread.start()
-            self.compare_finals()
+            self.report_agreement()
 
-    def compare_finals(self):
+    def report_agreement(self):
         """Once every recogniser has given its final transcript: whether they agree."""
         if len(self.finals) != len(self.assistant.asr_models) or len(self.finals) < 2:
             return

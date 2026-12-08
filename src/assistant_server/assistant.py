@@ -413,7 +413,7 @@ class Assistant:
 
     def expect_words(self, session):
         """Tell the recognisers, before the request is transcribed."""
-        expect = getattr(getattr(session, "comparison", None), "expect", None)
+        expect = getattr(getattr(session, "recognisers", None), "expect", None)
         if not callable(expect):
             return
         words = self.expected_words(session)
