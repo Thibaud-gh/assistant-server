@@ -1,3 +1,4 @@
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): imports name this package's copies.
 from __future__ import annotations
 
 import json
@@ -678,7 +679,7 @@ class FastBreezeStreamingRuntime:
             )
         self._warmup_profile = profile
 
-        from breeze_infer.templates import get_template, prepare_inputs
+        from assistant_server.tts.breeze.third_party.breeze_tts.breeze_infer.templates import get_template, prepare_inputs
 
         request_spec = profile.warmup_request
         synthetic_results: list[dict[str, Any]] = []

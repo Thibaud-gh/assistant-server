@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): the usage examples name this package's copies.
 
 from transformers.configuration_utils import PretrainedConfig
 from transformers.modeling_rope_utils import rope_config_validation
@@ -121,8 +122,8 @@ class BreezeDepthDecoderConfig(PretrainedConfig):
             The attention head dimension. If None, it will default to hidden_size // num_attention_heads
 
     ```python
-    >>> from models.breeze import BreezeDepthDecoderModel
-    from models.breeze_config import BreezeDepthDecoderConfig
+    >>> from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze import BreezeDepthDecoderModel
+    from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze_config import BreezeDepthDecoderConfig
 
     >>> # Initializing a BreezeDepthDecoder
     >>> configuration = BreezeDepthDecoderConfig()
@@ -322,8 +323,8 @@ class BreezeConfig(PretrainedConfig):
             Configuration for the codec.
 
     ```python
-    >>> from models.breeze import BreezeForConditionalGeneration
-    from models.breeze_config import BreezeConfig
+    >>> from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze import BreezeForConditionalGeneration
+    from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze_config import BreezeConfig
 
     >>> # Initializing a BreezeConfig
     >>> configuration = BreezeConfig()

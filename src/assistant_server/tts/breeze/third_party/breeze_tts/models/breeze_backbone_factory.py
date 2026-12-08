@@ -1,3 +1,4 @@
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): the Qwen3 decoder layers and causal masks come from hf457 (transformers 4.57.3).
 """
 Breeze Backbone Factory and Adapter
 
@@ -6,7 +7,7 @@ This module provides:
 2. BreezeBackboneAdapter: Adapter to use external pretrained LLMs as Breeze backbone
 
 Usage:
-    from models.breeze_backbone_factory import BreezeBackboneFactory
+    from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze_backbone_factory import BreezeBackboneFactory
 
     # In BreezeForConditionalGeneration.__init__:
     self.backbone_model = BreezeBackboneFactory.create_backbone(config)
@@ -17,7 +18,7 @@ import torch
 from torch import nn
 from transformers import AutoConfig
 from transformers.cache_utils import Cache, DynamicCache
-from transformers.masking_utils import create_causal_mask
+from assistant_server.tts.breeze.third_party.hf457 import create_causal_mask
 from transformers.modeling_outputs import BaseModelOutputWithPast
 from transformers.utils import logging
 
@@ -163,7 +164,7 @@ class BreezeBackboneAdapter(nn.Module):
     @staticmethod
     def _create_qwen3_layers(llm_config):
         """Create Qwen3 layer architecture"""
-        from transformers.models.qwen3.modeling_qwen3 import (
+        from assistant_server.tts.breeze.third_party.hf457 import (
             Qwen3DecoderLayer,
             Qwen3RMSNorm,
             Qwen3RotaryEmbedding,

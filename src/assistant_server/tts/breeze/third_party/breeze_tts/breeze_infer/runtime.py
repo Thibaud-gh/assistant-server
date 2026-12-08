@@ -1,3 +1,4 @@
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): imports name this package's copies.
 from __future__ import annotations
 
 import os
@@ -9,7 +10,7 @@ import numpy as np
 import torch
 from transformers import AutoTokenizer
 
-from models.breeze import BreezeForConditionalGeneration
+from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze import BreezeForConditionalGeneration
 
 
 def get_dist_info() -> tuple[int, int, int]:
@@ -94,7 +95,7 @@ def load_runtime(
     )
     model.to(device).eval()
 
-    from qwen_tts import Qwen3TTSTokenizer
+    from assistant_server.tts.breeze.third_party.qwen_tts.inference.qwen3_tts_tokenizer import Qwen3TTSTokenizer
 
     bundled_audio_tokenizer = ckpt_dir / "audio_tokenizer"
     if not bundled_audio_tokenizer.is_dir():

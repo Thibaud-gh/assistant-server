@@ -1,5 +1,7 @@
 # Local compatibility shim for loading T5Gemma 2 text encoders under
 # transformers 4.57.x, which does not ship the t5gemma2 architecture.
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): _init_weights uses transformers.initialization (which leaves loaded tensors alone) and
+# sets the rotary frequencies and embed_scale again (empty after a load in transformers 5).
 
 
 import torch
@@ -668,19 +670,29 @@ class T5Gemma2TextEncoder(PreTrainedModel):
         return new_embeddings
 
     def _init_weights(self, module):
+        # transformers 5 calls this after loading for every module with a tensor it did not
+        # load, buffers included: the init functions leave loaded tensors alone, and the
+        # buffers made in __init__ are set again here (they are empty after a load in 5).
+        from transformers import initialization as init
+
         std = self.config.initializer_range
         if isinstance(module, nn.Linear):
-            module.weight.data.normal_(mean=0.0, std=std)
+            init.normal_(module.weight, mean=0.0, std=std)
             if module.bias is not None:
-                module.bias.data.zero_()
+                init.zeros_(module.bias)
         elif isinstance(module, T5Gemma2TextScaledWordEmbedding):
-            module.weight.data.normal_(mean=0.0, std=std)
-            if module.padding_idx is not None:
-                module.weight.data[module.padding_idx].zero_()
-            module.eoi_embedding.data.zero_()
-            module.embed_scale.fill_(module.scalar_embed_scale)
+            init.normal_(module.weight, mean=0.0, std=std)
+            if module.padding_idx is not None and not getattr(module.weight, "_is_hf_initialized", False):
+                init.zeros_(module.weight[module.padding_idx])
+            init.zeros_(module.eoi_embedding)
+            init.constant_(module.embed_scale, module.scalar_embed_scale)
         elif isinstance(module, T5Gemma2RMSNorm):
-            module.weight.data.zero_()
+            init.zeros_(module.weight)
+        elif isinstance(module, T5Gemma2RotaryEmbedding):
+            for layer_type in module.layer_types:
+                buffer = getattr(module, f"{layer_type}_inv_freq")
+                inv_freq, _ = module._compute_inv_freq(module.config, layer_type, device=buffer.device)
+                init.copy_(buffer, inv_freq)
 
     @staticmethod
     def _build_additive_attention_mask(

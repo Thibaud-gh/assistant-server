@@ -1,3 +1,4 @@
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): StaticCache and causal masks come from hf457 (transformers 4.57.3).
 """
 CUDA graph capture for the Breeze depth decoder's decode loop,
 using transformers StaticCache.
@@ -31,8 +32,7 @@ from dataclasses import dataclass
 import torch
 import torch._dynamo
 import torch.nn.functional as F
-from transformers import StaticCache
-from transformers.masking_utils import create_causal_mask
+from assistant_server.tts.breeze.third_party.hf457 import StaticCache, create_causal_mask
 
 from ..logits_process import mask_invalid_codec_token_logits
 

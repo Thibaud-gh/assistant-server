@@ -14,6 +14,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): imports name this package's copies; causal masks and RoPE come from hf457 (the
+# transformers 4.57.3 behaviour); no_init_weights from transformers.initialization;
+# _init_weights sets the rotary frequencies and audio_tokens_offsets again (transformers 5
+# leaves buffers empty after a load); get_expanded_tied_weights_keys ties the codebook
+# embeddings, which transformers 5 no longer does through _tie_weights.
 
 from __future__ import annotations
 
@@ -27,13 +32,13 @@ from transformers.activations import ACT2FN
 from transformers.cache_utils import Cache, DynamicCache
 from transformers.generation import GenerationMixin
 from transformers.integrations import use_kernel_forward_from_hub
-from transformers.masking_utils import create_causal_mask
+from assistant_server.tts.breeze.third_party.hf457 import create_causal_mask
 from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.modeling_outputs import (
     BaseModelOutputWithPast,
     CausalLMOutputWithPast,
 )
-from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
+from assistant_server.tts.breeze.third_party.hf457 import ROPE_INIT_FUNCTIONS, dynamic_rope_update, init_rotary
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS, PreTrainedModel
 from transformers.models.auto import AutoModel
 from transformers.processing_utils import Unpack
@@ -451,7 +456,16 @@ class BreezePreTrainedModel(PreTrainedModel):
     }
 
     def _init_weights(self, module):
+        if init_rotary(module):
+            return
         super()._init_weights(module)
+        if isinstance(module, BreezeBackboneModelEmbeddings):
+            # A buffer made in __init__, empty after a load in transformers 5.
+            from transformers import initialization as init
+
+            count = module.audio_tokens_offsets.numel()
+            vocab_size = module.embed_audio_tokens.num_embeddings // count
+            init.copy_(module.audio_tokens_offsets, torch.arange(count) * vocab_size)
         if isinstance(module, BreezeCodebooksHead):
             num_codebooks = module.num_codebooks
             for i in range(num_codebooks - 1):
@@ -988,7 +1002,7 @@ class BreezeForConditionalGeneration(BreezePreTrainedModel, BreezeGenerationMixi
                 text_encoder_attn_implementation
             )
             # Skip random weight initialization since we'll load pretrained weights later
-            from transformers.modeling_utils import no_init_weights
+            from transformers.initialization import no_init_weights
 
             with no_init_weights():
                 self.text_encoder = AutoModel.from_config(
@@ -1105,6 +1119,15 @@ class BreezeForConditionalGeneration(BreezePreTrainedModel, BreezeGenerationMixi
                 self.backbone_model.embed_tokens.embed_audio_tokens,
                 self.depth_decoder.model.embed_tokens,
             )
+
+    def get_expanded_tied_weights_keys(self, all_submodels=False):
+        # transformers 5 ties weights from this mapping only (and only when
+        # tie_word_embeddings is set); _tie_weights above is what 4.57.3 called. The
+        # checkpoint holds the depth decoder's codebook embeddings only.
+        tied = super().get_expanded_tied_weights_keys(all_submodels=all_submodels)
+        if self.config.tie_codebooks_embeddings:
+            tied["backbone_model.embed_tokens.embed_audio_tokens.weight"] = "depth_decoder.model.embed_tokens.weight"
+        return tied
 
     @staticmethod
     def _get_nonzero_text_encoder_dropout_fields(text_encoder_config):

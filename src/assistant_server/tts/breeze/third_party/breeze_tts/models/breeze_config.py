@@ -1,3 +1,5 @@
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): the encoder configs are registered with exist_ok=True (transformers 5 has its own
+# t5_gemma_module and t5gemma2_text).
 import os
 
 from transformers import AutoConfig, AutoModel
@@ -14,10 +16,10 @@ class T5GemmaEncoderWrapper(T5GemmaEncoder):
 
 
 # register T5GemmaModuleConfig
-AutoConfig.register("t5_gemma_module", T5GemmaModuleConfig)
-AutoModel.register(T5GemmaModuleConfig, T5GemmaEncoderWrapper)
-AutoConfig.register("t5gemma2_text", T5Gemma2TextConfig)
-AutoModel.register(T5Gemma2TextConfig, T5Gemma2TextEncoder)
+AutoConfig.register("t5_gemma_module", T5GemmaModuleConfig, exist_ok=True)
+AutoModel.register(T5GemmaModuleConfig, T5GemmaEncoderWrapper, exist_ok=True)
+AutoConfig.register("t5gemma2_text", T5Gemma2TextConfig, exist_ok=True)
+AutoModel.register(T5Gemma2TextConfig, T5Gemma2TextEncoder, exist_ok=True)
 
 
 # Update BreezeConfig to handle text_encoder_config properly

@@ -12,6 +12,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): masks and RoPE come from hf457 (transformers 4.57.3); merge_with_config_defaults
+# replaces check_model_inputs (its transformers 5 name); _init_weights sets the rotary
+# frequencies again; the encoder attends to the whole clip, as transformers 4.57.3's Mimi did.
 """PyTorch Qwen3TTSTokenizerV2 model."""
 
 import math
@@ -27,19 +30,19 @@ from transformers import MimiConfig, MimiModel
 from transformers.activations import ACT2FN
 from transformers.cache_utils import Cache, DynamicCache
 from transformers.integrations import use_kernel_forward_from_hub
-from transformers.masking_utils import (
+from assistant_server.tts.breeze.third_party.hf457 import (
     create_causal_mask,
     create_sliding_window_causal_mask,
 )
 from transformers.modeling_flash_attention_utils import FlashAttentionKwargs
 from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.modeling_outputs import BaseModelOutputWithPast
-from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
+from assistant_server.tts.breeze.third_party.hf457 import ROPE_INIT_FUNCTIONS, dynamic_rope_update, init_rotary
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS, PreTrainedModel
 from transformers.processing_utils import Unpack
 from transformers.utils import ModelOutput, auto_docstring, logging
 from transformers.utils.deprecation import deprecate_kwarg
-from transformers.utils.generic import check_model_inputs
+from transformers.utils.generic import merge_with_config_defaults
 
 from .configuration_qwen3_tts_tokenizer_v2 import (
     Qwen3TTSTokenizerV2Config,
@@ -154,6 +157,11 @@ class Qwen3TTSTokenizerV2DecoderPreTrainedModel(PreTrainedModel):
     _supports_sdpa = True
     _can_compile_fullgraph = False
     _supports_attention_backend = True
+
+    def _init_weights(self, module):
+        if init_rotary(module):
+            return
+        super()._init_weights(module)
 
 
 class Qwen3TTSTokenizerV2CausalConvNet(nn.Module):
@@ -496,7 +504,7 @@ class Qwen3TTSTokenizerV2DecoderTransformerModel(Qwen3TTSTokenizerV2DecoderPreTr
         # Initialize weights and apply final processing
         self.post_init()
 
-    @check_model_inputs()
+    @merge_with_config_defaults
     @auto_docstring
     def forward(
         self,
@@ -898,6 +906,10 @@ class Qwen3TTSTokenizerV2Decoder(Qwen3TTSTokenizerV2DecoderPreTrainedModel):
 
 class Qwen3TTSTokenizerV2Encoder(MimiModel):
     def __init__(self, config: MimiConfig):
+        # transformers 4.57.3's Mimi attended to the whole clip; 5 limits it to the config's
+        # sliding window (250 frames, 10 s). A clip encoded the 4.57.3 way gives the codes a
+        # voice was made with (a reference clip is only ever encoded here).
+        config.sliding_window = config.max_position_embeddings
         super().__init__(config)
         self.config = config
 
@@ -918,6 +930,11 @@ class Qwen3TTSTokenizerV2PreTrainedModel(PreTrainedModel):
     _supports_sdpa = True
     _can_compile_fullgraph = False
     _supports_attention_backend = True
+
+    def _init_weights(self, module):
+        if init_rotary(module):
+            return
+        super()._init_weights(module)
 
 
 @auto_docstring(

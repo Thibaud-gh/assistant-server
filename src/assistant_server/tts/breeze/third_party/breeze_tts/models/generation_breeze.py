@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): the usage example names this package's copies.
 
 import os
 from dataclasses import dataclass
@@ -1164,7 +1165,7 @@ class BreezeGenerationMixin(GenerationMixin):
         Example:
 
         ```python
-        >>> from models.breeze import BreezeForConditionalGeneration
+        >>> from assistant_server.tts.breeze.third_party.breeze_tts.models.breeze import BreezeForConditionalGeneration
         from transformers import AutoTokenizer
         >>> from datasets import load_dataset, Audio
 

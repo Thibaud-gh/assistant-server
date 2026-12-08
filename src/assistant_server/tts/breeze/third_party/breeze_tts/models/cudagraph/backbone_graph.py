@@ -1,3 +1,5 @@
+# Changed by assistant-server (for transformers 5, see third_party/hf457.py and the NOTICE file): StaticCache and causal masks come from hf457 (transformers 4.57.3); the prefill cache's
+# keys and values are read from its layers (transformers 5 caches cannot be indexed).
 """
 CUDA graph capture for the Breeze backbone's single-token decode step,
 using transformers StaticCache.
@@ -15,8 +17,7 @@ Strategy:
 """
 
 import torch
-from transformers import StaticCache
-from transformers.masking_utils import create_causal_mask
+from assistant_server.tts.breeze.third_party.hf457 import StaticCache, create_causal_mask
 
 
 class BackboneGraph:
@@ -340,7 +341,7 @@ class BackboneGraph:
         self.static_cache.reset()
         seq_len = 0
         for li in range(self.num_layers):
-            k, v = past_key_values[li]
+            k, v = past_key_values.layers[li].keys, past_key_values.layers[li].values
             seq_len = k.shape[2]
             if seq_len > self.max_seq_len:
                 raise RuntimeError(

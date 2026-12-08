@@ -45,7 +45,10 @@ assistant_server = [
     "dashboard/README.md",
     "examples/computer/screen.html",
     "examples/computer/README.md",
+    "tts/breeze/third_party/LICENSE-APACHE-2.0",
 ]
 
 [tool.black]
 line-length = 110
+# Carried as published, with the fewest changes (NOTICE).
+extend-exclude = "src/assistant_server/tts/breeze/third_party/(breeze_tts|qwen_tts)/"
