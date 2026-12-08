@@ -1,4 +1,4 @@
-"""The expressive voice's model on the GPU, in the worker process (tts.breeze.worker).
+"""The voice's model (Breeze TTS 2) on the GPU, in the worker process (tts.breeze.worker).
 
 Breeze TTS 2 as the voice runs it: the semantic backbone in 4-bit NF4 and the text encoder's
 linear layers in INT8 (bitsandbytes), the depth decoder in bfloat16 with CUDA graphs, the

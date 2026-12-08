@@ -9,11 +9,11 @@ description = "A desktop voice-assistant server for any device that streams micr
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-# One install has everything the assistant uses: the recogniser on the GPU, the CPU models
-# of its end of speech (speech detector, end of turn, speaker), the CPU voice, and this
-# computer's microphone and speakers, and the expressive voice on the GPU (bitsandbytes
-# quantizes it, librosa reads its reference clip). torchaudio 2.11.0 is the release built
-# for torch 2.11 (2.11.1 is not, and torchaudio breaks with a newer torch), hence the pins.
+# One install has everything the assistant uses: the recognisers and the voice on the GPU
+# (bitsandbytes quantizes the voice, librosa reads its reference clip), the CPU models of its
+# end of speech (speech detector, end of turn, speaker), and this computer's microphone and
+# speakers. torchaudio 2.11.0 is the release built for torch 2.11 (2.11.1 is not, and
+# torchaudio breaks with a newer torch), hence the pins.
 dependencies = [
     "numpy",
     "scipy",
@@ -26,7 +26,6 @@ dependencies = [
     "librosa",
     "onnxruntime",
     "ten-vad",
-    "pocket-tts>=4,<5",
     "sounddevice",
     "soundfile",
 ]

@@ -1,4 +1,4 @@
-"""Code of other projects the expressive voice runs on, Apache-2.0 (LICENSE-APACHE-2.0 here).
+"""Code of other projects the voice runs on, Apache-2.0 (LICENSE-APACHE-2.0 here).
 
 - breeze_tts: the Breeze TTS 2 inference code (github.com/breezeblue-ai/breeze-tts at
   6eba901d1845353802652c708a4740fdfc5baa75): its models/, and breeze_infer/ without the HTTP

@@ -1,7 +1,6 @@
-"""The expressive voice on the GPU: Breeze TTS 2, speaking as the designed voice Young Velvet.
+"""The voice: Breeze TTS 2 on the GPU, speaking as the designed voice Young Velvet (the default).
 
-    python -m assistant_server.models download --only expressive-voice
-    Assistant(tts=BreezeVoice())
+    python -m assistant_server.models download --only voice
 
 It delivers each reply in the style the planner chose (tts.styles) and performs the vocal
 events written in it, such as "(laugh)". The model runs in a worker process of its own
@@ -98,7 +97,7 @@ class BreezeVoice:
 
     def worker(self):
         """(command, working folder, environment, log file) of the worker process."""
-        folder = models.require("expressive-voice", self.config, hash_files=False)
+        folder = models.require("voice", self.config, hash_files=False)
         work = self.config.tts_models / "breeze-work"
         command = [sys.executable, "-m", "assistant_server.tts.breeze.worker", "--model", str(folder)]
         command += ["--voice", str(self.voice)] + (["--resident"] if self.resident else [])

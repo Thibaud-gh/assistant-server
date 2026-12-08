@@ -1,6 +1,6 @@
 """How a reply can be delivered: the styles the planner chooses from, and the voice folders.
 
-A voice that can perform styles (one with `styles = True`, such as the expressive voice
+A voice that can perform styles (one with `styles = True`, such as Breeze TTS 2,
 tts.breeze.BreezeVoice) lets the planner choose one per reply: plan["voice"] is "normal" or
 one of STYLES, and the speech may hold vocal events (VOCAL_EVENTS) where they would
 naturally happen. The voice is designed from a text description: a reply in a style keeps
@@ -49,7 +49,7 @@ STYLES = {
     ),
 }
 VOICES = ("normal", *STYLES)
-# Sounds the expressive voice performs when they are written in the text (its model card).
+# Sounds the voice performs when they are written in the text (its model card).
 VOCAL_EVENTS = ("(laugh)", "(sigh)", "(clears throat)", "(cough)")
 # One gain for all of a quiet voice's styles is at most this much (voice.json "gain_db").
 MAX_GAIN_DB = 18.0

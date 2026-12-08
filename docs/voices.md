@@ -1,18 +1,11 @@
-# Voices
+# The voice
 
 The assistant speaks through one voice, `Assistant(tts=...)`: anything with
 `chunks(text, cancel, ...)` that yields int16 audio at 16 kHz (`assistant_server.tts`). The
-package has two.
-
-| | Pocket TTS (`tts.pocket.PocketVoice`) | Breeze TTS 2 (`tts.breeze.BreezeVoice`) |
-| --- | --- | --- |
-| Runs on | the CPU | the GPU, beside the recognisers |
-| Download | `--only voice`, 225 MB | `--only expressive-voice`, 7.7 GB |
-| Speaks as | the ready-made voice "alba" | Young Velvet, a voice designed from a description |
-| Delivery styles, laughs and sighs | no | yes |
-| Licence | CC-BY-4.0 | research and non-commercial use only, the audio included |
-
-## The expressive voice
+package's is Breeze TTS 2 on the GPU (`tts.breeze.BreezeVoice`, downloaded with the other
+models: 7.7 GB), speaking as Young Velvet, a voice designed from a description, with
+delivery styles, laughs and sighs. Its weights and the audio they make are for research and
+non-commercial use only.
 
 Breeze TTS 2 (BreezeBlue) makes speech from text and a description of the speaker: who they
 are and how they speak. It runs in a worker process of its own, started with the same Python,

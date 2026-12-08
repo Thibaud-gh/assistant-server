@@ -5,9 +5,8 @@ revision, into the data folder (assistant_server.config), and every file is chec
 against its pinned size and SHA-256:
 
     python -m assistant_server.models status            # what is there (--verify: hash it)
-    python -m assistant_server.models download          # the models the defaults use
+    python -m assistant_server.models download          # every model
     python -m assistant_server.models download --only voice
-    python -m assistant_server.models download --only expressive-voice
 
 Each model's licence is between you and its publisher: the command prints it with the
 source before downloading.
@@ -76,8 +75,7 @@ def huggingface(repository, revision, files):
 QWEN = ("Qwen/Qwen3-ASR-1.7B-hf", "bcd2b5b7f32b480ab5790554cfa8347f246a14f3")
 NEMOTRON = ("nvidia/nemotron-speech-streaming-en-0.6b", "ebe59e5a817142986528bbbee5dba8db7b38ed50")
 STREAMING_TURN = ("strangelab/streaming-turn-detection-onnx", "8c4e53f0c70da7d9127b2180e3ac30bde5e9b7c5")
-VOICE = ("kyutai/pocket-tts-without-voice-cloning", "a7056f505a4a8ca72d8b5fb1440071d6f1a35739")
-EXPRESSIVE_VOICE = ("BreezeBlue/Breeze-TTS-2", "3e28c5151381a722f1d8661b4118c298caa77aa4")
+VOICE = ("BreezeBlue/Breeze-TTS-2", "3e28c5151381a722f1d8661b4118c298caa77aa4")
 
 MODELS = {
     "qwen": Model(
@@ -238,45 +236,14 @@ MODELS = {
     ),
     "voice": Model(
         "voice",
-        "voice (CPU): Pocket TTS, English, the voice 'alba'",
-        "tts_models",
-        "pocket-tts",
-        "CC-BY-4.0 (the model, and the voice 'alba' by Alba MacKenna)",
-        "https://huggingface.co/" + VOICE[0],
-        huggingface(
-            *VOICE,
-            [
-                (
-                    "languages/english_2026-10/model.safetensors",
-                    219029196,
-                    "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d",
-                    "model.safetensors",
-                ),
-                (
-                    "languages/english_2026-10/tokenizer.json",
-                    245020,
-                    "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687",
-                    "tokenizer.json",
-                ),
-                (
-                    "languages/english_2026-10/embeddings/alba.safetensors",
-                    6244152,
-                    "5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c",
-                    "alba.safetensors",
-                ),
-            ],
-        ),
-    ),
-    "expressive-voice": Model(
-        "expressive-voice",
-        "expressive voice (GPU): Breeze TTS 2, styles and vocal events, the voice 'Young Velvet'",
+        "voice (GPU): Breeze TTS 2, styles and vocal events, the voice 'Young Velvet'",
         "tts_models",
         "breeze-tts-2",
         "BreezeBlue Research and Non-Commercial License: the weights, and the audio they make, for "
         "research and non-commercial use only (its LICENSE comes with them)",
-        "https://huggingface.co/" + EXPRESSIVE_VOICE[0],
+        "https://huggingface.co/" + VOICE[0],
         huggingface(
-            *EXPRESSIVE_VOICE,
+            *VOICE,
             [
                 ("LICENSE", 18719, "f158b88cd51473925e1ce8c39f4c7c9e419304ad71371896c4ff18fa1351dca2"),
                 ("README.md", 9818, "0d15450e77dae7a606ce692d904d25e508111187ec95f14901d7d848e8ad5a19"),
@@ -338,19 +305,10 @@ MODELS = {
                 ),
             ],
         ),
-        repository=EXPRESSIVE_VOICE[0],
-        revision=EXPRESSIVE_VOICE[1],
+        repository=VOICE[0],
+        revision=VOICE[1],
     ),
 }
-
-
-# Downloaded only when named (`download --only`): the defaults do not use them.
-OPTIONAL = {"expressive-voice"}
-
-
-def default_models():
-    """What `download` fetches when no model is named: the models the defaults use."""
-    return [name for name in MODELS if name not in OPTIONAL]
 
 
 class MissingModel(FileNotFoundError):
@@ -552,12 +510,7 @@ def main(argv=None):
     status = commands.add_parser("status", help="what is downloaded")
     status.add_argument("--verify", action="store_true", help="also check every file's SHA-256")
     fetch_parser = commands.add_parser("download", help="fetch models from their publishers")
-    fetch_parser.add_argument(
-        "--only",
-        nargs="+",
-        choices=sorted(MODELS),
-        help="these models only (default: all but %s)" % ", ".join(sorted(OPTIONAL)),
-    )
+    fetch_parser.add_argument("--only", nargs="+", choices=sorted(MODELS), help="these models only")
     commands.add_parser("list", help="every model, its licence and source")
     args = parser.parse_args(argv)
     config = current()
@@ -571,16 +524,14 @@ def main(argv=None):
         missing = []
         for model in MODELS.values():
             found = state(model.name, config, args.verify)
-            if found != "ok" and model.name not in OPTIONAL:
+            if found != "ok":
                 missing.append(model.name)
-            elif found == "missing":
-                found = "optional"
             print("%-15s %-11s %-22s %s" % (model.name, found, place(model, config), model.what))
         print(ten_vad_line().split("\n")[0])
         if missing:
             print("to download: python -m assistant_server.models download")
         return 1 if missing else 0
-    names = args.only or default_models()
+    names = args.only or list(MODELS)
     need = sum(MODELS[name].size for name in names if not installed(name, config))
     free = shutil.disk_usage(config.data if config.data.exists() else Path.cwd()).free
     if need and free < need + 512 * 1024**2:

@@ -57,10 +57,10 @@ class Assistant:
         the turn's audio sink (asr.recognisers.Recognisers). Default: Qwen and the streaming
         second hearing (Nemotron) on the GPU (defaults.RECOGNISERS).
     tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
-        audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice). The expressive
-        voice on the GPU: `tts=BreezeVoice()` (tts.breeze): the planner then chooses a style
-        for each reply (its `styles = True`), and the voice takes turns on the GPU with the default
-        recognisers (its `share_gpu`, before the first capture: prepare() does it).
+        audio at 16 kHz). Default: Breeze TTS 2 on the GPU, speaking as Young Velvet
+        (tts.breeze.BreezeVoice): the planner chooses a style for each reply (the voice's
+        `styles = True`), and the voice takes turns on the GPU with the default recognisers (its
+        `share_gpu`, before the first capture: prepare() does it, and loads the voice).
     memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
         folder.
     skills: the saved skills (skills.store.SkillStore; `assistant.custom_skills`).
@@ -272,7 +272,7 @@ class Assistant:
         once it has. Returns self."""
         self.planner, self.asr, self.tts, self.memory, self.custom_skills, self.history
         self._share_gpu()
-        # A voice that loads a model (the expressive voice) loads it now.
+        # A voice that loads a model (Breeze TTS 2) loads it now.
         load = getattr(self.tts, "prepare", None)
         if callable(load):
             load()

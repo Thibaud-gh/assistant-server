@@ -1,4 +1,4 @@
-"""The expressive voice's worker process: the model on the GPU, commands on stdin, audio on stdout.
+"""The voice's worker process: the model on the GPU, commands on stdin, audio on stdout.
 
     python -m assistant_server.tts.breeze.worker --model FOLDER --voice FOLDER [--resident]
 

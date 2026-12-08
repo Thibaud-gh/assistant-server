@@ -1,4 +1,4 @@
-"""The expressive voice on its own (it needs the GPU, with nothing else on it that it would not fit beside).
+"""The voice on its own (it needs the GPU, and room on it beside whatever else is there).
 
     python -m assistant_server.tts.breeze say "Hello there. (laugh) How are you?" --style cheeky --out hello.wav
     python -m assistant_server.tts.breeze design NAME "A description of the voice."
@@ -75,7 +75,7 @@ def design(args):
     if folder.exists():
         print("%s exists: choose another name or remove it first" % folder, file=sys.stderr)
         return 1
-    model = models.require("expressive-voice", config, hash_files=False)
+    model = models.require("voice", config, hash_files=False)
     started = time.perf_counter()
     engine = BreezeEngine(
         model,

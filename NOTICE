@@ -21,7 +21,7 @@ buffers and tied weights that transformers 5 no longer sets after loading are se
 models; the audio tokenizer's encoder attends to the whole clip, as with 4.57.3; the 25 Hz
 tokenizer and the HTTP server are left out. Each changed file says at its top what changed.
 
-Model weights are not part of this repository. The expressive voice's weights (Breeze TTS 2)
+Model weights are not part of this repository. The voice's weights (Breeze TTS 2)
 are downloaded from their publisher and are under the BreezeBlue Research and Non-Commercial
 License: research and non-commercial use only, the audio they make included.
 

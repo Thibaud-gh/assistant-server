@@ -214,9 +214,8 @@ class WorkerTests(unittest.TestCase):
 
 
 class DownloadTests(unittest.TestCase):
-    def test_the_weights_are_pinned_and_downloaded_only_when_named(self):
-        model = models.MODELS["expressive-voice"]
-        self.assertNotIn("expressive-voice", models.default_models())
+    def test_the_weights_are_pinned(self):
+        model = models.MODELS["voice"]
         self.assertEqual(model.revision, "3e28c5151381a722f1d8661b4118c298caa77aa4")
         self.assertIn("non-commercial", model.licence)
         names = {f.path for f in model.files}

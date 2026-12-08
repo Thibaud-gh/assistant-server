@@ -27,8 +27,6 @@ DECLARED = {
     "bitsandbytes",
     "librosa",
     "onnxruntime",
-    "pocket_tts",
-    "yaml",
     "ten_vad",
     "soundfile",
     "sounddevice",

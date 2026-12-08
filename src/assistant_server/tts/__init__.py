@@ -11,12 +11,13 @@ only to a voice with `needs_owner = True` (one that shares a GPU with the recogn
 must know whose turn it speaks for), and `style` (a delivery style the planner chose) only
 to a voice with `styles = True`, one that performs the styles of tts.styles: the Assistant
 offers them to the planner, which may then also write vocal events such as "(laugh)" into
-the speech; to any other voice the text is given without them (Assistant.unstyled). `voice_label` names it in the progress labels, `prepare()` (optional)
-loads its model, `share_gpu(recognisers)` (optional) lets a voice on the GPU take turns with
-the recognisers, and `close()` is called when the Assistant closes.
+the speech; to any other voice the text is given without them (Assistant.unstyled).
+`voice_label` names it in the progress labels, `prepare()` (optional) loads its model,
+`share_gpu(recognisers)` (optional) lets a voice on the GPU take turns with the recognisers,
+and `close()` is called when the Assistant closes.
 
-Voices in the package: `tts.pocket.PocketVoice`, on the CPU (the default), and
-`tts.breeze.BreezeVoice`, the expressive voice on the GPU (styles and vocal events).
+The voice in the package: `tts.breeze.BreezeVoice`, Breeze TTS 2 on the GPU (styles and
+vocal events), the default.
 """
 
 from __future__ import annotations
