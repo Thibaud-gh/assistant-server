@@ -172,6 +172,16 @@ class TurnOverTests(unittest.TestCase):
         self.assertEqual((len(ended), ended[0]["route"], ended[0]["listen_ms"]), (1, "fast", None))
 
 
+    def test_the_answering_attempt_gives_its_route(self):
+        root = turn()
+        root.route = None
+        attempt = turn(assistant=root.assistant, session=root.session, root=root)
+        attempt.route = "planner"
+        attempt.record.turn_over()
+        ended = [f for n, f in root.assistant.emitted if n == "turn.ended"]
+        self.assertEqual(ended[0]["route"], "planner")
+
+
 class HistoryTests(unittest.TestCase):
     def plan(self, **extra):
         return {"speech": "Timer set.", "actions": [{"action": "timers.create"}], **extra}

@@ -141,7 +141,9 @@ class TurnRecord:
             root.timeline_written = True
         events = list(root.timeline)
         turn.assistant.log("assistant.timeline", session=turn.owner, events=events)
-        self.observe("turn.ended", route=root.turn.route, listen_ms=turn.listen_ms or None, timeline=events)
+        # The route of the turn that ends it: for a speculative turn, the attempt that answered
+        # (its root learns the route only once that attempt's run has returned).
+        self.observe("turn.ended", route=turn.route, listen_ms=turn.listen_ms or None, timeline=events)
         if turn.recording:
             turn.recording.pipeline_event({"stage": "timeline", "events": events})
         turn.assistant.planner_hook("idle")
