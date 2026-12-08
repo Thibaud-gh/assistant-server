@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import threading
 import time
 import uuid
@@ -11,36 +10,15 @@ from ..memory.lists import MemoryFull
 from ..planner.actions import CATALOG
 from ..planner.contract import Cancelled, capture_state
 from ..progress_speech import ProgressSpeech
-from ..rules import Decision
 from ..skills.routing import building_request, close_request, is_action as custom_action
 from . import limits
 from .record import TurnRecord
+from .router import Router
 from .text import echo_of, second_view, transcript_key
 
 # Below this likeness the voice is not the assistant's: measured, the users' follow-ups
 # and interruptions scored at most 0.21 against its voice, its own echo 0.23 to 0.46.
 OWN_VOICE = 0.22
-
-
-@dataclass
-class Lane:
-    """An integration's claim on a request before the rules see it (Assistant.lane).
-
-    reason: the request goes straight to the planner and the rules are skipped; the
-    reason is recorded as the rules' decision. label: the progress label for it ("X ·
-    direct to <planner>"). stop, fixed_tools, effort_routing: whether a lone "stop", the
-    planner's fixed tool routes and the effort classifier still apply. plan: a plan made
-    without the planner (planner: its name in the metrics, note: a progress label).
-    """
-
-    reason: str | None = None
-    label: str | None = None
-    stop: bool = True
-    fixed_tools: bool = True
-    effort_routing: bool = True
-    plan: dict | None = None
-    planner: str | None = None
-    note: str | None = None
 
 
 class AssistantTurn:
@@ -442,50 +420,11 @@ class AssistantTurn:
                 ),
                 state="active",
             )
-            # A lone "stop" is a rule everywhere, a skill's screen included.
-            stop = self.lone_stop(text, state) if lane.stop else None
-            reason = "custom_skill" if custom else lane.reason
-            decision = (
-                Decision(stop, "complete_bare_stop", duration_ms=0)
-                if stop is not None
-                else (
-                    Decision(reason=reason, duration_ms=0) if reason else self.assistant.classify(text, state)
-                )
+            routing = Router(self.assistant).route(
+                text, state, lane, custom, alternatives=self.asr_alternatives, carry=self.carry
             )
-            if stop is None and custom and (state.get("custom_skill") or {}).get("status") == "open":
-                # A device command said in full ("Stop the music.", a volume, a timer) stays a
-                # rule while a saved skill is open (Assistant.commands_beside_skills): planned,
-                # it took 2-3 s with a game on screen. Not while one is built: the builder
-                # reads every request.
-                plain = {k: v for k, v in state.items() if k != "_custom_skill_request"}
-                command = self.assistant.classify(text, plain)
-                beside = tuple(self.assistant.commands_beside_skills)
-                if (
-                    beside
-                    and command.actions
-                    and all(str(a.get("action", "")).startswith(beside) for a in command.actions)
-                ):
-                    decision = command
-            # Unsure transcript: keep the instant fast route only when every
-            # alternative hearing leads to the same command ("Stop. Stop." vs
-            # "Stop."). Otherwise ("fifteen" vs "fifty minutes") the planner decides.
-            if stop is not None and self.asr_alternatives:
-                if any(self.lone_stop(alt, state) is None for alt in self.asr_alternatives):
-                    decision = Decision(reason="asr_uncertain", duration_ms=0)
-                    stop = None
-            elif decision.actions and self.asr_alternatives:
-                others = [self.assistant.classify(alt, state) for alt in self.asr_alternatives]
-                if any(other.actions != decision.actions for other in others):
-                    decision = Decision(reason="asr_uncertain", duration_ms=decision.duration_ms)
+            decision, stop = routing.decision, routing.stop
             self.stopping = stop is not None
-            immediate = self.assistant.immediate_actions
-            if decision.actions and any(
-                a["action"] not in immediate for a in (self.carry or {}).get("done", [])
-            ):
-                # The first part of this sentence already created something (a
-                # timer): a rule would create a second one. The planner is told
-                # what was done and corrects it.
-                decision = Decision(reason="continued_after_action", duration_ms=decision.duration_ms)
             self.metrics["fast_nlu_ms"] = decision.duration_ms
             self.signal(
                 "nlu",
@@ -1123,28 +1062,6 @@ class AssistantTurn:
             return bool(callable(check) and check())
         except Exception:
             return False
-
-    def lone_stop(self, text, state):
-        """What a lone "stop" does, or None when the request is anything else (it is also
-        how the assistant is silenced when it woke up by mistake).
-
-        What the device is doing is stopped (Assistant.lone_stop_actions: a ringing timer
-        dismissed, playing music paused). Otherwise a saved skill on screen is closed, and
-        while a skill is being built nothing happens beyond the assistant falling silent
-        (an empty list). Whatever it did, it does not go on listening afterwards, except
-        in the builder (`listen_after`).
-        """
-        found = self.assistant.lone_stop_actions(text, state)
-        if found is None:
-            return None
-        actions, busy = found
-        skill = state.get("custom_skill") or {}
-        status = skill.get("status", "closed")
-        if busy or status == "closed":
-            return actions
-        if status == "building":
-            return []
-        return [{"action": "skill.close", "arguments": {"expected_revision": skill["revision"]}}]
 
     def listen_after(self):
         """Milliseconds the device keeps listening once this reply has been spoken."""

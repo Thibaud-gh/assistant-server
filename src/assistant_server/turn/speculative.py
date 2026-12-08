@@ -16,6 +16,7 @@ from ..planner.contract import Cancelled
 from ..text_norm import hearing_key
 from . import limits
 from .assistant_turn import AssistantTurn
+from .router import Router
 from .text import ends_unfinished, join_request, plan_text_key, second_view, transcript_key
 
 
@@ -1087,7 +1088,7 @@ class SpeculativeTurn(AssistantTurn):
             return False
         actions, state = check
         if child.stopping:
-            return all(child.lone_stop(alt, state) is not None for alt in alternatives)
+            return all(Router(self.assistant).lone_stop(alt, state) is not None for alt in alternatives)
         if any(self.assistant.classify(alt, state).actions != actions for alt in alternatives):
             return False
         # A quick answer with no action (the time, the weather) is already being
