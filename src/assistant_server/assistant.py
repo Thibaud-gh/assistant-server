@@ -27,7 +27,7 @@ from .judges import resume as resume_rules
 from .memory.lists import RECENT_INTERACTION_LIMIT
 from .planner.contract import Cancelled, CloudUnavailable
 from .rules import Decision, default_rules, first_answer_rule, unavailable_reply
-from .turn import CARRY_MAX_AGE_S, AssistantTurn, Lane, SpeculativeTurn
+from .turn import AssistantTurn, Lane, SpeculativeTurn, limits as turn_limits
 
 # A name said or answered this recently is in use: the recogniser favours it more.
 RECENT_NAME_S = 300
@@ -79,7 +79,7 @@ class Assistant:
     # While these are set, a planner's tool call is not announced ("Let me check.").
     quiet_tools = ("_custom_skill_request",)
     # Actions that are harmless or trivially repeated: carried out at once with an early
-    # answer. Every other action waits until the request has settled (turn.SETTLE_S).
+    # answer. Every other action waits until the request has settled (turn.limits.SETTLE_S).
     immediate_actions = frozenset()
     # Prefixes of device actions that a rule still carries out while a saved skill is open
     # ("music." for "Stop the music."); others go to the planner with the skill. None by
@@ -134,7 +134,7 @@ class Assistant:
             else None
         )
         self.history_lock = threading.Lock()
-        # The last two replies as planned, in full (AssistantTurn.own_echo repeats one).
+        # The last two replies as planned, in full (turn.commit.Commit.own_echo repeats one).
         self.said = []
         # Callbacks that observe the turns (observe).
         self.observers = []
@@ -356,7 +356,7 @@ class Assistant:
             self.observers.remove(callback)
 
     def emit(self, event, **fields):
-        """Give one event to the observers (AssistantTurn.observe calls it)."""
+        """Give one event to the observers (TurnRecord.observe calls it)."""
         observers = list(getattr(self, "observers", ()))
         if not observers:
             return
@@ -374,7 +374,7 @@ class Assistant:
     def take_unfinished(self):
         with self.unfinished_lock:
             carry, self.unfinished = self.unfinished, None
-        if carry and time.monotonic() - carry["at"] <= CARRY_MAX_AGE_S:
+        if carry and time.monotonic() - carry["at"] <= turn_limits.CARRY_MAX_AGE_S:
             return carry
         return None
 
