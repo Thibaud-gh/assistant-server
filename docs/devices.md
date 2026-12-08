@@ -60,6 +60,22 @@ The calls in are `start_turn()`, `feed(pcm)`, `device_score(sample, p)`, `tap(na
 session's own thread; your callables are never called with the engine's lock held, and
 `play` runs on a thread of its own.
 
+## Pages and their bridge
+
+`screen` gets a dict: `name`, `page` (one complete HTML document that loads nothing from the
+network), `data` and, when the page saved some, `state`; a `status` of "closed" takes the
+page away. The device shows `page` in a web view and gives the page one object,
+`AssistantBridge`, with two methods that take a JSON string:
+
+- `post(json)`: new data after a touch: `session.tap(name, data)`;
+- `save(json)`: what the page keeps of itself (a drawing): `session.tap(name, state=state)`.
+
+To give the page new data without loading it again (the same `page` with other `data`),
+the device calls `window.__assistantShow(data, state)` in it. Inside the page, a screen
+the planner wrote calls `Assistant.setData(...)`, `Assistant.setState(...)` and
+`Assistant.state()` (`skills/pages.py`). The computer example's `screen.html` does all of
+this for a page in a browser frame.
+
 ## Page libraries
 
 A page the assistant draws (a skill built by voice, a picture) loads nothing from outside:

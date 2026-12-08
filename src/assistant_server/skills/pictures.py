@@ -53,12 +53,12 @@ AMBER = "#ffc43d"
 # so a picture's draft is sent as an ordinary screen with this frame and label in the
 # page (no app change). They let every touch through to the picture.
 BANNER = (
-    '<echo-f style="' + OVER + "left:0;top:0;right:0;bottom:0;pointer-events:none;"
-    "border:4px solid " + AMBER + '"></echo-f>'
-    '<echo-t style="' + OVER + "left:14px;top:12px;padding:6px 14px;border-radius:10px;"
+    '<assistant-f style="' + OVER + "left:0;top:0;right:0;bottom:0;pointer-events:none;"
+    "border:4px solid " + AMBER + '"></assistant-f>'
+    '<assistant-t style="' + OVER + "left:14px;top:12px;padding:6px 14px;border-radius:10px;"
     "pointer-events:none;background:" + AMBER + ';color:#221800;font:bold 16px sans-serif">'
-    'PICTURE IN PROGRESS<echo-s style="font-weight:normal"> · not saved yet · '
-    "say what to change, or “save it”</echo-s></echo-t>"
+    'PICTURE IN PROGRESS<assistant-s style="font-weight:normal"> · not saved yet · '
+    "say what to change, or “save it”</assistant-s></assistant-t>"
 )
 BUTTON = (
     OVER + "width:68px;height:68px;border-radius:34px;background:rgba(8,16,24,.5);"
@@ -80,13 +80,13 @@ PLACES = {
 }
 # A touch on them reaches the store as a tap whose only content is where to go
 # (SkillStore.navigate); the picture's own data is not involved.
-GO = "<script>function __echoGo(d){try{EchoBridge.post(JSON.stringify(d))}catch(e){}}</script>"
+GO = "<script>function __assistantGo(d){try{AssistantBridge.post(JSON.stringify(d))}catch(e){}}</script>"
 
 
 def button(move):
     return (
-        '<echo-b style="%s%s" onclick="event.stopPropagation();__echoGo({_gallery:\'%s\'})">'
-        '<echo-i style="%s"></echo-i></echo-b>' % (BUTTON, PLACES[move], move, GLYPHS[move])
+        '<assistant-b style="%s%s" onclick="event.stopPropagation();__assistantGo({_gallery:\'%s\'})">'
+        '<assistant-i style="%s"></assistant-i></assistant-b>' % (BUTTON, PLACES[move], move, GLYPHS[move])
     )
 
 
@@ -191,15 +191,17 @@ def current_poster(picture):
 
 
 # ---- the gallery -----------------------------------------------------------------
-# A miniature is the picture itself, alive, in a frame of the gallery's page. Its Echo
+# A miniature is the picture itself, alive, in a frame of the gallery's page. Its bridge
 # has no way out: touching a miniature opens the picture, it does not change it. It loads
 # no page library: a 3D picture is a still in the gallery (still_tile). It never shows the
 # "working on it" sign either, so that is left out: each tile on a gallery page carries
 # this document, and the room saved is room for larger pictures.
-FRAME = re.sub(r"try\{window\.EchoBridge[^}]*\}catch\(e\)\{\}", "", PAGE)
-FRAME = re.sub(r"\n@-webkit-keyframes echo-working.*\n@keyframes echo-working[^\n]*\}\}", "", FRAME)
-FRAME = re.sub(r"window\.__echoSign=function.*?appendChild\(e\)\};\n", "", FRAME, flags=re.S)
-FRAME = FRAME.replace("window.__echoSign(on)", "").replace("<!--LIBRARIES-->", "").replace("<!--HEAD-->", "")
+FRAME = re.sub(r"try\{window\.AssistantBridge[^}]*\}catch\(e\)\{\}", "", PAGE)
+FRAME = re.sub(r"\n@-webkit-keyframes assistant-working.*\n@keyframes assistant-working[^\n]*\}\}", "", FRAME)
+FRAME = re.sub(r"window\.__assistantSign=function.*?appendChild\(e\)\};\n", "", FRAME, flags=re.S)
+FRAME = (
+    FRAME.replace("window.__assistantSign(on)", "").replace("<!--LIBRARIES-->", "").replace("<!--HEAD-->", "")
+)
 GALLERY_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; child-src about:; frame-src about:">
@@ -221,7 +223,7 @@ GALLERY_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 .r{right:4px}.r i{left:18px;border-right:5px solid #fff;border-top:5px solid #fff}
 .p{position:absolute;left:0;right:0;bottom:1vh;text-align:center;font-size:18px;color:#9fb6c6}
 .e{margin:auto;font-size:28px;text-align:center;line-height:1.6;color:#9fb6c6}</style>
-<script>function go(d){try{EchoBridge.post(JSON.stringify(d))}catch(e){}}</script>
+<script>function go(d){try{AssistantBridge.post(JSON.stringify(d))}catch(e){}}</script>
 </head><body><!--GALLERY--></body></html>"""
 # The drawn tiles, when there is no still or no live miniature: a cube for a 3D picture,
 # hills under a sun for a 2D one too large for a live frame on a gallery page.
@@ -297,7 +299,7 @@ def miniature(picture):
     not fit a gallery page is drawn hills: never a blank tile, never a live WebGL frame."""
     if loads_library(picture["html"]):
         return still_tile(picture)
-    drawn = "<script>window.__echoShow(%s,%s)</script>" % (
+    drawn = "<script>window.__assistantShow(%s,%s)</script>" % (
         script_json(picture.get("data") or {}),
         script_json(picture.get("state")),
     )

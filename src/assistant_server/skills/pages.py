@@ -3,7 +3,7 @@
 A screen is markup the planner wrote. Before a device gets it, `check_html` refuses
 anything that would reach outside the page (another document, a network call), and
 `page` puts it in the one document every screen shares (`shell`): a content security
-policy that allows no network, the bridge the screen calls for taps (`window.Echo`) and
+policy that allows no network, the bridge the screen calls for taps (`window.Assistant`) and
 the host's "working on it" sign. `own_scope` keeps a script that declares a name the
 browser owns from being refused as a whole.
 
@@ -115,11 +115,11 @@ def check_html(html, limit=HTML_LIMIT):
 # said the wake word again and again while waiting. While a request
 # about the draft or picture on screen is planned, the host sends the same screen again
 # with WORKING true in its data (SkillStore.working_screen): the page is the same
-# text, so the device does not load it again, and its __echoShow takes the mark out of the
+# text, so the device does not load it again, and its __assistantShow takes the mark out of the
 # data, shows the sign and draws nothing again (what a finger is drawing meanwhile stays).
 # WORKING false, or any ordinary screen, takes the sign away. It is drawn over the screen
 # with its own tag names and inline styles, like a picture's banner, and lets touches through.
-WORKING = "__echoWorking"
+WORKING = "__assistantWorking"
 SIGN_STYLE = (
     "position:fixed;display:block;box-sizing:border-box;margin:0;left:50%;bottom:18px;width:184px;"
     "height:72px;margin-left:-92px;padding:0;border-radius:36px;background:rgba(8,16,24,.82);"
@@ -127,11 +127,11 @@ SIGN_STYLE = (
 )
 SIGN_DOT = (
     "position:absolute;display:block;box-sizing:border-box;margin:0;padding:0;top:24px;width:26px;"
-    "height:26px;border-radius:13px;-webkit-animation:echo-working 1.05s ease-in-out infinite;"
-    "animation:echo-working 1.05s ease-in-out infinite;"
+    "height:26px;border-radius:13px;-webkit-animation:assistant-working 1.05s ease-in-out infinite;"
+    "animation:assistant-working 1.05s ease-in-out infinite;"
 )
 SIGN = "".join(
-    '<echo-d style="%sleft:%dpx;background:%s;-webkit-animation-delay:%s;animation-delay:%s"></echo-d>'
+    '<assistant-d style="%sleft:%dpx;background:%s;-webkit-animation-delay:%s;animation-delay:%s"></assistant-d>'
     % (SIGN_DOT, left, colour, delay, delay)
     for left, colour, delay in ((30, "#ffc43d", "0s"), (76, "#60e2c3", ".16s"), (122, "#ff7eb6", ".32s"))
 )
@@ -140,17 +140,17 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'<!--LIBRARIES-->; img-src data:">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1c26;color:#edf3f7;font-family:sans-serif;-webkit-user-select:none;user-select:none}canvas{touch-action:none}
-@-webkit-keyframes echo-working{0%,55%,100%{-webkit-transform:translateY(0);opacity:.65}28%{-webkit-transform:translateY(-14px);opacity:1}}
-@keyframes echo-working{0%,55%,100%{transform:translateY(0);opacity:.65}28%{transform:translateY(-14px);opacity:1}}</style>
+@-webkit-keyframes assistant-working{0%,55%,100%{-webkit-transform:translateY(0);opacity:.65}28%{-webkit-transform:translateY(-14px);opacity:1}}
+@keyframes assistant-working{0%,55%,100%{transform:translateY(0);opacity:.65}28%{transform:translateY(-14px);opacity:1}}</style>
 <script>
-window.__echoDraw=function(d,s){window.__echoData=d;if(s!==undefined)window.__echoState=s;window.__echoDrawn=true;try{if(window.render)window.render(d,window.__echoState)}catch(e){document.body.setAttribute('data-error',String(e))}};
-window.__echoSign=function(on){var e=document.getElementById('__echoWorking');if(!on){if(e)e.parentNode.removeChild(e);return}
-if(e||!document.body)return;e=document.createElement('echo-w');e.id='__echoWorking';e.setAttribute('style','<!--SIGN_STYLE-->');e.innerHTML='<!--SIGN-->';document.body.appendChild(e)};
-window.__echoShow=function(d,s){var marked=!!d&&Object.prototype.hasOwnProperty.call(d,'<!--WORKING-->'),on=marked&&!!d['<!--WORKING-->'];
-if(marked)delete d['<!--WORKING-->'];if(!(marked&&window.__echoDrawn))window.__echoDraw(d,s);window.__echoSign(on)};
-window.Echo={limit:16000,state:function(){return window.__echoState===undefined?null:window.__echoState},
-setData:function(d){try{window.EchoBridge&&EchoBridge.post(JSON.stringify(d))}catch(e){}window.__echoDraw(d)},
-setState:function(s){var t=JSON.stringify(s===undefined?null:s);if(t.length>16000)return false;window.__echoState=s===undefined?null:s;try{window.EchoBridge&&EchoBridge.save&&EchoBridge.save(t)}catch(e){}return true}};
+window.__assistantDraw=function(d,s){window.__assistantData=d;if(s!==undefined)window.__assistantState=s;window.__assistantDrawn=true;try{if(window.render)window.render(d,window.__assistantState)}catch(e){document.body.setAttribute('data-error',String(e))}};
+window.__assistantSign=function(on){var e=document.getElementById('__assistantWorking');if(!on){if(e)e.parentNode.removeChild(e);return}
+if(e||!document.body)return;e=document.createElement('assistant-w');e.id='__assistantWorking';e.setAttribute('style','<!--SIGN_STYLE-->');e.innerHTML='<!--SIGN-->';document.body.appendChild(e)};
+window.__assistantShow=function(d,s){var marked=!!d&&Object.prototype.hasOwnProperty.call(d,'<!--WORKING-->'),on=marked&&!!d['<!--WORKING-->'];
+if(marked)delete d['<!--WORKING-->'];if(!(marked&&window.__assistantDrawn))window.__assistantDraw(d,s);window.__assistantSign(on)};
+window.Assistant={limit:16000,state:function(){return window.__assistantState===undefined?null:window.__assistantState},
+setData:function(d){try{window.AssistantBridge&&AssistantBridge.post(JSON.stringify(d))}catch(e){}window.__assistantDraw(d)},
+setState:function(s){var t=JSON.stringify(s===undefined?null:s);if(t.length>16000)return false;window.__assistantState=s===undefined?null:s;try{window.AssistantBridge&&AssistantBridge.save&&AssistantBridge.save(t)}catch(e){}return true}};
 </script><!--HEAD--></head><body><!--SCREEN--></body></html>"""
 PAGE = (
     PAGE.replace("<!--SIGN_STYLE-->", SIGN_STYLE)
@@ -241,7 +241,7 @@ for(var i=0;i<gl.length;i++){var r=gl[i].getBoundingClientRect();if(r.width>0&&r
 var d=x.getImageData(0,0,W,H).data,lo=255,hi=0;for(var k=0;k<d.length;k+=28){var v=(3*d[k]+6*d[k+1]+d[k+2])/10;if(v<lo)lo=v;if(v>hi)hi=v}
 if(hi-lo<12)return false;
 for(var s=0;s<3;s++){var o=c;if(s){o=document.createElement('canvas');o.width=Math.round(W*(1-.2*s));o.height=Math.round(H*(1-.2*s));o.getContext('2d').drawImage(c,0,0,o.width,o.height)}
-for(var q=.7;q>.2;q-=.12){var u=o.toDataURL('image/jpeg',q);if(u.indexOf('<!--PREFIX-->')==0&&u.length<=<!--LIMIT-->){try{EchoBridge.post(JSON.stringify({<!--KEY-->:u}))}catch(e){}return true}}}
+for(var q=.7;q>.2;q-=.12){var u=o.toDataURL('image/jpeg',q);if(u.indexOf('<!--PREFIX-->')==0&&u.length<=<!--LIMIT-->){try{AssistantBridge.post(JSON.stringify({<!--KEY-->:u}))}catch(e){}return true}}}
 return true}
 window.requestAnimationFrame=function(f){return raf.call(window,function(t){f(t);if(done||!gl.length)return;if(!first)first=t;frames++;
 if(frames>=30&&t-first>=<!--WAIT-->){try{if(snap()||++tries>=20)done=true}catch(e){done=true}}})};

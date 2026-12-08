@@ -187,7 +187,7 @@ What the assistant takes from the device:
 | a turn starts | `session.start_turn("wake_word")` or `("button")` | on its wake word or a button press; a reply playing is cut |
 | microphone audio | `session.feed(pcm)` | int16 mono at 16 kHz, any length, streamed all the time (after its echo canceller) |
 | its end-of-speech score (optional) | `session.device_score(sample, p)` | `sample`: samples fed since the session began; `p` near 1 finished, near 0 speaking |
-| taps on its screen | `session.tap(name, data)`, `session.close_screen()` | `name`: the page shown; `data`: what the page posted through its bridge (`EchoBridge.post`, `skills/pages.py`) |
+| taps on its screen | `session.tap(name, data)`, `session.close_screen()` | `name`: the page shown; `data`: what the page posted through its bridge (`AssistantBridge.post`, `skills/pages.py`; docs/devices.md) |
 | its state | `state()` | a dict, read when a turn needs it |
 | a cancel | `session.cancel()` | ends the open turn: its capture, plan and reply |
 
@@ -291,8 +291,7 @@ unknown is an error, never a silent default).
 ## Status and limits
 
 - **The API is not stable.** `DeviceSession`'s options, the `TurnEngine` adapter protocol,
-  the `Assistant` hooks and the data folder's layout will change; some names still carry
-  their history (`window.Echo` and `EchoBridge` in skill pages).
+  the `Assistant` hooks and the data folder's layout will change.
 - **Only the Claude CLI planner** is included; it needs a signed-in `claude` command.
 - **The default recognisers need an NVIDIA GPU.** There is no CPU recogniser.
 - **One CPU voice** (Pocket TTS), English.
