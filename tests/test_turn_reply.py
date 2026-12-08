@@ -12,7 +12,7 @@ from assistant_server.turn.reply import ACTION_FAILED, FAILURE_REPLY, Reply
 
 
 class Voice:
-    styles = True
+    styles = ("calm", "cheerful")
 
     def __init__(self):
         self.asked = []

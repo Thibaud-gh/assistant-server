@@ -24,6 +24,7 @@ from __future__ import annotations
 import threading
 
 from ...session import DeviceSession
+from ...tts.styles import strip_vocal_events
 
 
 def computer_session(front, assistant, **options):
@@ -106,7 +107,8 @@ class ScreenView:
             if not event.get("error") and self.primary in (None, event.get("model")):
                 self.show({"heard": event.get("text", ""), "final": name == "transcript.final"})
         elif name == "reply.started" and event.get("text"):
-            self.show({"reply": event["text"]})
+            # The words as read: no "(laugh)" (tts.styles.VOCAL_EVENTS).
+            self.show({"reply": strip_vocal_events(event["text"])})
         elif name == "error":
             self.show({"note": "Something went wrong: " + str(event.get("error", ""))[:120]})
         elif name == "memory.changed":
