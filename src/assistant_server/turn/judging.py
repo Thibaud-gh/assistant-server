@@ -1,0 +1,435 @@
+"""`ResumeJudging`: whether more sound adds to a request whose plan is already in the making.
+
+When the speaker seems to go on (a resume) after the end of speech was proposed, the plan
+in the making is set aside instead of cancelled (`set_aside`), and a judge (an
+Assistant.make_judge process, or a rule of Assistant.judge_rules for what code can decide)
+is asked whether the new sound adds to the request: at the next end of speech, or after
+judge_rules.AFTER_S of sound with no end (up to judge_rules.ROUNDS times). "ignore" takes
+the first plan back as the answer (`keep_first`); "continue" lets the longer request be
+planned. A plan that becomes ready while the judge decides waits for the verdict (`wait`).
+
+The judging belongs to one SpeculativeTurn and works under the turn's lock: the methods
+said to be "called with the lock held" expect it, the others take it. It reads and
+changes the turn's attempts (active, candidate_text, invalidations) as the turn did.
+
+State: `base` is the plan set aside and what was asked about it (None while nothing is
+judged); `kept_first` whether a verdict went back to it; `judge_ready` a judge process
+started with the first plan, so that the first question finds it warm; `judged_key` the
+words the last verdict was about.
+"""
+
+import threading
+import time
+
+from ..planner.contract import Cancelled
+from .text import transcript_key
+
+
+class ResumeJudging:
+    def __init__(self, turn):
+        self.turn = turn
+        self.base = None
+        self.kept_first = False
+        self.judge_ready = None
+        self.judged_key = None
+
+    def close(self, reason="superseded"):
+        """The turn has its answer or is over: no more judging, and the warm process goes.
+        Called with the lock held."""
+        self.end(reason)
+        self.drop_ready()
+
+    def is_first(self, text):
+        """Whether `text` is the words of the plan set aside."""
+        return self.base is not None and transcript_key(text) == transcript_key(self.base["text"])
+
+    def awaits(self, text):
+        """Whether a plan for `text` is kept and waits for its verdict."""
+        return (
+            self.base is not None
+            and self.base.get("pending") is not None
+            and transcript_key(text) == transcript_key(self.base["pending"]["text"])
+        )
+
+    def set_aside(self, voice):
+        """More sound reopened the request. Keep the plan in the making instead of
+        cancelling it, and have a judge say whether the sound adds anything
+        (Assistant.judge_rules). Returns whether the active plan was kept."""
+        turn = self.turn
+        if not self.enabled():
+            return False
+        kept = False
+        if self.base is None:
+            child = turn.active
+            if (
+                child is None
+                or child.cancelled.is_set()
+                or child.commit.is_set()
+                or getattr(child, "early", False)
+                or not turn.candidate_text.strip()
+            ):
+                return False
+            self.base = {
+                "child": child,
+                "text": turn.candidate_text,
+                "release": threading.Event(),
+                "token": 0,
+                "round": 0,
+                "timer": None,
+                "judge": None,
+            }
+            # Not cancelled: it goes on being prepared, and waits at its end (`_ready`).
+            turn.active = None
+            kept = True
+            turn.mark("judge.first_plan_kept", text=turn.candidate_text[:200])
+        elif turn.active is self.base["child"]:
+            # A verdict had gone back to the first plan and more sound came: judged again.
+            turn.active = None
+            kept = True
+        elif (
+            turn.active is not None
+            and self.base.get("pending") is None
+            and (self.base.get("asked") or {}).get("child") is turn.active
+        ):
+            # The newer plan's verdict is still on its way: the plan is kept until it comes.
+            # A "continue" then makes it the plan later words are compared with (a confirmed
+            # plan plays the first plan's part). Without this a late "continue" was dropped,
+            # the plan with it cancelled, and the same words judged again against the first.
+            self.base["pending"] = {
+                "child": turn.active,
+                "text": turn.candidate_text,
+                "token": self.base["asked"]["token"],
+            }
+            turn.mark("judge.verdict_awaited", text=turn.candidate_text[:200])
+            turn.active = None
+            kept = True
+        base = self.base
+        base.update(at=time.perf_counter(), voice=voice, round=0)
+        base["token"] += 1  # a verdict still on its way is about older words
+        self.kept_first = False
+        self.warm(base)
+        self.timer(turn.assistant.judge_rules.AFTER_S)
+        return kept
+
+    def enabled(self):
+        """Whether the judge of resumes is on (Assistant.resume_judge)."""
+        turn = self.turn
+        return getattr(turn.assistant, "resume_judge", False) in (True, "on")
+
+    def warm(self, base):
+        """Start the judge's process ahead of its question."""
+        turn = self.turn
+        if base.get("judge") is not None:
+            return
+        if self.judge_ready is not None:
+            base["judge"], self.judge_ready = self.judge_ready, None
+            return
+        try:
+            base["judge"] = turn.assistant.make_judge()
+        except Exception as error:
+            turn.assistant.log(
+                "judge.error", session=turn.owner, error=type(error).__name__, detail=str(error)[:200]
+            )
+
+    def start_early(self):
+        """The first plan starts: a judge process starts with it, so that a resume's first
+        question finds one a few seconds old (a fresh one takes about 2 s to answer fast;
+        questions on processes 0.2 to 1.8 s old took 1.2 to 4 s)."""
+        if self.judge_ready is not None or not self.enabled():
+            return
+        holder = {}
+        self.warm(holder)
+        self.judge_ready = holder.get("judge")
+
+    def ask_unheard(self, child):
+        """The plan the judge went back to is ready, and words heard since its last verdict
+        were never judged: they are judged now, on what is heard so far, instead of waiting
+        for an end of speech or the 3 s timer. The plan waits for that verdict
+        only; returns whether a question was asked."""
+        turn = self.turn
+        with turn.lock:
+            heard = turn.latest_text or ""
+            if (
+                not self.kept_first
+                or turn.active is not child
+                or child.commit.is_set()
+                or turn.cancelled.is_set()
+                or turn.accepted is not None
+                or not heard.strip()
+                or transcript_key(heard) in (transcript_key(turn.candidate_text), self.judged_key)
+                or not self.set_aside(None)
+            ):
+                return False
+            turn.mark("judge.asked_when_ready", now=heard[:200])
+            self.ask(heard, ended=turn.waiting)
+            return True
+
+    def drop_ready(self):
+        """The turn has its answer or is over: the waiting judge process goes."""
+        ready, self.judge_ready = self.judge_ready, None
+        if ready is not None:
+            ready.close()
+
+    def timer(self, seconds):
+        """(Re)start, or with None stop, the wait after which sound with no end is judged."""
+        base = self.base
+        if base is None:
+            return
+        if base.get("timer") is not None:
+            base["timer"].cancel()
+            base["timer"] = None
+        if seconds is not None:
+            base["timer"] = threading.Timer(seconds, self._no_end, args=(base, base["token"]))
+            base["timer"].daemon = True
+            base["timer"].start()
+
+    def _no_end(self, base, token):
+        turn = self.turn
+        with turn.lock:
+            if (
+                self.base is not base
+                or base["token"] != token
+                or base.get("pending") is not None
+                or turn.waiting
+                or turn.cancelled.is_set()
+                or turn.accepted is not None
+                or turn.audio_end is not None
+            ):
+                return
+            base["round"] += 1
+            self.ask(turn.latest_text or base["text"], ended=False)
+
+    def ask(self, text, ended):
+        """Ask whether `text` adds to the first plan's request; the verdict comes back in
+        `_verdict`. Called with the lock held."""
+        turn = self.turn
+        judge_rules = turn.assistant.judge_rules
+        base = self.base
+        base["token"] += 1
+        token = base["token"]
+        base["asked"] = {
+            "token": token,
+            "child": turn.active if ended else None,
+            "key": transcript_key(text),
+            "ended": ended,
+        }
+        # What code can decide is decided here, the judge not asked (judge_rules.rule): a
+        # first hearing of only the wake word or noise.
+        verdict, why = judge_rules.rule(base["text"], text)
+        if verdict is not None:
+            turn.mark("judge.rule", verdict=verdict, why=why, ended=ended, now=text[:200])
+            threading.Thread(
+                target=self._verdict,
+                args=(base, token, verdict, 0, text, ended, None, why),
+                name="resume-judge",
+                daemon=True,
+            ).start()
+            return
+        self.warm(base)
+        judge, base["judge"] = base.get("judge"), None
+        # A spare, for the question that may follow (the words change, the sound goes on).
+        self.warm(base)
+        seconds = time.perf_counter() - base["at"]
+        asked = judge_rules.question(base["text"], text, seconds, base.get("voice"), ended)
+        turn.mark("judge.asked", ended=ended, round=base["round"], now=text[:200])
+
+        def work():
+            try:
+                if judge is None:
+                    raise RuntimeError("no judge process")
+                verdict, took = judge.ask(asked)
+                error = None
+            except Exception as failure:  # a judge that fails changes nothing: as before it existed
+                verdict, took, error = (
+                    "continue",
+                    None,
+                    "%s: %s" % (type(failure).__name__, str(failure)[:160]),
+                )
+            self._verdict(base, token, verdict, took, text, ended, error)
+
+        threading.Thread(target=work, name="resume-judge", daemon=True).start()
+
+    def _verdict(self, base, token, verdict, took, text, ended, error=None, rule=None):
+        turn = self.turn
+        judge_rules = turn.assistant.judge_rules
+        with turn.lock:
+            pending = base.get("pending")
+            awaited = (
+                pending is not None
+                and pending["token"] == token
+                and self.base is base
+                and not turn.cancelled.is_set()
+                and turn.accepted is None
+            )
+            stale = not awaited and (
+                self.base is not base
+                or base["token"] != token
+                or turn.cancelled.is_set()
+                or turn.accepted is not None
+            )
+            turn.assistant.log(
+                "judge.verdict",
+                session=turn.owner,
+                verdict=verdict,
+                took_ms=took,
+                ended=ended,
+                round=base["round"],
+                stale=stale,
+                error=error,
+                first=base["text"][:160],
+                now=text[:240],
+                awaited=awaited,
+                rule=rule,
+            )
+            if stale:
+                return
+            self.judged_key = transcript_key(text)
+            if awaited:
+                turn.mark("judge.verdict", verdict=verdict, took_ms=took, ended=ended, awaited=True)
+                turn.metrics.setdefault("resume_judge", []).append(
+                    {"verdict": verdict, "took_ms": took, "ended": ended, "awaited": True, "rule": rule}
+                )
+                self._settle_awaited(base, pending, verdict)
+                return
+            turn.mark("judge.verdict", verdict=verdict, took_ms=took, ended=ended)
+            turn.metrics.setdefault("resume_judge", []).append(
+                {"verdict": verdict, "took_ms": took, "ended": ended, "rule": rule}
+            )
+            if verdict == "ignore":
+                self.keep_first("judge")
+            elif ended:
+                # The longer request is the request: the first plan goes, the second is on its way.
+                self.end("judge_continued")
+                turn.invalidations += 1
+            elif base["round"] < judge_rules.ROUNDS:
+                # Keep listening, and look again if the sound goes on with no end.
+                self.warm(base)
+                self.timer(judge_rules.AFTER_S)
+
+    def _settle_awaited(self, base, pending, verdict):
+        """The verdict on a plan kept through more sound has come. "continue": that plan
+        becomes the one later words are compared with, and the first is dropped;
+        "ignore": it goes. Then what is heard now is looked at. Called with the lock held."""
+        turn = self.turn
+        base["pending"] = None
+        dropped = None
+        if verdict == "ignore":
+            dropped = pending["text"]
+            pending["child"].cancel("first_plan_kept")
+            turn.invalidations += 1
+        else:
+            old = base["child"]
+            base["child"], base["text"] = pending["child"], pending["text"]
+            if old is not turn.accepted:
+                old.cancel("judge_continued")
+                turn.invalidations += 1
+            turn.mark("judge.rebased", text=pending["text"][:200])
+        same = lambda heard: transcript_key(heard) == transcript_key(base["text"])  # noqa: E731
+        repeat = lambda heard: dropped is not None and transcript_key(heard) == transcript_key(
+            dropped
+        )  # noqa: E731
+        if turn.active is not None and not turn.active.commit.is_set():
+            if same(turn.candidate_text) or repeat(turn.candidate_text):
+                self.keep_first("same_words" if same(turn.candidate_text) else "judge")
+            else:
+                self.ask(turn.candidate_text, ended=True)
+        elif turn.waiting and turn.latest_text:
+            if same(turn.latest_text) or repeat(turn.latest_text):
+                self.keep_first("same_words" if same(turn.latest_text) else "judge")
+            else:
+                turn._start(turn.latest_text)
+        else:
+            self.timer(turn.assistant.judge_rules.AFTER_S)
+
+    def end(self, reason="superseded"):
+        """No more judging in this turn: its timer, its spare process and a plan still
+        set aside (unless it is the one answering) go. Called with the lock held."""
+        turn = self.turn
+        base, self.base = self.base, None
+        if base is None:
+            return
+        if base.get("timer") is not None:
+            base["timer"].cancel()
+        if base.get("judge") is not None:
+            base["judge"].close()
+        if base["child"] is not turn.accepted and base["child"] is not turn.active:
+            base["child"].cancel(reason)
+        pending = base.get("pending")
+        if pending and pending["child"] is not turn.accepted and pending["child"] is not turn.active:
+            pending["child"].cancel(reason)
+
+    def wait(self, child):
+        """A plan is ready while a judge is still deciding. The first plan, set aside,
+        waits to be taken back; a later plan waits until the first is dropped (it is
+        cancelled itself if the first is kept). The judge answers or gives up within
+        its own time limit."""
+        turn = self.turn
+        base = self.base
+        if base is None:
+            return
+        if base["child"] is child:
+            turn.mark("judge.first_plan_ready")
+            while not base["release"].wait(0.01):
+                if child.cancelled.is_set() or turn.cancelled.is_set():
+                    raise Cancelled()
+            return
+        turn.mark("judge.later_plan_ready")
+        while self.base is base:
+            if child.cancelled.is_set() or turn.cancelled.is_set():
+                raise Cancelled()
+            time.sleep(0.01)
+
+    def keep_first(self, why):
+        """Nothing new was added: the first plan is the answer again. Called with the lock held."""
+        turn = self.turn
+        base, self.base = self.base, None
+        if base.get("timer") is not None:
+            base["timer"].cancel()
+        if base.get("judge") is not None:
+            base["judge"].close()
+        child = base["child"]
+        if turn.active is not None and turn.active is not child:
+            turn._invalidate("first_plan_kept")
+        pending = base.get("pending")
+        if pending and pending["child"] is not child:
+            pending["child"].cancel("first_plan_kept")
+        self.kept_first = True
+        turn.mark("judge.first_plan_used", why=why)
+        if child.cancelled.is_set() or (child.thread is not None and not child.thread.is_alive()):
+            # The first plan ended meanwhile (it failed, or was cut): made again from its words.
+            turn._start(base["text"])
+            return
+        turn.active = child
+        turn.thread = child.thread
+        turn.candidate_text = base["text"]
+        turn.metrics["resume_judge_kept_first"] = why
+        turn.signal("endpoint", "Nothing new · answering the first request", state="active")
+        base["release"].set()
+
+    def holds(self, child):
+        """Whether the judge holds this plan, set aside by more speech (`_set_aside`)."""
+        base = self.base
+        return base is not None and (
+            base["child"] is child or (base.get("pending") or {}).get("child") is child
+        )
+
+    def attempt(self, child, text, first):
+        """A new attempt (not a committed one) starts on `text`: on the first, a judge process
+        starts warming; while a plan is set aside, the new words are judged. Called with the
+        turn's lock held."""
+        if self.base is None and first:
+            self.start_early()
+        if self.base is not None and self.base.get("pending") is None:
+            asked = self.base.get("asked") or {}
+            if (
+                asked.get("ended")
+                and asked.get("token") == self.base["token"]
+                and asked.get("key") == transcript_key(text)
+            ):
+                # The same words again (a better hearing restarted the plan): the question
+                # already on its way stands, and its verdict is for this plan (asking again
+                # would take a judge process still starting up).
+                asked["child"] = child
+                self.turn.mark("judge.same_question", text=text[:200])
+            else:
+                self.ask(text, ended=True)

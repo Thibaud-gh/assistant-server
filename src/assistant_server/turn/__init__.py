@@ -10,6 +10,7 @@ features plug in through the Assistant's hooks (assistant_server.assistant).
 The modules:
     assistant_turn  AssistantTurn: one transcript planned and answered
     speculative     SpeculativeTurn: plans while the speaker may go on
+    judging         ResumeJudging: whether more sound adds to a request already planned
     commit          Commit: from a ready plan to carried out (actions, memories)
     planning        Planning: from a transcript to a plan ready to commit (Answer)
     record          TurnRecord: what a turn reports (progress, timeline, sign, history)
@@ -21,6 +22,7 @@ The modules:
 
 from .assistant_turn import AssistantTurn
 from .commit import Commit
+from .judging import ResumeJudging
 from .planning import Answer, Planning
 from .record import EVENT_NAMES, TurnRecord
 from .reply import Reply
@@ -36,6 +38,7 @@ __all__ = [
     "Lane",
     "Planning",
     "Reply",
+    "ResumeJudging",
     "Route",
     "Router",
     "SpeculativeTurn",
