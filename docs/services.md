@@ -1,0 +1,165 @@
+# Services: calendar, music and travel times
+
+Three services connect the assistant to your own accounts. Each is optional, and the
+assistant works without any of them. When you ask for something that needs a service that
+is not set up, it says so in one sentence that names what to do, for example "The calendar
+isn't connected yet: connect Google Calendar in your Claude account." It never makes up an
+answer instead.
+
+| Service | What you can ask | What you set up |
+| --- | --- | --- |
+| [Calendar](#calendar) | "What's on tomorrow?", "When is the dentist?" | connect Google Calendar in your Claude account |
+| [Music](#music) | "Play some jazz", "Play Get Lucky" | connect Spotify in your Claude account, and use a device that can play |
+| [Travel times](#travel-times-google-maps-key) | "How long to the station by bike?", "When do I need to leave for my 3 o'clock?" | a Google Maps Platform key in the data folder |
+
+The assistant checks what is set up when it starts. **Restart it after you set up a
+service.**
+
+## Check what is set up
+
+```bash
+python -m assistant_server.services
+```
+
+It lists each service as `set up` or `not set up`. For one that is not set up it prints
+the sentence the assistant says, and where the key goes. It asks the signed-in `claude`
+command which connectors of your Claude account are connected (`claude mcp list`, which
+takes a second or two), and looks for the travel key in the data folder.
+
+## Calendar
+
+**What it gives.** The assistant reads your Google Calendar: what is on a day, when an
+event starts, the next appointment. It can only read. It cannot add, change, delete or
+answer events.
+
+**Set it up.**
+
+1. On claude.ai, signed in with the same Claude account as the `claude` command, open
+   **Settings**, then **Connectors**.
+2. Find **Google Calendar** and choose **Connect**.
+3. Sign in to the Google account whose calendar you want, and allow access.
+4. Restart the assistant.
+
+There is nothing else to do. The assistant then reads the calendars that Google account
+can see (its own calendar by default).
+
+**Optional: choose which calendars are read.** Put a file called `calendars.json` in the
+`planner/` folder of the data folder. It can name up to three calendars:
+
+```json
+{"calendars": [{"name": "Family", "id": "<the calendar ID>"}]}
+```
+
+The ID is under the calendar's **Settings and sharing** in Google Calendar, in the
+**Integrate calendar** section. Once the file is there, every read must name one of these
+calendars, and an answer read from any other calendar is refused before it is spoken. The
+two tools that cannot be limited to one calendar (searching events and listing calendars)
+are then switched off. Remove the file to read every calendar again.
+
+**Check it.** `python -m assistant_server.services` shows `calendar  set up`, and which
+calendars are read.
+
+**What goes where.** Your request and its context go to Claude, as for every request the
+assistant's rules do not answer. When Claude reads the calendar, it does so through the
+Google Calendar connector of your Claude account, and the events it reads come back to
+Claude to make the answer.
+
+**Limits.** Read only. The calendars are those of the Google account you connected, not
+of everyone in the house. An event's place is read, but the assistant does not say full
+street addresses aloud.
+
+## Music
+
+**What it gives.** The assistant finds music on Spotify and asks the device to play it.
+Your device does the playing. The package plays nothing by itself.
+
+**Set it up.**
+
+1. On claude.ai, open **Settings**, then **Connectors**.
+2. Find **Spotify** and choose **Connect**. Sign in to Spotify and allow access.
+3. Use a device that can play (see below).
+4. Restart the assistant.
+
+**A device that can play.** A device declares the music actions it can carry out, and the
+assistant offers music only to a device that declared `music.play_uri`. The actions are in
+`assistant_server.services.music.ACTIONS`: play a Spotify uri, pause, resume, next track,
+volume. A device can declare any of them, and must carry out the ones it declares:
+
+```python
+from assistant_server.services.music import ACTIONS
+
+session = DeviceSession(assistant, play=speaker.write, actions=ACTIONS, perform=my_player)
+```
+
+- **The computer example** (`python -m assistant_server.examples.computer`) can play. It
+  declares `music.play_uri` and opens what was found in the **Spotify app**, through the
+  system's opener (`xdg-open` on Linux, `open` on macOS). Install the Spotify desktop app
+  and sign in to it. Without the app nothing opens Spotify links, and playing fails.
+- **`python -m assistant_server`** declares no actions, so it does not offer music.
+
+**Check it.** `python -m assistant_server.services` shows `music  set up`. Music is then
+offered on devices that declare `music.play_uri`.
+
+**What goes where.** What you asked for goes to Claude, and Claude's search goes to Spotify
+through the Spotify connector of your Claude account. Playback is between your device and
+Spotify.
+
+**Limits.**
+
+- **Spotify withholds some music from this search for licensing reasons.** For those
+  requests the search finds covers or playlists, not the original. In one test of ten
+  common requests, six found the song or album asked for and four did not (among them
+  well-known pop songs and songs from children's films). When what you asked for is not
+  found, the assistant says so and offers what came closest. It does not play a cover as
+  if it were the original.
+- The assistant can play only what this request's own search found.
+- The search cannot make playlists or change your library: those tools are switched off.
+- Whether Spotify starts playing at once when the app opens a link depends on the app.
+
+## Travel times (Google Maps key)
+
+**What it gives.** Journeys between two places: by public transport (when to leave and
+arrive, the lines, the fare), and how long by car, by bicycle and on foot, each with when
+to leave. With your calendar connected, "When do I need to leave for my next appointment?"
+uses both.
+
+**Set it up.** Travel times use Google Maps Platform with your own key. Google asks for a
+billing account. Home use usually stays within Google's monthly free usage: each question
+makes four requests (one per way of travelling). See Google's own pricing page for the
+current terms.
+
+1. Go to the Google Cloud console (console.cloud.google.com) and create a project, or pick
+   one.
+2. Set up billing for the project, if Google asks.
+3. Open **APIs & Services**, then **Library**. Search for **Routes API** and choose
+   **Enable**.
+4. Open **APIs & Services**, then **Credentials**. Choose **Create credentials**, then
+   **API key**.
+5. Restrict the key: under **API restrictions**, allow only the **Routes API**.
+6. Save the key as one line in a file called `google-maps.key` in the `planner/` folder of
+   the data folder, readable only by you:
+
+   ```bash
+   cd "$ASSISTANT_SERVER_DATA"                  # or the data folder you use
+   mkdir -p planner
+   printf '%s\n' 'YOUR-KEY' > planner/google-maps.key
+   chmod 600 planner/google-maps.key
+   ```
+
+   Instead of the file, you can set the `GOOGLE_MAPS_API_KEY` environment variable for the
+   assistant.
+7. Restart the assistant.
+
+**Check it.** `python -m assistant_server.services` shows `travel  set up`. It prints
+where the key was found, never the key itself.
+
+**What goes where.** The two places and the time in your request go from this computer to
+Google (routes.googleapis.com) with your key. The journeys Google returns go to Claude to
+make the answer. Nothing is stored. The key is never logged, printed, or put in an answer
+or an error message.
+
+**Limits.**
+
+- Fares are given only in pounds (GBP). Elsewhere the journeys come without a fare.
+- A way of travelling Google cannot work out is left out, never estimated.
+- Times are in this computer's timezone, or `ASSISTANT_SERVER_TIMEZONE` when it is set.
