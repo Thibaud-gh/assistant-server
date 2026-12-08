@@ -19,8 +19,10 @@ README.md in this folder describes both formats and how they map to the observat
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 from pathlib import Path
+import socket
 import threading
 import time
 
@@ -458,6 +460,24 @@ HERE = Path(__file__).resolve().parent
 PAGES = {"/": "lines.html", "/index.html": "lines.html", "/lines.html": "lines.html", "/model.js": "model.js"}
 
 
+def own_host(header):
+    """Whether a request's Host names this computer: an IP address, localhost, or this
+    computer's own name. Anything else is a web page that pointed a name of its own at
+    this address (DNS rebinding) to read the transcripts, and is refused."""
+    host = (header or "").strip().lower()
+    if host.startswith("["):
+        host = host[1 : host.find("]")] if "]" in host else ""
+    elif host.count(":") == 1:
+        host = host.split(":")[0]
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    name = socket.gethostname().lower()
+    return host in ("localhost", name, name + ".local") or host.endswith(".localhost")
+
+
 def handler(live, sources, settings=None):
     """The HTTP handler: the page, its script, /settings.js, /stream (live), /history/FROM/TO."""
     settings_js = ("window.DASH_SETTINGS = %s;\n" % json.dumps(settings or {})).encode()
@@ -474,6 +494,8 @@ def handler(live, sources, settings=None):
             self.wfile.write(body)
 
         def do_GET(self):
+            if not own_host(self.headers.get("Host")):
+                return self.send(403, b"not this computer's address", "text/plain")
             path = self.path.split("?")[0]
             if path in PAGES:
                 name = PAGES[path]
