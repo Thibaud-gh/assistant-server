@@ -39,6 +39,7 @@ def main(argv=None):
     from .defaults import SetupError
     from .devices.local import EventPrinter, LocalDevice
     from .models import MissingModel
+    from .services.music import PLAY_ACTION, play_on_this_computer
 
     device = lambda value: int(value) if value is not None and value.isdigit() else value  # noqa: E731
     print("Loading the models and starting the planner...", flush=True)
@@ -54,6 +55,9 @@ def main(argv=None):
         output=device(args.output),
         echo_cancelled=args.headphones,
         on_event=EventPrinter(),
+        # Music found by the planner opens in this computer's Spotify app.
+        actions=[PLAY_ACTION],
+        perform=play_on_this_computer,
     ).run()
     return 0
 

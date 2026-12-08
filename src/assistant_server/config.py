@@ -87,12 +87,14 @@ class LayoutError(ValueError):
 
 @dataclass(frozen=True)
 class Config:
+    # The data folder (a path, or text naming one).
     data: Path
     # The folder names inside `data`. Default: the data folder's own (Layout.of: its
     # layout.json, else the defaults). Tests may give one.
     layout: Layout | None = None
 
     def __post_init__(self):
+        object.__setattr__(self, "data", Path(self.data))
         if self.layout is None:
             object.__setattr__(self, "layout", Layout.of(self.data))
 

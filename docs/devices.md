@@ -50,6 +50,10 @@ Advanced: `asr=` (the recogniser, default `assistant.asr`), `endpoint=` (your ow
 end-of-speech detector), `models=` (the CPU models of the package's own), `log=` and
 `tuning=` (the engine's tuned settings).
 
+The planner offers one set of device actions per process: sessions open at the same time
+must declare the same `actions=` (a session with other actions raises `ValueError`); they
+go when the last session that declared them closes.
+
 Without echo cancellation the microphone reaches nothing while a reply may be audible
 (until `output_latency_s` after its last sample), so the assistant never answers its own
 voice; a new `start_turn` still interrupts a reply. `echo_cancelled` may change during a

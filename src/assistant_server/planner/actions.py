@@ -68,6 +68,10 @@ class Catalog:
             [s for s in self.sets if s.name != action_set.name] + [action_set], key=lambda s: s.order
         )
 
+    def unregister(self, name):
+        """Remove the set of that name, if there is one."""
+        self.sets = [s for s in self.sets if s.name != name]
+
     def register_section(self, section):
         self.sections = sorted(
             [s for s in self.sections if s.title != section.title] + [section], key=lambda s: s.order

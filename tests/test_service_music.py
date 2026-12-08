@@ -10,6 +10,7 @@ from assistant_server.config import Config
 from assistant_server.examples.computer import device
 from assistant_server.planner import claude_cli
 from assistant_server.planner.actions import CATALOG, ActionSet
+from assistant_server.services import music
 from assistant_server.services.music import ACTIONS, MUSIC, found_uris
 
 TRACK = "spotify:track:67Hna13dNDkZvBpTXRIaOJ"
@@ -97,17 +98,17 @@ class MusicTests(unittest.TestCase):
 class ComputerPlayTests(unittest.TestCase):
     def test_the_computer_opens_the_uri_for_the_spotify_app(self):
         run = mock.Mock(return_value=mock.Mock(returncode=0))
-        with mock.patch.object(device.sys, "platform", "linux"):
+        with mock.patch.object(music.sys, "platform", "linux"):
             self.assertEqual(
-                device.play_on_this_computer("music.play_uri", {"uri": TRACK}, run=run), "completed"
+                music.play_on_this_computer("music.play_uri", {"uri": TRACK}, run=run), "completed"
             )
         self.assertEqual(run.call_args[0][0], ["xdg-open", TRACK])
-        with mock.patch.object(device.sys, "platform", "darwin"):
-            device.play_on_this_computer("music.play_uri", {"uri": TRACK}, run=run)
+        with mock.patch.object(music.sys, "platform", "darwin"):
+            music.play_on_this_computer("music.play_uri", {"uri": TRACK}, run=run)
         self.assertEqual(run.call_args[0][0], ["open", TRACK])
         run.return_value = mock.Mock(returncode=4)
-        with mock.patch.object(device.sys, "platform", "linux"):
-            failed = device.play_on_this_computer("music.play_uri", {"uri": TRACK}, run=run)
+        with mock.patch.object(music.sys, "platform", "linux"):
+            failed = music.play_on_this_computer("music.play_uri", {"uri": TRACK}, run=run)
         self.assertEqual(failed["status"], "error")
         self.assertIn("Spotify app", failed["error"])
 
@@ -132,7 +133,7 @@ class ComputerPlayTests(unittest.TestCase):
             ):
                 run.run_local(mock.Mock(primary_asr=None), mock.Mock(), log=lambda *a: None)
         self.assertEqual([a["name"] for a in given["actions"]], ["music.play_uri"])
-        self.assertIs(given["perform"], device.play_on_this_computer)
+        self.assertIs(given["perform"], music.play_on_this_computer)
 
 
 if __name__ == "__main__":

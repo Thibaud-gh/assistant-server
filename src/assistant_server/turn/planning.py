@@ -277,9 +277,6 @@ class Planning:
                 turn.tool_uses.append(dict(kw, state=state))
             turn.signal("tool", name, state=state, **kw)
             return
-        if event == "planner.clock":
-            turn.signal("tool", "Checking current time", state="active")
-            return
         if event == "planner.commentary":
             if turn.progress_voice:
                 turn.progress_voice.submit(kw.get("text", ""))

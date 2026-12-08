@@ -12,11 +12,16 @@ play a cover as the original. A played uri must come from this request's own sea
 
     from assistant_server.services.music import ACTIONS
     session = DeviceSession(assistant, play=..., actions=ACTIONS, perform=my_player)
+
+On a computer with the Spotify app: `actions=[PLAY_ACTION], perform=play_on_this_computer`.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 
 from . import Service
 
@@ -59,6 +64,27 @@ ACTIONS = [
         ["percent"],
     ),
 ]
+
+# The music action a computer carries out by itself: the system opens what was found in the
+# Spotify app (python -m assistant_server and the computer example declare it).
+PLAY_ACTION = ACTIONS[0]
+
+
+def play_on_this_computer(action, arguments, run=subprocess.run):
+    """music.play_uri: the system opens the spotify: uri, which the Spotify app (installed and
+    signed in) takes. Without the app nothing can open it, and the action fails."""
+    uri = arguments["uri"]
+    if sys.platform == "win32":
+        os.startfile(uri)
+        return "completed"
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    done = run([opener, uri], capture_output=True, timeout=15)
+    if done.returncode != 0:
+        return {
+            "status": "error",
+            "error": "Nothing on this computer opens Spotify links: install the Spotify app",
+        }
+    return "completed"
 
 
 def found_uris(results):

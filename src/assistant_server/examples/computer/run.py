@@ -88,7 +88,8 @@ def wait_for_quit(front, log=print):
 
 
 def run_local(assistant, args, log=print):
-    from .device import PLAY_ACTION, computer_session, play_on_this_computer
+    from ...services.music import PLAY_ACTION, play_on_this_computer
+    from .device import computer_session
 
     front = build_front_end(args, log=log)
     # Music found by the planner opens in this computer's Spotify app.

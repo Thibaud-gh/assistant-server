@@ -62,6 +62,10 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(self.built, ["planner", "recogniser", "voice"])
         self.assertTrue(self.config.memory.is_dir())
 
+    def test_a_data_folder_given_as_text(self):
+        config = Config(str(self.config.data))
+        self.assertEqual(config.memory, self.config.data / "memory")
+
     def test_prepare_starts_the_planner_once(self):
         self.planner.started = False
         self.planner.start = mock.Mock(side_effect=lambda: setattr(self.planner, "started", True))

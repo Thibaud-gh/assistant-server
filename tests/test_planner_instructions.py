@@ -9,7 +9,15 @@ from assistant_server.planner.contract import INSTRUCTIONS_FILE
 class InstructionsTests(unittest.TestCase):
     def test_no_tool_skill_or_channel_a_default_install_lacks(self):
         text = INSTRUCTIONS_FILE.read_text()
-        for absent in ("clock_now", "timers.", "timer", "cooking", "music skill", "commentary", "final_answer"):
+        for absent in (
+            "clock_now",
+            "timers.",
+            "timer",
+            "cooking",
+            "music skill",
+            "commentary",
+            "final_answer",
+        ):
             self.assertNotIn(absent, text)
         self.assertIn("A live web\nsearch tool is available.", text)
 

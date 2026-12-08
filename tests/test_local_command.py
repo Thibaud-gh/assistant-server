@@ -9,6 +9,7 @@ from unittest import mock
 from assistant_server import __main__ as command
 from assistant_server.defaults import SetupError
 from assistant_server.devices.local import EventPrinter
+from assistant_server.services import music
 
 
 class LocalCommandTests(unittest.TestCase):
@@ -21,6 +22,9 @@ class LocalCommandTests(unittest.TestCase):
         assistant.return_value.prepare.assert_called_once_with()
         device.return_value.run.assert_called_once_with()
         self.assertIsInstance(device.call_args.kwargs.pop("on_event"), EventPrinter)
+        # Music found by the planner opens in this computer's Spotify app.
+        self.assertEqual(device.call_args.kwargs.pop("actions"), [music.PLAY_ACTION])
+        self.assertIs(device.call_args.kwargs.pop("perform"), music.play_on_this_computer)
         return device.call_args
 
     def test_on_speakers_there_is_no_echo_cancellation(self):

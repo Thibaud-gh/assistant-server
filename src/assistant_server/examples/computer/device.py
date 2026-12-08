@@ -10,8 +10,8 @@
 - the browser page is the `screen`, and shows the session's events (`ScreenView`).
 
 On this computer itself (`run.run_local`) the session also plays music: it declares
-music.play_uri (PLAY_ACTION) and opens what the planner found in the Spotify app
-(`play_on_this_computer`), so the Spotify search is offered once the Spotify connector is
+music.play_uri (services.music.PLAY_ACTION) and opens what the planner found in the Spotify
+app (`services.music.play_on_this_computer`), so the Spotify search is offered once the Spotify connector is
 connected in the Claude account (assistant_server.services, docs/services.md). A front end
 on another computer plays nothing here unless its session is given actions of its own.
 
@@ -21,33 +21,9 @@ a proxy for a front end on another computer. Every other keyword goes to the Dev
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 import threading
 
-from ...services.music import ACTIONS as MUSIC_ACTIONS, PLAY
 from ...session import DeviceSession
-
-# The music action this computer carries out.
-PLAY_ACTION = next(action for action in MUSIC_ACTIONS if action["name"] == PLAY)
-
-
-def play_on_this_computer(action, arguments, run=subprocess.run):
-    """music.play_uri: the system opens the spotify: uri, which the Spotify app (installed and
-    signed in) takes. Without the app nothing can open it, and the action fails."""
-    uri = arguments["uri"]
-    if sys.platform == "win32":
-        os.startfile(uri)
-        return "completed"
-    opener = "open" if sys.platform == "darwin" else "xdg-open"
-    done = run([opener, uri], capture_output=True, timeout=15)
-    if done.returncode != 0:
-        return {
-            "status": "error",
-            "error": "Nothing on this computer opens Spotify links: install the Spotify app",
-        }
-    return "completed"
 
 
 def computer_session(front, assistant, **options):

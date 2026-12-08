@@ -91,11 +91,12 @@ from assistant_server.services.music import ACTIONS
 session = DeviceSession(assistant, play=speaker.write, actions=ACTIONS, perform=my_player)
 ```
 
-- **The computer example** (`python -m assistant_server.examples.computer`) can play. It
-  declares `music.play_uri` and opens what was found in the **Spotify app**, through the
-  system's opener (`xdg-open` on Linux, `open` on macOS). Install the Spotify desktop app
-  and sign in to it. Without the app nothing opens Spotify links, and playing fails.
-- **`python -m assistant_server`** declares no actions, so it does not offer music.
+- **`python -m assistant_server`** and **the computer example**
+  (`python -m assistant_server.examples.computer`) can play. They declare `music.play_uri`
+  and open what was found in the **Spotify app**, through the system's opener (`xdg-open`
+  on Linux, `open` on macOS): `services.music.PLAY_ACTION` and `play_on_this_computer`.
+  Install the Spotify desktop app and sign in to it. Without the app nothing opens Spotify
+  links, and playing fails.
 
 **Check it.** `python -m assistant_server.services` shows `music  set up`. Music is then
 offered on devices that declare `music.play_uri`.
