@@ -112,7 +112,7 @@ class Router:
         dismissed, playing music paused). Otherwise a saved skill on screen is closed, and
         while a skill is being built nothing happens beyond the assistant falling silent
         (an empty list). Whatever it did, it does not go on listening afterwards, except
-        in the builder (`AssistantTurn.listen_after`).
+        in the builder (`Reply.listen_after`).
         """
         found = self.assistant.lone_stop_actions(text, state)
         if found is None:

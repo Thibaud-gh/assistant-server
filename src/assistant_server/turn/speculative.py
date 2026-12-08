@@ -731,7 +731,7 @@ class SpeculativeTurn(AssistantTurn):
             child.commit.set()
         if outcome == "unconfirmed":
             # The capture is closed and the turn committed: the plan's own error path
-            # says the failure notice (AssistantTurn.speak_failure), never silence.
+            # says the failure notice (Reply.speak_failure), never silence.
             raise TranscriptUnconfirmed(
                 "No transcript confirmation within %.1f s and the last hearing is not the planned words"
                 % limits.READY_CHECK_S

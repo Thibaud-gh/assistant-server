@@ -10,10 +10,10 @@ from ..planner.actions import CATALOG
 from ..planner.contract import Cancelled
 from ..progress_speech import ProgressSpeech
 from ..skills.routing import is_action as custom_action
-from . import limits
 from .record import TurnRecord
 from .commit import Commit
 from .planning import Planning
+from .reply import Reply
 from .text import transcript_key
 
 
@@ -324,6 +324,7 @@ class AssistantTurn:
         return state
 
     def run(self, text, error=False):
+        """Plan and answer `text`: Planning, Commit, Reply, then the turn's record of it."""
         self.request_text = text
         try:
             if error or not text.strip():
@@ -332,209 +333,116 @@ class AssistantTurn:
                 )
                 return
             answer = Planning(self).make(text)
-            plan_ready = answer.ready_at
             if not Commit(self).carry_out(answer):
                 return
-            plan, failed, held = answer.plan, answer.failed, answer.held
-            committed = answer.committed_at
-            self.record.working_sign(False)
-            # The fast route now speaks too: a brief confirmation, or the failure line.
-            if self.route in (self.assistant.planner_route, "fast"):
-                ack_wait = time.perf_counter()
-                if self.progress_voice:
-                    self.progress_voice.finish()
-                self.metrics["ack_drain_wait_ms"] = round((time.perf_counter() - ack_wait) * 1000, 2)
-                speech = (
-                    "I couldn't confirm that action on the device. Please check before trying again."
-                    if failed
-                    else plan["speech"]
-                )
-                # The notice that something went wrong is said plainly, not in the excited
-                # or sarcastic voice chosen for the reply it replaces.
-                style = None if failed else plan.get("voice")
-                # After the turn (spoken or silent) the device keeps listening for a
-                # moment: what is said then is a new request and needs no wake word.
-                self.listen_ms = 0 if failed else self.listen_after()
-                if speech:
-                    self.final_speech_started = True
-                    self.signal("reply", speech)
-                    voice = self.assistant.voice_label()
-                    started = time.perf_counter()
-                    self.signal("tts", "Preparing " + voice, state="active")
-                    self.metrics["plan_ready_to_tts_ms"] = round((started - plan_ready) * 1000, 2)
-                    self.metrics["commit_to_tts_ms"] = round((started - committed) * 1000, 2)
-                    synthesis = {"compute_ms": 0.0, "audio_ms": 0.0}
-
-                    def synthesized(stats):
-                        with self.lock:
-                            synthesis["compute_ms"] += stats["compute_ms"]
-                            synthesis["audio_ms"] += stats["audio_ms"]
-
-                    def chunks():
-                        first = True
-                        options = {"on_chunk": synthesized, **self.tts_options()}
-                        spoken = speech
-                        if getattr(self.assistant.tts, "styles", False):
-                            if style:
-                                options["style"] = style
-                        else:
-                            # A voice that cannot laugh or sigh would read the words out.
-                            spoken = self.assistant.unstyled(speech)
-                        for audio in self.assistant.tts.chunks(spoken, self.cancelled, **options):
-                            if first:
-                                first = False
-                                self.metrics["tts_first_audio_ms"] = round(
-                                    (time.perf_counter() - started) * 1000, 2
-                                )
-                                if self.audio_end:
-                                    self.metrics["first_audio_after_eof_ms"] = round(
-                                        (time.perf_counter() - self.audio_end) * 1000, 2
-                                    )
-                                self.mark(
-                                    "tts.first_audio",
-                                    took_ms=self.metrics["tts_first_audio_ms"],
-                                    observed={"text": speech, "voice": style},
-                                )
-                                self.signal(
-                                    "tts", voice + " speaking", duration_ms=self.metrics["tts_first_audio_ms"]
-                                )
-                            yield audio
-
-                    follow_up = bool(plan.get("follow_up", False)) and not failed
-                    listen = {"listen_ms": self.listen_ms} if self.listen_ms else {}
-                    self.mark("tts.request", words=len(speech.split()), voice=style)
-                    if follow_up and self.listen_ms <= limits.FOLLOW_UP_MS:
-                        # A question: the device opens an ordinary capture for the answer.
-                        self.listen_ms = 0
-                        self.session.stream_speech(chunks(), self.owner, self.cancelled, follow_up=True)
-                    elif self.early and getattr(self.session, "progress_speech", False):
-                        # Not the last word of the turn: the device keeps listening
-                        # for a continuation until the request has settled.
-                        self.session.stream_speech(chunks(), self.owner, self.cancelled, intermediate=True)
-                    else:
-                        self.session.stream_speech(chunks(), self.owner, self.cancelled, **listen)
-                        self.speech_over.set()
-                    self.mark("speech.end")
-                    self.metrics.update(
-                        tts_compute_ms=round(synthesis["compute_ms"], 2),
-                        speech_audio_ms=round(synthesis["audio_ms"], 2),
-                    )
-                    self.signal("tts", "Speech generated", duration_ms=self.metrics["tts_compute_ms"])
-            if not failed and any(a["action"] in ("skill.save", "picture.save") for a in plan["actions"]):
-                self.close_saved_skill(plan.get("speech", ""))
-            if self.early:
-                if self.cancelled.is_set():
-                    raise Cancelled()
-                if not getattr(self.session, "progress_speech", False):
-                    self.speech_over.set()
-                self.wait_settled()
-                if held:
-                    held["thread"].join(15)
-                    if held.get("cancelled"):
-                        raise Cancelled()
-                    if not held["ok"]:
-                        failed = True
-                        self.speak_line(
-                            "I couldn't confirm that action on the device. Please check before trying again."
-                        )
-            if self.audio_end:
-                self.metrics["pipeline_after_eof_ms"] = round(
-                    (time.perf_counter() - self.audio_end) * 1000, 2
-                )
-            summary_planner = self.assistant.planner_label(
-                self.metrics.get("planner", ""), summary=True
-            ) or self.metrics.get("fallback_label", self.assistant.label)
-            summary = (
-                "Action unavailable"
-                if failed
-                else (
-                    "Fast route · "
-                    + str(round(self.metrics.get("pipeline_after_eof_ms", 0)))
-                    + " ms after speech"
-                    if self.route == "fast"
-                    else summary_planner
-                    + " · first speech +"
-                    + str(
-                        round(
-                            self.metrics.get(
-                                "first_audio_after_eof_ms", self.metrics.get("pipeline_after_eof_ms", 0)
-                            )
-                        )
-                    )
-                    + " ms"
-                )
-            )
-            self.signal(
-                "done",
-                summary,
-                state="error" if failed else "complete",
-                route=self.route,
-                metrics=self.metrics,
-            )
-            if not self.cancelled.is_set():
-                entry, kept = self.record.remember(text, plan, failed)
-                if kept and not failed:
-                    # The planner's next request forks from the session that made this
-                    # answer, when it is the one used (ClaudeCLIPlanner.committed). Not
-                    # when its actions failed: the failure notice was said instead.
-                    self.assistant.planner_hook(
-                        "committed",
-                        session=self.metrics.get("claude_session"),
-                        at=entry["at"],
-                        speech=plan["speech"],
-                    )
-                self.record.save_history()
-                self.review_outcome("failed" if failed else "completed")
+            Reply(self).speak(answer)
+            self._finish(answer)
         except Cancelled:
             pass
         except Exception as error:
-            detail = str(error)[:300]
-            self.assistant.log(
-                "assistant.error", session=self.owner, error=type(error).__name__, detail=detail
-            )
-            if self.recording:
-                self.recording.pipeline_event(
-                    {"stage": "exception", "error_type": type(error).__name__, "detail": str(error)[:800]}
-                )
-            self.mark("error", error=type(error).__name__)
-            self.signal("error", "Assistant unavailable · try again", state="error")
-            if self.commit is not None and not self.commit.is_set() and self.on_ready:
-                # A failed plan still ends the turn: close the capture so the
-                # apology can be spoken instead of waiting silently for a commit.
-                try:
-                    self.on_ready(self)
-                except Cancelled:
-                    pass
-                except Exception as nested:
-                    self.assistant.log(
-                        "assistant.failure_commit_error", session=self.owner, error=type(nested).__name__
-                    )
-            self.speak_failure()
-            rejected = getattr(error, "rejected_plan", None)
-            self.review_outcome(
-                "failed",
-                error=type(error).__name__,
-                error_detail=detail,
-                **({"rejected_plan": rejected} if rejected is not None else {}),
-            )
+            self._fail(error)
         finally:
-            if self.progress_voice:
-                self.progress_voice.finish()
-            self.settled.set()
-            self.finished.set()
-            ended = not self.cancelled.is_set() and (self.commit is None or self.commit.is_set())
-            if ended:
-                self.mark("done", route=self.route, listen_ms=self.listen_ms or None)
-                done = {"session": self.owner}
-                if self.listen_ms:
-                    # An answer given at once ends here, not at its last audio frame.
-                    self.session.offer_listening(self.owner, self.listen_ms)
-                    done["listen_ms"] = self.listen_ms
-                try:
-                    self.session.event("assistant.done", done, owner=self.owner)
-                except OSError:
-                    pass
-                self.record.turn_over()
+            self._end()
+
+    def _finish(self, answer):
+        """The answer has been said: the summary line, the history entry and the outcome."""
+        plan, failed = answer.plan, answer.failed
+        if self.audio_end:
+            self.metrics["pipeline_after_eof_ms"] = round((time.perf_counter() - self.audio_end) * 1000, 2)
+        summary_planner = self.assistant.planner_label(
+            self.metrics.get("planner", ""), summary=True
+        ) or self.metrics.get("fallback_label", self.assistant.label)
+        summary = (
+            "Action unavailable"
+            if failed
+            else (
+                "Fast route · "
+                + str(round(self.metrics.get("pipeline_after_eof_ms", 0)))
+                + " ms after speech"
+                if self.route == "fast"
+                else summary_planner
+                + " · first speech +"
+                + str(
+                    round(
+                        self.metrics.get(
+                            "first_audio_after_eof_ms", self.metrics.get("pipeline_after_eof_ms", 0)
+                        )
+                    )
+                )
+                + " ms"
+            )
+        )
+        self.signal(
+            "done",
+            summary,
+            state="error" if failed else "complete",
+            route=self.route,
+            metrics=self.metrics,
+        )
+        if not self.cancelled.is_set():
+            entry, kept = self.record.remember(answer.text, plan, failed)
+            if kept and not failed:
+                # The planner's next request forks from the session that made this
+                # answer, when it is the one used (ClaudeCLIPlanner.committed). Not
+                # when its actions failed: the failure notice was said instead.
+                self.assistant.planner_hook(
+                    "committed",
+                    session=self.metrics.get("claude_session"),
+                    at=entry["at"],
+                    speech=plan["speech"],
+                )
+            self.record.save_history()
+            self.review_outcome("failed" if failed else "completed")
+
+    def _fail(self, error):
+        """The turn failed: logged, and the failure notice said once it is committed."""
+        detail = str(error)[:300]
+        self.assistant.log("assistant.error", session=self.owner, error=type(error).__name__, detail=detail)
+        if self.recording:
+            self.recording.pipeline_event(
+                {"stage": "exception", "error_type": type(error).__name__, "detail": str(error)[:800]}
+            )
+        self.mark("error", error=type(error).__name__)
+        self.signal("error", "Assistant unavailable · try again", state="error")
+        if self.commit is not None and not self.commit.is_set() and self.on_ready:
+            # A failed plan still ends the turn: close the capture so the
+            # apology can be spoken instead of waiting silently for a commit.
+            try:
+                self.on_ready(self)
+            except Cancelled:
+                pass
+            except Exception as nested:
+                self.assistant.log(
+                    "assistant.failure_commit_error", session=self.owner, error=type(nested).__name__
+                )
+        Reply(self).speak_failure()
+        rejected = getattr(error, "rejected_plan", None)
+        self.review_outcome(
+            "failed",
+            error=type(error).__name__,
+            error_detail=detail,
+            **({"rejected_plan": rejected} if rejected is not None else {}),
+        )
+
+    def _end(self):
+        """Whatever happened: the turn is finished, and a committed one tells the device."""
+        if self.progress_voice:
+            self.progress_voice.finish()
+        self.settled.set()
+        self.finished.set()
+        ended = not self.cancelled.is_set() and (self.commit is None or self.commit.is_set())
+        if ended:
+            self.mark("done", route=self.route, listen_ms=self.listen_ms or None)
+            done = {"session": self.owner}
+            if self.listen_ms:
+                # An answer given at once ends here, not at its last audio frame.
+                self.session.offer_listening(self.owner, self.listen_ms)
+                done["listen_ms"] = self.listen_ms
+            try:
+                self.session.event("assistant.done", done, owner=self.owner)
+            except OSError:
+                pass
+            self.record.turn_over()
 
     def wait_settled(self):
         """Block until an early answer's request can no longer continue.
@@ -561,32 +469,6 @@ class AssistantTurn:
             self.settled.set()
         self.mark("settled", confirmed=self.confirmed.is_set())
 
-    def close_saved_skill(self, speech):
-        """Saving ends the building: once the summary has been spoken the screen goes.
-        Interrupted, it stays for the request that interrupted."""
-        if self.cancelled.is_set():
-            return
-        store = self.assistant.custom_skills
-        screen = store.close_saved()
-        if screen is None:
-            return
-        # "The chart is saved" -> a following "open it" means that skill.
-        store.note_reply(speech)
-        publish = getattr(self.session, "skill_update", None)
-        if publish:
-            publish(screen, self.owner)
-        self.mark("skill.closed", reason="saved")
-
-    def listen_after(self):
-        """Milliseconds the device keeps listening once this reply has been spoken."""
-        if not getattr(self.session, "listens_after_reply", False):
-            return 0
-        if self.assistant.custom_skills.conversing():
-            return limits.BUILDER_QUIET_MS
-        # After "stop" the assistant is quiet and deaf until the wake word: what is said
-        # next in the room is not for it.
-        return 0 if getattr(self, "stopping", False) else limits.FOLLOW_UP_MS
-
     def wait_barge(self):
         """A request heard over a paused reply is committed only once the barge-in judge
         has said it was meant for the assistant; "ignore" drops it."""
@@ -596,16 +478,6 @@ class AssistantTurn:
         self.mark("barge.awaited")
         if barge.wait(self.cancelled) != "continue":
             raise Cancelled()
-
-    def tts_options(self):
-        """What every request to the voice carries: the turn, for a voice that needs it."""
-        return {"owner": self.owner} if getattr(self.assistant.tts, "needs_owner", False) else {}
-
-    def speak_line(self, text):
-        self.signal("reply", text, state="error")
-        self.session.stream_speech(
-            self.assistant.tts.chunks(text, self.cancelled, **self.tts_options()), self.owner, self.cancelled
-        )
 
     def cancel(self, reason="cancelled"):
         # A request that continues in the next turn is one sentence there, not an
@@ -649,41 +521,6 @@ class AssistantTurn:
         )
         if self.root is None:
             self.record.turn_over()
-
-    FAILURE_REPLY = "Sorry, something went wrong with that one. Please try again."
-
-    def speak_failure(self):
-        """A committed turn must never end in silence. Speculative attempts wait
-        for their commit (as normal replies do); a cancelled one stays quiet."""
-        if self.final_speech_started:
-            return False
-        if self.commit is not None:
-            while not self.commit.wait(0.05):
-                if self.cancelled.is_set():
-                    return False
-        if self.cancelled.is_set():
-            return False
-        if self.progress_voice:
-            self.progress_voice.finish()
-        self.record.working_sign(False)
-        self.planned_speech = self.FAILURE_REPLY
-        try:
-            self.signal("reply", self.FAILURE_REPLY, state="error")
-            self.session.stream_speech(
-                self.assistant.tts.chunks(self.FAILURE_REPLY, self.cancelled, **self.tts_options()),
-                self.owner,
-                self.cancelled,
-            )
-            self.final_speech_started = True
-            return True
-        except Exception as error:
-            self.assistant.log(
-                "assistant.failure_reply_error",
-                session=self.owner,
-                error=type(error).__name__,
-                detail=str(error)[:200],
-            )
-            return False
 
     def review_outcome(self, status, **extra):
         if self.commit is not None and not self.commit.is_set():
