@@ -381,8 +381,9 @@ class ClaudeCLIPlanner(CloudLimit):
         return services.ready(self.config, self.connectors, self.local_services)
 
     def connector_names(self):
-        """The account's connectors this planner uses (for the log)."""
-        used = {s.connector for s in services.services() if s.name in self.services_ready()}
+        """The account's connectors this planner uses (for the log, and the wait for them)."""
+        ready, actions = self.services_ready(), CATALOG.everything()
+        used = {s.connector for s in services.services() if s.name in ready and services.offered(s, actions)}
         return [name for name in self.connectors if name in used]
 
     def _connector_flags(self, variant=None):

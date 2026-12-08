@@ -167,6 +167,8 @@ class PlannerTests(ServicesTestCase):
         self.assertIn("mcp__services", allowed)
         self.assertIn("--mcp-config", command)
         self.assertEqual(planner.connector_names(), ["Agenda"])
+        # Records is connected, but no device here plays: its connector is not in use.
+        self.assertEqual(self.planner(["Agenda", "Records"]).connector_names(), ["Agenda"])
 
     def test_a_device_that_declares_the_action_brings_its_service_in(self):
         before = list(CATALOG.sets)
