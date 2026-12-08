@@ -94,8 +94,9 @@ TOOL_SERVER = "services"
 def services():
     """Every service, in the order the prompt and the services command list them."""
     from .calendar import CALENDAR
+    from .travel import TRAVEL
 
-    return (CALENDAR,)
+    return (CALENDAR, TRAVEL)
 
 
 def named(name):
