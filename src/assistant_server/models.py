@@ -5,8 +5,9 @@ revision, into the data folder (assistant_server.config), and every file is chec
 against its pinned size and SHA-256:
 
     python -m assistant_server.models status            # what is there (--verify: hash it)
-    python -m assistant_server.models download          # every model
+    python -m assistant_server.models download          # the models the defaults use
     python -m assistant_server.models download --only voice
+    python -m assistant_server.models download --only expressive-voice
 
 Each model's licence is between you and its publisher: the command prints it with the
 source before downloading.
@@ -76,6 +77,7 @@ QWEN = ("Qwen/Qwen3-ASR-1.7B-hf", "bcd2b5b7f32b480ab5790554cfa8347f246a14f3")
 NEMOTRON = ("nvidia/nemotron-speech-streaming-en-0.6b", "ebe59e5a817142986528bbbee5dba8db7b38ed50")
 STREAMING_TURN = ("strangelab/streaming-turn-detection-onnx", "8c4e53f0c70da7d9127b2180e3ac30bde5e9b7c5")
 VOICE = ("kyutai/pocket-tts-without-voice-cloning", "a7056f505a4a8ca72d8b5fb1440071d6f1a35739")
+EXPRESSIVE_VOICE = ("BreezeBlue/Breeze-TTS-2", "3e28c5151381a722f1d8661b4118c298caa77aa4")
 
 MODELS = {
     "qwen": Model(
@@ -265,7 +267,90 @@ MODELS = {
             ],
         ),
     ),
+    "expressive-voice": Model(
+        "expressive-voice",
+        "expressive voice (GPU): Breeze TTS 2, styles and vocal events, the voice 'Young Velvet'",
+        "tts_models",
+        "breeze-tts-2",
+        "BreezeBlue Research and Non-Commercial License: the weights, and the audio they make, for "
+        "research and non-commercial use only (its LICENSE comes with them)",
+        "https://huggingface.co/" + EXPRESSIVE_VOICE[0],
+        huggingface(
+            *EXPRESSIVE_VOICE,
+            [
+                ("LICENSE", 18719, "f158b88cd51473925e1ce8c39f4c7c9e419304ad71371896c4ff18fa1351dca2"),
+                ("README.md", 9818, "0d15450e77dae7a606ce692d904d25e508111187ec95f14901d7d848e8ad5a19"),
+                ("config.json", 10161, "57849eb756ca1602efe89afcc5c70379dd127f8deeb9f655204d4340190ea929"),
+                (
+                    "generation_config.json",
+                    251,
+                    "2ef3f2c0ab8d9ad241059138a795433c5410fd9954efb9625674ecd2a9529434",
+                ),
+                (
+                    "model.safetensors.index.json",
+                    109004,
+                    "19977e3d96bb502ed3165b48adff094f6bd71ec3d349940d1a3ba6a0060bd5e3",
+                ),
+                (
+                    "model-00001-of-00002.safetensors",
+                    4961989890,
+                    "abf813781256e10cbe81f2dbb415f897556225d4dfa0282d67aa8ea164e114a9",
+                ),
+                (
+                    "model-00002-of-00002.safetensors",
+                    2004567152,
+                    "36aa73b1a11361e1774db90d9c63c63303b294c022de112aa51904d940edcef1",
+                ),
+                (
+                    "special_tokens_map.json",
+                    886,
+                    "194f265bb588d142a16f27d9576104eb3dab3d7ba9961541d2d6e3d5e77e6470",
+                ),
+                (
+                    "tokenizer.json",
+                    33386945,
+                    "d3ec9ac3eb2392389b9f5112e85d8b43316494addb587ba7b7a9d61eac23af96",
+                ),
+                (
+                    "tokenizer_config.json",
+                    1157960,
+                    "2c084fd6725c2284e8aa6da095a8d036d48fe79665595bfcd50371821b620e44",
+                ),
+                (
+                    "audio_tokenizer/config.json",
+                    2336,
+                    "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167",
+                ),
+                (
+                    "audio_tokenizer/configuration.json",
+                    76,
+                    "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd",
+                ),
+                (
+                    "audio_tokenizer/model.safetensors",
+                    682293092,
+                    "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+                ),
+                (
+                    "audio_tokenizer/preprocessor_config.json",
+                    234,
+                    "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb",
+                ),
+            ],
+        ),
+        repository=EXPRESSIVE_VOICE[0],
+        revision=EXPRESSIVE_VOICE[1],
+    ),
 }
+
+
+# Downloaded only when named (`download --only`): the defaults do not use them.
+OPTIONAL = {"expressive-voice"}
+
+
+def default_models():
+    """What `download` fetches when no model is named: the models the defaults use."""
+    return [name for name in MODELS if name not in OPTIONAL]
 
 
 class MissingModel(FileNotFoundError):
@@ -467,7 +552,12 @@ def main(argv=None):
     status = commands.add_parser("status", help="what is downloaded")
     status.add_argument("--verify", action="store_true", help="also check every file's SHA-256")
     fetch_parser = commands.add_parser("download", help="fetch models from their publishers")
-    fetch_parser.add_argument("--only", nargs="+", choices=sorted(MODELS), help="these models only")
+    fetch_parser.add_argument(
+        "--only",
+        nargs="+",
+        choices=sorted(MODELS),
+        help="these models only (default: all but %s)" % ", ".join(sorted(OPTIONAL)),
+    )
     commands.add_parser("list", help="every model, its licence and source")
     args = parser.parse_args(argv)
     config = current()
@@ -481,14 +571,16 @@ def main(argv=None):
         missing = []
         for model in MODELS.values():
             found = state(model.name, config, args.verify)
-            if found != "ok":
+            if found != "ok" and model.name not in OPTIONAL:
                 missing.append(model.name)
+            elif found == "missing":
+                found = "optional"
             print("%-15s %-11s %-22s %s" % (model.name, found, place(model, config), model.what))
         print(ten_vad_line().split("\n")[0])
         if missing:
             print("to download: python -m assistant_server.models download")
         return 1 if missing else 0
-    names = args.only or list(MODELS)
+    names = args.only or default_models()
     need = sum(MODELS[name].size for name in names if not installed(name, config))
     free = shutil.disk_usage(config.data if config.data.exists() else Path.cwd()).free
     if need and free < need + 512 * 1024**2:

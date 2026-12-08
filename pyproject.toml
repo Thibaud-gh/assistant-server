@@ -11,8 +11,9 @@ license = { file = "LICENSE" }
 requires-python = ">=3.10"
 # One install has everything the assistant uses: the recogniser on the GPU, the CPU models
 # of its end of speech (speech detector, end of turn, speaker), the CPU voice, and this
-# computer's microphone and speakers. torchaudio 2.11.0 is the release built for torch 2.11
-# (2.11.1 is not, and torchaudio breaks with a newer torch), hence the pins.
+# computer's microphone and speakers, and the expressive voice on the GPU (bitsandbytes
+# quantizes it, librosa reads its reference clip). torchaudio 2.11.0 is the release built
+# for torch 2.11 (2.11.1 is not, and torchaudio breaks with a newer torch), hence the pins.
 dependencies = [
     "numpy",
     "scipy",
@@ -21,6 +22,8 @@ dependencies = [
     "torchaudio==2.11.0",
     "transformers>=5",
     "accelerate",
+    "bitsandbytes",
+    "librosa",
     "onnxruntime",
     "ten-vad",
     "pocket-tts>=4,<5",
@@ -46,6 +49,7 @@ assistant_server = [
     "examples/computer/screen.html",
     "examples/computer/README.md",
     "tts/breeze/third_party/LICENSE-APACHE-2.0",
+    "tts/breeze/voices/*/*",
 ]
 
 [tool.black]
