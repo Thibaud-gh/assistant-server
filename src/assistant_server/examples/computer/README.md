@@ -90,10 +90,11 @@ front.start()
   speaker-to-microphone delay estimated from the audio.
 - **`audio`**: sounddevice microphone and speaker opened at their own rate, the playback
   buffer, and a WAV-file microphone and a null speaker for tests.
-- **music**: the session declares `music.play_uri` (`assistant_server.services.music`) and
-  carries it out by opening the `spotify:` uri with the system's opener (`xdg-open`, `open`),
-  which hands it to the Spotify app (`device.play_on_this_computer`). Pass your own `actions=`
-  and `perform=` to `computer_session` to replace it.
+- **music**: run on this computer (`run.run_local`), the session declares `music.play_uri`
+  (`assistant_server.services.music`) and carries it out by opening the `spotify:` uri with
+  the system's opener (`xdg-open`, `open`), which hands it to the Spotify app
+  (`device.play_on_this_computer`). `computer_session` alone declares no actions: give it
+  `actions=[PLAY_ACTION], perform=play_on_this_computer` (or your own) in your program.
 - **`screen`**: the web page (`screen.html`), served on 127.0.0.1 only; every request
   carries a token made for the run.
 

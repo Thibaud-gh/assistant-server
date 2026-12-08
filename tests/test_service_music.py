@@ -111,7 +111,9 @@ class ComputerPlayTests(unittest.TestCase):
         self.assertEqual(failed["status"], "error")
         self.assertIn("Spotify app", failed["error"])
 
-    def test_the_computer_device_declares_the_play_action_unless_given_its_own(self):
+    def test_the_computer_example_plays_on_this_computer_and_a_bare_session_declares_nothing(self):
+        from assistant_server.examples.computer import run
+
         given = {}
 
         def Session(assistant, **options):
@@ -122,11 +124,15 @@ class ComputerPlayTests(unittest.TestCase):
         front = mock.Mock(echo_cancelling=False, barge_in_ready=False, has_screen=False)
         with mock.patch.object(device, "DeviceSession", Session):
             device.computer_session(front, mock.Mock(primary_asr=None))
-            self.assertEqual([a["name"] for a in given["actions"]], ["music.play_uri"])
-            self.assertIs(given["perform"], device.play_on_this_computer)
-            own = [{"name": "lamp.on", "description": "Lamp on."}]
-            device.computer_session(front, mock.Mock(primary_asr=None), actions=own, perform=print)
-            self.assertEqual(given["actions"], own)
+            self.assertNotIn("actions", given, "a front end elsewhere (a proxy) plays nothing here")
+            with (
+                mock.patch.object(run, "build_front_end", return_value=front),
+                mock.patch.object(run, "open_screen"),
+                mock.patch.object(run, "wait_for_quit"),
+            ):
+                run.run_local(mock.Mock(primary_asr=None), mock.Mock(), log=lambda *a: None)
+        self.assertEqual([a["name"] for a in given["actions"]], ["music.play_uri"])
+        self.assertIs(given["perform"], device.play_on_this_computer)
 
 
 if __name__ == "__main__":

@@ -7,11 +7,13 @@
 - the wake word, a key or the page's Talk button start a turn (`front.on_trigger`);
 - the echo canceller sets `echo_cancelled` once it is a strong one and has settled on the
   room (`front.on_echo`), so talking over a reply works from then on;
-- the browser page is the `screen`, and shows the session's events (`ScreenView`);
-- music: it declares music.play_uri and opens what the planner found in the Spotify app
-  (`play_on_this_computer`), so the Spotify search is offered once the Spotify connector is
-  connected in the Claude account (assistant_server.services, docs/services.md). Give your
-  own `actions=` and `perform=` to replace it.
+- the browser page is the `screen`, and shows the session's events (`ScreenView`).
+
+On this computer itself (`run.run_local`) the session also plays music: it declares
+music.play_uri (PLAY_ACTION) and opens what the planner found in the Spotify app
+(`play_on_this_computer`), so the Spotify search is offered once the Spotify connector is
+connected in the Claude account (assistant_server.services, docs/services.md). A front end
+on another computer plays nothing here unless its session is given actions of its own.
 
 `front` is a DeviceFrontEnd (frontend.py) or anything with its calls and callbacks, such as
 a proxy for a front end on another computer. Every other keyword goes to the DeviceSession.
@@ -53,8 +55,6 @@ def computer_session(front, assistant, **options):
     view = ScreenView(front, primary=getattr(assistant, "primary_asr", None))
     player = Player(front)
     extra = options.pop("on_event", None)
-    if "actions" not in options and "perform" not in options:
-        options.update(actions=[PLAY_ACTION], perform=play_on_this_computer)
 
     def on_event(event):
         view.event(event)
