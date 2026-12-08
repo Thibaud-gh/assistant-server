@@ -30,9 +30,10 @@ Claude through the `claude` command, signed in with your own account (no API key
   says when it saves or forgets one;
 - it builds new skills by voice: a small interactive page on the device's screen, saved and
   opened again by name, and pictures kept in a gallery;
-- it can search the web, and it uses what your device declares it can do (music playback or
-  timers, say): the device carries those actions out. Nothing else is connected by default:
-  the default planner switches off the connectors of your Claude account.
+- it can search the web, read your calendar and find music through the connectors of your
+  Claude account, and it uses what your device declares it can do (playing music or timers,
+  say): the device carries those actions out. Travel times need a key of your own
+  ([`docs/services.md`](docs/services.md)).
 
 ## Requirements
 
@@ -68,6 +69,12 @@ The computer example's wake word and echo canceller are the one optional install
 
    The planner runs it headless, in a folder of its own outside your projects. Its use
    follows your account's terms.
+
+   The calendar and Spotify come through your Claude account's own connectors: to use
+   them, make sure Google Calendar and Spotify are connected in your Claude account
+   (Settings, Connectors); there is nothing else to install. Travel times (Google Maps)
+   need a key: see [`docs/services.md`](docs/services.md), which also gives the details and
+   limits of all three (the calendar is read-only, and playing music is the device's job).
 
 2. **Download the models.** No model is part of this package. One command fetches each
    from its publisher, at a pinned revision, checks every file's size and SHA-256, and
