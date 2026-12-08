@@ -53,9 +53,6 @@ class Assistant:
     def rule_voice(self, state):
         return self.voice
 
-    def own_echo(self, text):
-        return None
-
 
 class Turn:
     def __init__(self, assistant=None, carry=None, alternatives=()):
@@ -73,9 +70,6 @@ class Turn:
 
     def mark(self, event, observed=None, **values):
         self.marks.append(event)
-
-    def own_echo(self, text):
-        return None
 
 
 def routed(decision=None, stop=None, lane=None, custom=False):

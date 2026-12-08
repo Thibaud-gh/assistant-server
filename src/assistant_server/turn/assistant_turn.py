@@ -6,19 +6,15 @@ import threading
 import time
 import uuid
 
-from ..memory.lists import MemoryFull
 from ..planner.actions import CATALOG
 from ..planner.contract import Cancelled
 from ..progress_speech import ProgressSpeech
-from ..skills.routing import building_request, is_action as custom_action
+from ..skills.routing import is_action as custom_action
 from . import limits
 from .record import TurnRecord
+from .commit import Commit
 from .planning import Planning
-from .text import echo_of, transcript_key
-
-# Below this likeness the voice is not the assistant's: measured, the users' follow-ups
-# and interruptions scored at most 0.21 against its voice, its own echo 0.23 to 0.46.
-OWN_VOICE = 0.22
+from .text import transcript_key
 
 
 class AssistantTurn:
@@ -336,165 +332,11 @@ class AssistantTurn:
                 )
                 return
             answer = Planning(self).make(text)
-            plan, state, custom, rule_answer = answer.plan, answer.state, answer.custom, answer.rule_answer
-            failed = False
             plan_ready = answer.ready_at
-            if (
-                rule_answer
-                and self.on_early
-                and self.commit is not None
-                and not self.commit.is_set()
-                and not self.asr_alternatives
-            ):
-                self.on_early(self)
-            elif self.on_ready:
-                self.on_ready(self)
-            if self.commit is not None:
-                if not self.commit.is_set():
-                    self.signal("commit", "Answer ready · waiting for speech to finish", state="active")
-                while not self.commit.wait(0.05):
-                    if self.cancelled.is_set():
-                        raise Cancelled()
-                if self.cancelled.is_set():
-                    raise Cancelled()
-                self.wait_barge()
-                self.signal(
-                    "commit",
-                    (
-                        "Answering now · still listening for more"
-                        if self.early
-                        else (
-                            "Answer ready · responding now"
-                            if self.metrics.get("ready_response")
-                            else "Speech finished · applying reply"
-                        )
-                    ),
-                    # The device shows "still listening" until the request settles.
-                    **({"listening_for_more": True} if self.early else {}),
-                )
-            committed = time.perf_counter()
-            self.mark("commit", early=self.early)
-            if self.cancelled.is_set():
-                raise Cancelled()
-            if self.cross_talk():
-                # Said without the wake word, and two people talking to each other:
-                # not a request. Nothing is done or said and listening ends (such talk
-                # is not supported, so it is left alone).
-                self.mark("cross_talk.ignored")
-                self.signal("done", "Two people talking · ignored", route=self.route, metrics=self.metrics)
-                # The device may show a moment that it heard, but took it as people talking.
-                show = getattr(self.session, "show_ignored", None)
-                if callable(show):
-                    show(self.owner, "cross_talk")
-                self.review_outcome("interrupted", ignored="cross_talk")
+            if not Commit(self).carry_out(answer):
                 return
-            echo = self.own_echo(self.request_text)
-            if echo and not echo[1]:
-                # The finished reply came back in the window after it: not a request;
-                # nothing is done or said.
-                self.mark("echo.ignored", heard=self.request_text[:80], repeated=False)
-                self.signal("done", "Own voice · ignored", route=self.route, metrics=self.metrics)
-                self.review_outcome("interrupted", ignored="own_echo")
-                return
-            if echo:
-                # Heard over the reply, and only the reply's own words: the assistant's own
-                # voice came back through the microphone and cut it off (a "Your next." once
-                # skipped a song). Nothing is done; the reply is said again, and what the
-                # integration wants carried out again is (Assistant.redo_after_echo).
-                redo = [{"action": a["action"], "arguments": a["arguments"]} for a in echo[2]]
-                self.mark(
-                    "echo.ignored",
-                    heard=self.request_text[:80],
-                    repeated=True,
-                    redone=[a["action"] for a in redo],
-                )
-                self.metrics["planner"] = "echo.repeat"
-                plan = {**plan, "speech": echo[0], "actions": redo, "memory_updates": []}
-                # Said again as it was planned: in full, same voice, same follow-up.
-                with self.assistant.history_lock:
-                    before = [r for r in self.assistant.said if r["owner"] != self.owner]
-                if before and before[-1]["speech"].startswith(echo[0].rstrip(".… ")[:300]):
-                    plan["speech"] = before[-1]["speech"]
-                    plan["follow_up"] = before[-1]["follow_up"]
-                    plan.pop("voice", None)
-                    if before[-1]["voice"]:
-                        plan["voice"] = before[-1]["voice"]
-                self.planned_speech = plan["speech"]
-            self.assistant.on_commit(self, plan)
-            self.metrics["plan_ready_to_commit_ms"] = round((committed - plan_ready) * 1000, 2)
-            # With an early answer, actions that create something wait until the
-            # request has settled; they run beside the spoken confirmation.
-            held = None
-            if self.early and any(
-                a["action"] not in self.assistant.immediate_actions for a in plan["actions"]
-            ):
-                held = {"ok": True}
-
-                def later():
-                    try:
-                        self.wait_settled()
-                        held["ok"] = self.apply_actions(plan["actions"])
-                    except Cancelled:
-                        held["cancelled"] = True
-                    except Exception as error:
-                        held["ok"] = False
-                        held["error"] = type(error).__name__
-
-                held["thread"] = threading.Thread(target=later, name="assistant-held-actions", daemon=True)
-                held["thread"].start()
-            else:
-                failed = not self.apply_actions(plan["actions"])
-            if not custom and not failed:
-                # "Your chart is saved" -> the next "open" / "yes" means that skill.
-                self.assistant.custom_skills.note_reply(plan.get("speech", ""))
-            if custom and not failed:
-                # A question keeps the next reply in the lane even before a draft
-                # exists; an open or building skill is engaged by its own state.
-                # Leaving the builder for another request ends it: what is said next
-                # is not about a skill.
-                left = any(a["action"] == "skill.close" for a in plan["actions"])
-                self.assistant.custom_skills.note_turn(
-                    not left
-                    and (bool(plan.get("follow_up")) or plan.get("speech", "").rstrip().endswith("?")),
-                    building=building_request(text, state),
-                )
-            if not failed and plan.get("memory_updates"):
-                if self.cancelled.is_set():
-                    raise Cancelled()
-                if not self.assistant.memory:
-                    raise RuntimeError("Preference storage unavailable")
-                try:
-                    people = self.people()
-                    if people:
-                        self.assistant.memory.apply(plan["memory_updates"], people=people)
-                    else:
-                        self.assistant.memory.apply(plan["memory_updates"])
-                except MemoryFull as full:
-                    # The reply says "saving ...": it must not be spoken.
-                    plan = {
-                        **plan,
-                        "speech": "I couldn't save that: my list of "
-                        + ("memories" if full.kind == "memory" else "preferences")
-                        + " is full. Ask me to forget one first.",
-                    }
-                    plan.pop("voice", None)
-                    self.mark("memory.full", kind=full.kind)
-                else:
-                    changes = list(getattr(self.assistant.memory, "last_changes", []))
-                    # What this turn saved, changed or removed, for the history entry.
-                    self.memory_changes = [{k: c[k] for k in ("change", "kind", "key")} for c in changes]
-                    self.assistant.forgotten(changes)
-                    self.mark(
-                        "memory.saved",
-                        changes=[c["change"] + ":" + c["kind"] + ":" + c["key"] for c in changes],
-                        # Set when the voice of quick answers changed ("normal": back to usual).
-                        quick_voice=getattr(self.assistant.memory, "last_quick_voice", None),
-                    )
-                    self.signal("memory", "Memory saved")
-                    # The device names exactly what was stored, whatever the reply says.
-                    notify = getattr(self.session, "memory_changed", None)
-                    if callable(notify) and changes:
-                        notify(changes, self.owner)
+            plan, failed, held = answer.plan, answer.failed, answer.held
+            committed = answer.committed_at
             self.record.working_sign(False)
             # The fast route now speaks too: a brief confirmation, or the failure line.
             if self.route in (self.assistant.planner_route, "fast"):
@@ -694,24 +536,6 @@ class AssistantTurn:
                     pass
                 self.record.turn_over()
 
-    def apply_actions(self, actions):
-        """Carry the plan's actions out in order. False when the device did not confirm one."""
-        started = time.perf_counter()
-        okay = True
-        for index, action in enumerate(actions):
-            self.signal("device", "Applying " + action["action"], state="active")
-            self.mark("action.start", action=action["action"])
-            self.actions_begun.append({"action": action["action"], "arguments": action["arguments"]})
-            result = self.dispatch(action["action"], action["arguments"], index)
-            result = self.assistant.retry_action(self, action, index, result)
-            self.mark("action.done", action=action["action"], status=result.get("status"))
-            if result.get("status") not in {"accepted", "requested", "completed"}:
-                okay = False
-                break
-            self.assistant.action_applied(self, action, result)
-        self.metrics["device_actions_ms"] = round((time.perf_counter() - started) * 1000, 2)
-        return okay
-
     def wait_settled(self):
         """Block until an early answer's request can no longer continue.
 
@@ -752,47 +576,6 @@ class AssistantTurn:
         if publish:
             publish(screen, self.owner)
         self.mark("skill.closed", reason="saved")
-
-    def own_echo(self, text):
-        """(the reply, interrupted, actions to redo) when this capture, without the wake word, is only the
-        assistant's own reply coming back through the microphone; otherwise None.
-
-        Over a reply that it cut short: the reply's first words, or a close match with the
-        assistant's voice. In the window after a reply: a close match with its voice."""
-        if self.capture_source not in ("bargein", "followup", "interactive"):
-            return None
-        with self.assistant.history_lock:
-            last = self.assistant.history[-1] if self.assistant.history else None
-        if not last or time.time() - float(last.get("at") or 0) > 60:
-            return None
-        reply = str(last.get("reply") or "")
-        interrupted = "interrupted" in str(last.get("reply_status", ""))
-        if self.capture_source == "bargein" and not interrupted:
-            return None
-        # Over a reply it cut: what the integration has carried out again (redo_after_echo).
-        redo = [a for a in last.get("actions") or [] if interrupted and self.assistant.redo_after_echo(a)]
-        # The reply's own first words, as it began them: no voice check needed ("Your next."
-        # over "Your next appointment ..."). The same words further in, or a close match,
-        # also need a voice like the assistant's: a request may share a word or two with it.
-        if interrupted and echo_of(text, reply, start_by=3):
-            return reply, True, redo
-        if (interrupted and echo_of(text, reply)) or echo_of(text, reply, close=True):
-            likeness = getattr(self.session, "assistant_likeness", None)
-            score = likeness() if callable(likeness) else None
-            self.metrics["assistant_likeness"] = None if score is None else round(score, 3)
-            if score is not None and score >= OWN_VOICE:
-                return reply, interrupted, redo
-        return None
-
-    def cross_talk(self):
-        """A capture without the wake word whose voice changed person (SpeechEndpoint.cross_talk)."""
-        if self.capture_source not in ("followup", "bargein"):
-            return False
-        check = getattr(self.session, "cross_talk", None)
-        try:
-            return bool(callable(check) and check())
-        except Exception:
-            return False
 
     def listen_after(self):
         """Milliseconds the device keeps listening once this reply has been spoken."""

@@ -49,7 +49,7 @@ def echo_of(heard, reply, opening=15, close=False, start_by=None):
     ignored). Exact: two to eight words found as a run among the reply's first `opening` words
     (with `start_by`, starting within its first `start_by` words). close: four or more words
     matching a stretch anywhere in the reply, at most one in four misheard ("after sixteen" for
-    "after three"); only with a voice that sounds like the assistant's (AssistantTurn.own_echo).
+    "after three"); only with a voice that sounds like the assistant's (Commit.own_echo).
     One word is never enough ("Stop." over "Playing Don't Stop Me Now" is a request)."""
     words, said = hearing_key(heard), hearing_key(reply)
     if not words or len(words) > 12:

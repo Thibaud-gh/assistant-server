@@ -134,7 +134,7 @@ class Assistant:
             else None
         )
         self.history_lock = threading.Lock()
-        # The last two replies as planned, in full (AssistantTurn.own_echo repeats one).
+        # The last two replies as planned, in full (turn.commit.Commit.own_echo repeats one).
         self.said = []
         # Callbacks that observe the turns (observe).
         self.observers = []

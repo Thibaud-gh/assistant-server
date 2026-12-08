@@ -24,6 +24,7 @@ import time
 
 from ..planner.contract import Cancelled, capture_state
 from ..skills.routing import close_request, is_action as custom_action
+from .commit import Commit
 from .router import Router
 from .text import second_view
 
@@ -147,7 +148,7 @@ class Planning:
             turn.rule_check = ([], state)
             turn.metrics["planner"] = "stop.quiet"
             return {"speech": "", "actions": []}
-        echo = turn.own_echo(text)
+        echo = Commit(turn).own_echo(text)
         if echo is not None:
             # The assistant's own reply coming back: known now, so nothing waits for a
             # planner. The check at commit decides what is said and done.
