@@ -12,17 +12,13 @@ import json
 import threading
 import time
 
-from ..planner.contract import Cancelled
 from ..text_norm import hearing_key
 from . import limits
 from .assistant_turn import AssistantTurn
+from .confirmation import Confirmation
 from .judging import ResumeJudging
 from .router import Router
-from .text import ends_unfinished, join_request, plan_text_key, second_view, transcript_key
-
-
-class TranscriptUnconfirmed(RuntimeError):
-    """A ready plan's words were not confirmed in time, and the last hearing is other words."""
+from .text import join_request, plan_text_key, second_view, transcript_key
 
 
 class SpeculativeTurn(AssistantTurn):
@@ -55,10 +51,10 @@ class SpeculativeTurn(AssistantTurn):
         self.invalidations = 0
         self.final_received = False
         self.accepted = None
-        self.ready_check = None
-        self.doubts_asked = None
         # Whether more sound adds to the request, while a plan is set aside (ResumeJudging).
         self.judging = ResumeJudging(self)
+        # When a ready plan is committed: at once, or once its words are confirmed.
+        self.confirmation = Confirmation(self)
         # Heard over a paused reply: the barge-in this request waits on.
         self.barge = None
 
@@ -207,211 +203,6 @@ class SpeculativeTurn(AssistantTurn):
                 child.settle_at = later
                 self.mark("settle.held")
 
-    def ask_doubts(self, child):
-        """This plan goes to the planner in the cloud: ask the recogniser now whether it
-        is unsure of what it heard, instead of when the plan is ready. Its other
-        hearings then reach the planner a few hundred milliseconds into the plan,
-        not after it (a second plan would cost 1.6 to 3.3 s).
-        The answer arrives in `result` like any transcript of this capture."""
-        refresh = getattr(self.session, "refresh_input", None)
-        if not callable(refresh) or self.assistant.primary_asr != "qwen":
-            return
-        with self.lock:
-            if (
-                self.cancelled.is_set()
-                or child.cancelled.is_set()
-                or self.active is not child
-                or self.accepted is not None
-                or not self.waiting
-                or child.commit is None
-                or child.commit.is_set()
-            ):
-                return
-            # Once for these words: a plan restarted for another reason (the second
-            # recogniser's hearing) waits for the same answer. Asking again would
-            # only delay it.
-            asked = (self.revision, transcript_key(self.candidate_text))
-            if asked == self.doubts_asked:
-                return
-            try:
-                refresh(self.owner, self.revision)
-            except Exception:
-                return
-            self.doubts_asked = asked
-            self.mark("doubts.request")
-
-    def _early(self, child):
-        """A rule answered: commit the capture now and answer, without waiting for
-        the transcript to be confirmed. The final transcript confirms it afterwards
-        (`result`), and more speech before limits.SETTLE_S continues the same sentence."""
-        if not getattr(self.session, "ready_response", False):
-            return
-        child.wait_barge()
-        self.judging.wait(child)
-        with self.lock:
-            if self.cancelled.is_set() or child.cancelled.is_set() or self.active is not child:
-                raise Cancelled()
-            if child.commit.is_set():
-                return
-            self.accepted = child
-            self.waiting = False
-            self.judging.close()
-            child.early = True
-            child.settle_at = (self.endpoint_at or time.perf_counter()) + limits.SETTLE_S
-            self.signal(
-                "commit", "Answering now · still listening for more", state="active", listening_for_more=True
-            )
-        started = time.perf_counter()
-        self.mark("early.commit")
-        try:
-            self.session.commit_input(self.owner, child.cancelled)
-        except Exception:
-            self.cancel("capture_commit_failed")
-            raise Cancelled()
-        with self.lock:
-            if self.cancelled.is_set() or child.cancelled.is_set() or self.active is not child:
-                raise Cancelled()
-            self.mark("capture.closed", took_ms=round((time.perf_counter() - started) * 1000, 1))
-            self._hand_over(
-                child,
-                ready_response=True,
-                early_response=True,
-                ready_to_capture_end_ms=round((time.perf_counter() - started) * 1000, 2),
-            )
-            child.commit.set()
-
-    def _ready(self, child):
-        if not getattr(self.session, "ready_response", False):
-            return
-        child.wait_barge()
-        refresh = getattr(self.session, "refresh_input", None)
-        while True:
-            self.judging.wait(child)
-            while self.judging.ask_unheard(child):
-                self.judging.wait(child)
-            if self._hold_unfinished(child):
-                continue
-            check = None
-            outcome = "answer"
-            # A plan the judge went back to is not confirmed against the longer hearing:
-            # the words after it were judged to add nothing.
-            if callable(refresh) and self.assistant.primary_asr == "qwen" and not self.judging.kept_first:
-                with self.lock:
-                    if self.cancelled.is_set() or child.cancelled.is_set():
-                        raise Cancelled()
-                    if child.commit.is_set():
-                        return
-                    if self.active is not child:
-                        if self.judging.holds(child):
-                            continue
-                        raise Cancelled()
-                    check = {"child": child, "done": threading.Event(), "target": None}
-                    self.ready_check = check
-                    check["target"] = refresh(self.owner, self.revision)
-                checked = time.perf_counter()
-                self.mark("confirm.request")
-                outcome = self._await_check(child, check, checked)
-                if outcome == "set_aside":
-                    continue
-                child.metrics["asr_ready_check_ms"] = round((time.perf_counter() - checked) * 1000, 2)
-                if outcome == "answer":
-                    self.mark("confirm.answer", took_ms=child.metrics["asr_ready_check_ms"])
-                else:
-                    child.metrics["asr_ready_check_timeout"] = True
-            with self.lock:
-                if self.cancelled.is_set() or child.cancelled.is_set():
-                    raise Cancelled()
-                if child.commit.is_set():
-                    return
-                if self.active is not child:
-                    if self.judging.holds(child):
-                        # More speech set the plan aside while it was being confirmed: it
-                        # waits for the judge's verdict, and an "ignore" takes it back as it
-                        # is, instead of planning the same words again.
-                        self.mark("confirm.set_aside")
-                        continue
-                    raise Cancelled()
-                data = (check or {}).get("data") or {}
-                self.note_asr_confidence(data)
-                alternatives = list(data.get("alternatives") or [])
-                if alternatives == child.asr_alternatives:
-                    # The plan was already made with these other hearings (`ask_doubts`).
-                    alternatives = []
-                # Readiness is now the commit point. Late ASR/final callbacks may
-                # update display/recordings, but cannot replace or execute this turn twice.
-                self.accepted = child
-                self.final_received = True
-                self.waiting = False
-                self.judging.close()
-                if outcome == "unconfirmed":
-                    self.signal("commit", "Could not confirm what I heard", state="error")
-                elif alternatives:
-                    self.signal("commit", "Unsure what I heard · rechecking", state="active")
-                else:
-                    self.signal("commit", "Answer ready · responding now", state="active")
-            break
-        started = time.perf_counter()
-        try:
-            self.session.commit_input(self.owner, child.cancelled)
-        except Exception:
-            self.cancel("capture_commit_failed")
-            raise Cancelled()
-        with self.lock:
-            if self.cancelled.is_set() or child.cancelled.is_set() or self.active is not child:
-                raise Cancelled()
-            self.mark("capture.closed", took_ms=round((time.perf_counter() - started) * 1000, 1))
-            child.confirmed.set()
-            if alternatives:
-                # Unsure hearing: replan with the alternatives rather than commit
-                # the speculative plan made from the top guess alone.
-                self.metrics.update(
-                    ready_response=True,
-                    ready_to_capture_end_ms=round((time.perf_counter() - started) * 1000, 2),
-                    asr_ready_replan=True,
-                )
-                self._start(data.get("full_text", data.get("text", self.candidate_text)), True, alternatives)
-                self.accepted = self.active
-                raise Cancelled()
-            self._hand_over(
-                child,
-                ready_response=True,
-                ready_to_capture_end_ms=round((time.perf_counter() - started) * 1000, 2),
-            )
-            child.commit.set()
-        if outcome == "unconfirmed":
-            # The capture is closed and the turn committed: the plan's own error path
-            # says the failure notice (Reply.speak_failure), never silence.
-            raise TranscriptUnconfirmed(
-                "No transcript confirmation within %.1f s and the last hearing is not the planned words"
-                % limits.READY_CHECK_S
-            )
-
-    def _hold_unfinished(self, child):
-        """A ready plan for words that stop mid-sentence waits until limits.UNFINISHED_HOLD_S after
-        the end-of-speech proposal: more speech in that time continues the request instead
-        of interrupting its answer ("Also, when the." answered at once, and the speaker going
-        on taken for a barge-in). Returns True when
-        more speech set the plan aside meanwhile (`_ready` then waits for the judge)."""
-        if not ends_unfinished(self.candidate_text) or self.endpoint_at is None or self.audio_end is not None:
-            return False
-        until = self.endpoint_at + limits.UNFINISHED_HOLD_S
-        marked = False
-        while time.perf_counter() < until:
-            with self.lock:
-                if self.cancelled.is_set() or child.cancelled.is_set():
-                    raise Cancelled()
-                if self.active is not child:
-                    if self.judging.holds(child):
-                        return True
-                    raise Cancelled()
-                if child.commit.is_set() or self.audio_end is not None:
-                    return False
-                if not marked:
-                    marked = True
-                    self.mark("unfinished.hold", text=self.candidate_text[-80:])
-            time.sleep(0.01)
-        return False
-
     def _hand_over(self, child, head_start=True, **metrics):
         """The attempt that answers takes the turn's end of audio and its metrics, with these
         and how far ahead of the end of audio it started (head_start)."""
@@ -427,36 +218,6 @@ class SpeculativeTurn(AssistantTurn):
                 else 0
             ),
         )
-
-    def _await_check(self, child, check, checked):
-        """Wait for the recogniser's confirmation of the words a ready plan was made from.
-        "answer": it came. "set_aside": more speech took the plan out of the turn while it
-        waited (`_ready` then waits for the judge). After limits.READY_CHECK_S without it:
-        "timeout" when the last hearing is the plan's words, so the plan answers, and
-        "unconfirmed" when it is other words, so the failure notice is said."""
-        while not check["done"].wait(0.01):
-            if child.cancelled.is_set() or self.cancelled.is_set():
-                raise Cancelled()
-            with self.lock:
-                if check["done"].is_set():
-                    break
-                if self.active is not child:
-                    self.ready_check = None
-                    return "set_aside"
-                waited = time.perf_counter() - checked
-                if waited <= limits.READY_CHECK_S:
-                    continue
-                self.ready_check = None
-                same = transcript_key(self.latest_text or "") == transcript_key(self.candidate_text)
-                self.mark("confirm.timeout", took_ms=round(waited * 1000, 1), same_words=same)
-                self.assistant.log(
-                    "assistant.ready_check_timeout",
-                    session=self.owner,
-                    waited_ms=round(waited * 1000, 1),
-                    same_words=same,
-                )
-                return "timeout" if same else "unconfirmed"
-        return "answer"
 
     def _start(self, text, committed=False, alternatives=None):
         previous = self._invalidate("transcript_replaced") if self.active else None
@@ -488,8 +249,8 @@ class SpeculativeTurn(AssistantTurn):
             self.owner,
             commit=gate,
             signal_sink=sink,
-            on_ready=self._ready,
-            on_early=self._early,
+            on_ready=self.confirmation.ready,
+            on_early=self.confirmation.early,
             root=self,
         )
         child.asr_alternatives = list(alternatives or [])
@@ -568,7 +329,7 @@ class SpeculativeTurn(AssistantTurn):
         self.transcript(data)
         if name == self.assistant.primary_asr and not data["error"] and text.strip():
             self.latest_text = text
-        check = self.ready_check
+        check = self.confirmation.check
         if (
             name == self.assistant.primary_asr
             and check
