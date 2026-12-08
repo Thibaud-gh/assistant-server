@@ -154,18 +154,28 @@ def replies(sources, start, end):
         created = info.get("created_at") or t_wake
         texts = [e.get("label") or "" for e in info.get("pipeline_events") or [] if e.get("stage") == "reply"]
         rows = timeline_of(info)
-        requests = [r for r in rows if r.get("event") == "tts.request"]
-        firsts = [r["ms"] for r in rows if r.get("event") == "tts.first_audio"]
-        ends = [r["ms"] for r in rows if r.get("event") == "speech.end"]
+        requests = [r for r in rows if r.get("event") == "tts.request"]  # one per reply text
         mine = [x for x in device if x.get("session") == session]
         whole = any(x["kind"] == "playback.complete" for x in mine)
-        for n, text in enumerate(texts):
-            if n >= len(firsts) or n >= len(ends):
+        for n, text in enumerate(texts[: len(requests)]):
+            after = requests[n]["ms"]
+            until = requests[n + 1]["ms"] if n + 1 < len(requests) else float("inf")
+            first = next(
+                (r["ms"] for r in rows if r.get("event") == "tts.first_audio" and after <= r["ms"] < until),
+                None,
+            )
+            if first is None:
                 continue  # never spoken
-            sent = created + firsts[n] / 1000
+            # Its last frame was sent at the end of its speech, or when the turn was cancelled.
+            ending = [
+                r["ms"] for r in rows if r.get("event") in ("speech.end", "cancelled") and r["ms"] >= first
+            ]
+            if not ending:
+                continue
+            sent = created + first / 1000
             plays = sent + DEVICE_DELAY
             pauses, cut, why, paused = [], None, "played whole", None
-            last = n == len(texts) - 1
+            last = n == len(requests) - 1
             for r in rows if last else ():
                 event = r.get("event")
                 if event == "barge.paused":  # spoken_ms: since its first frame was sent
@@ -176,7 +186,7 @@ def replies(sources, start, end):
                 elif event == "barge.stopped" and paused is not None:
                     cut, why, paused = paused, "stopped by speech over it (a new request)", None
             held = sum(p["for"] for p in pauses)
-            stopped = created + ends[n] / 1000 + DEVICE_DELAY  # its last frame sent, playing
+            stopped = created + ending[0] / 1000 + DEVICE_DELAY  # its last frame sent, playing
             if cut is None and last and not whole:
                 reasons = [x.get("reason") for x in mine if x["kind"] in CANCELS and x.get("reason")]
                 cut = round(max(0.0, stopped - plays - held), 3)
@@ -184,7 +194,7 @@ def replies(sources, start, end):
             ended = stopped if cut is None else plays + held + cut
             if ended < start or plays > end:
                 continue  # not heard in this stretch
-            style = requests[n].get("voice") if n < len(requests) else None
+            style = requests[n].get("voice")
             entry = {
                 "session": session,
                 "piece": n + 1,

@@ -475,6 +475,32 @@ class VoicesTests(unittest.TestCase):
         self.assertEqual((two["wav"], two["pauses"], two["cut"]), ("02-two-1.wav", [], round(2 - d, 3)))
         self.assertAlmostEqual(two["end"], two["start"] + 2 - d, places=2)
 
+    def test_a_reply_cut_by_a_cancel_and_one_never_spoken(self):
+        from assistant_server.dashboard import voices
+
+        f = self.folder
+        f.log(
+            device(T0 + 1, "wakeword", session="cut"),
+            {"at": T0 + 5.5, "event": "assistant.cancelled", "session": "cut", "reason": "new_wake"},
+            device(T0 + 6, "wakeword", session="silent"),
+        )
+        for turn, rows in (
+            ("cut", [(2800, "tts.request"), (3000, "tts.first_audio"), (4500, "cancelled")]),
+            ("silent", [(2800, "tts.request"), (3100, "cancelled")]),
+        ):
+            f.record(
+                turn,
+                [
+                    stage(2700, "reply", label="A reply."),
+                    {"stage": "timeline", "events": [{"ms": ms, "event": e} for ms, e in rows]},
+                ],
+            )
+            record = f.config.recordings / turn / "session.json"
+            at = T0 + (1 if turn == "cut" else 6)
+            record.write_text(json.dumps({**json.loads(record.read_text()), "created_at": at}))
+        (only,) = voices.replies(f.sources, T0, T0 + 30)["replies"]
+        self.assertEqual((only["session"], only["cut"], only["why"]), ("cut", 1.5, "stopped: new_wake"))
+
     def test_a_reply_said_again_is_placed_with_its_pauses_and_cut(self):
         import numpy as np
 
