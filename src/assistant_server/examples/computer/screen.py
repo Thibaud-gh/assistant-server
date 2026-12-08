@@ -13,10 +13,17 @@ a touch on a skill page goes back to the assistant.
 
 Updates reach the page as server-sent events. Every request carries a token made for this
 run, so another web page open in the same browser cannot press Talk or tap a skill.
+
+The assistant's screens are written by the planner, so the frame they run in holds them:
+no network (their own policy), no window of their own and no navigation of this page (the
+frame's sandbox), and no navigation of the frame itself to another address (POLICY's
+frame-src): a screen cannot carry what it shows to a server of anyone's choosing. The
+page's address, which holds the token, is never sent as a referrer.
 """
 
 from __future__ import annotations
 
+import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -27,6 +34,11 @@ from urllib.parse import parse_qs, urlparse
 
 PAGE = Path(__file__).with_name("screen.html")
 STATES = ("idle", "listening", "thinking", "speaking", "busy", "offline")
+# The page's own policy. Its frame (about:srcdoc) is not fetched, so frame-src does not
+# stop it; any other address the frame is sent to is refused.
+POLICY = "frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# The largest request body (a tap's data and state, as JSON).
+BODY_LIMIT = 64000
 
 
 class Screen:
@@ -55,7 +67,7 @@ class Screen:
 
             def _allowed(self):
                 query = parse_qs(urlparse(self.path).query)
-                if query.get("k", [""])[0] != screen.token:
+                if not secrets.compare_digest(query.get("k", [""])[0].encode(), screen.token.encode()):
                     self.send_error(403)
                     return False
                 return True
@@ -68,12 +80,14 @@ class Screen:
                     body = (
                         PAGE.read_text()
                         .replace("__TOKEN__", json.dumps(screen.token))
-                        .replace("__TITLE__", screen.title)
+                        .replace("__TITLE__", html.escape(screen.title))
                         .encode()
                     )
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Security-Policy", POLICY)
+                    self.send_header("Referrer-Policy", "no-referrer")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
@@ -90,8 +104,11 @@ class Screen:
                 path = urlparse(self.path).path
                 if not self._allowed():
                     return
-                length = min(int(self.headers.get("Content-Length") or 0), 64000)
                 try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if not 0 <= length <= BODY_LIMIT:
+                        self.send_error(413)
+                        return
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except ValueError:
                     self.send_error(400)

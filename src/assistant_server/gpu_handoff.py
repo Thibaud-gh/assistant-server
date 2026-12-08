@@ -155,8 +155,9 @@ class GpuHandoff:
             yield
         finally:
             recovery_error = None
-            # Parking Breeze precedes restoring auxiliary ASRs to avoid the
-            # temporary overlap that exceeds this GPU's memory budget.
+            # The voice parks (backend.park: what can leave the GPU leaves) before the
+            # auxiliary recognisers come back to it, so they never overlap on a card too small
+            # to hold both at once.
             try:
                 self.backend.park()
             except Exception as error:

@@ -182,7 +182,8 @@ class EventLog:
     """`log(event, **fields)` that appends one JSON object per line to the data folder's event
     log (Config.event_log), which the dashboard reads. Give the same one to the Assistant and
     to each DeviceSession: `log = EventLog()`, `Assistant(log=log)`,
-    `DeviceSession(assistant, play=..., log=log)`."""
+    `DeviceSession(assistant, play=..., log=log)`. It holds what was said and answered, so a
+    log it creates is readable by its owner only."""
 
     def __init__(self, config=None):
         self.path = (config or current()).event_log
@@ -192,5 +193,5 @@ class EventLog:
         line = json.dumps({"at": time.time(), "event": event, **fields}, default=str)
         with self.lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a") as out:
+            with os.fdopen(os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as out:
                 out.write(line + "\n")

@@ -80,6 +80,14 @@ the planner wrote calls `Assistant.setData(...)`, `Assistant.setState(...)` and
 `Assistant.state()` (`skills/pages.py`). The computer example's `screen.html` does all of
 this for a page in a browser frame.
 
+The page is written by the planner, so the web view must hold it (`SECURITY.md`): block
+every network load (the page's policy already allows none, but a policy cannot stop a
+navigation), refuse every navigation away from the page and every new window, give it no
+file or content access, and pass only the bridge. Limit what one bridge call may carry
+(the server refuses data over 4,000 characters and state over 16,000). On Android:
+`setBlockNetworkLoads(true)`, `setAllowFileAccess(false)`, `setAllowContentAccess(false)`,
+`setSupportMultipleWindows(false)`, and `shouldOverrideUrlLoading` returning true.
+
 ## Page libraries
 
 A page the assistant draws (a skill built by voice, a picture) loads nothing from outside:

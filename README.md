@@ -43,7 +43,8 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
 - An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
   weights, and Nemotron streaming 0.6B, 2.5 GB) and the voice (Breeze TTS 2, 7.7 GB of
   weights, quantized on the GPU). Measured on a 12 GB card (RTX 4070 Ti) holding all three:
-  the voice's process reserves about 3.5 GB and 1.2 to 1.9 GB of the card stay free.
+  the voice's process reserved 3,540 MiB at its peak, and at least 2,323 MiB of the card
+  stayed free.
   The PyTorch that `pip` installs (2.11 from PyPI) is built for CUDA 13.0, which needs an
   NVIDIA driver of the 580 series or newer.
 - A Claude account, for the planner (see [One-time setup](#one-time-setup)).
@@ -271,37 +272,8 @@ Assistant(
 )
 ```
 
-The defaults are the Claude CLI planner (`planner.claude_cli.ClaudeCLIPlanner`, Sonnet at
-medium effort; its optional hooks are in `Assistant`'s class docstring), the recognisers
-Qwen3-ASR and Nemotron on the GPU (`asr.recognisers.Recognisers`), the voice Breeze TTS 2
-on the GPU (`tts.breeze.BreezeVoice`), and memories and saved skills in the data folder. The
-built-in rules answer thanks, "say that again" and the time. A rule of your own is an
-answer rule like this one, or any object with `classify(text, state) -> Decision` for a
-device command said in full:
-
-```python
-from assistant_server import Assistant, Rule
-from assistant_server.rules import default_rules
-
-class Dice(Rule):
-    name, planners, label = "dice", ("dice.roll",), "Dice"
-    def matches(self, text, state):
-        return "roll a die" in text.lower()
-    def answer(self, text, state, cancel, progress):
-        return {"speech": "Four.", "actions": []}, {"planner": "dice.roll"}
-
-assistant = Assistant(rules=[*default_rules(), Dice()])
-```
-
-When a default cannot be built, the error says what to run: a model to download, the
-`claude` command to install or sign in, or no GPU (then pass `asr=`).
-
-Two judges are on by default: whether more speech after a pause changes the request being
-planned, and, on a device that can pause its speaker, whether speech over a reply is meant
-for the assistant. Each question is a small request through the `claude` command, asked
-only when there is something to judge; a judge that cannot run changes nothing. To turn
-them off: `assistant.resume_judge = False` and `assistant.barge_pause = False`
-([`docs/how-it-works.md`](docs/how-it-works.md)).
+What each default is, a rule of your own, and the two judges (and how to turn them off):
+[`docs/replace-a-default.md`](docs/replace-a-default.md).
 
 ## Dashboard
 
@@ -377,6 +349,12 @@ unknown is an error, never a silent default).
   speech defaults were fitted on recorded requests from a device with hardware echo
   cancellation.
 - Linux with CUDA is the only tested platform.
+
+## Security
+
+What the package protects against and what it does not (anyone who can speak to the
+microphone can ask it things), how the sandbox and the page checks work, and how to report
+a problem: [`SECURITY.md`](SECURITY.md).
 
 ## Tests
 
