@@ -4,6 +4,7 @@ skill is built, picked with skill.act while it is used."""
 import json
 import shutil
 import tempfile
+import time
 import unittest
 
 
@@ -56,7 +57,22 @@ def draft(store, actions=(RIGHT, NEW_GAME)):
     )
 
 
-@unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+def sandbox_problem():
+    """Why the sandbox cannot run on this machine, or None. bubblewrap needs unprivileged
+    user namespaces, which some systems (and some CI runners) switch off."""
+    if not shutil.which("bwrap"):
+        return "bubblewrap is not installed"
+    try:
+        skill_actions.run("def run(d, a):\n    return d", {}, {})
+    except skill_actions.ActionFailed as error:
+        return "bubblewrap cannot start a sandbox here: %s" % error
+    return None
+
+
+SANDBOX_PROBLEM = sandbox_problem()
+
+
+@unittest.skipIf(SANDBOX_PROBLEM, SANDBOX_PROBLEM)
 class SandboxTests(unittest.TestCase):
     def test_the_code_changes_the_data_it_is_given(self):
         self.assertEqual(
@@ -74,6 +90,46 @@ class SandboxTests(unittest.TestCase):
             ("def run(d, a):\n    while True:\n        pass", "too much time|longer than"),
             ("def run(d, a):\n    return [1]", "whole data object"),
         ):
+            with self.assertRaises(skill_actions.ActionFailed) as caught:
+                skill_actions.run(code, {"a": 1}, {})
+            self.assertRegex(str(caught.exception), why)
+
+    def test_no_new_process_or_thread_so_a_fork_bomb_ends_at_its_first_fork(self):
+        for code in (
+            "def run(d, a):\n    import os\n    while True:\n        os.fork()",
+            "def run(d, a):\n    import threading\n    threading.Thread(target=print).start()\n    return d",
+            "def run(d, a):\n    import subprocess\n    subprocess.run(['/usr/bin/true'])\n    return d",
+        ):
+            with self.assertRaises(skill_actions.ActionFailed) as caught:
+                skill_actions.run(code, {"a": 1}, {})
+            self.assertRegex(str(caught.exception), "temporarily unavailable|can't start new thread")
+
+    def test_a_flood_of_output_is_cut_at_the_limit_not_read_into_memory(self):
+        for stream in ("stdout", "stderr"):
+            code = (
+                "def run(d, a):\n    import sys\n    while True:\n        sys.%s.write('x' * 65536)" % stream
+            )
+            started = time.monotonic()
+            with self.assertRaises(skill_actions.ActionFailed) as caught:
+                skill_actions.run(code, {"a": 1}, {})
+            self.assertEqual(str(caught.exception), "it returned too much")
+            # Stopped at the limit, long before its CPU limit (2 s) would have.
+            self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_no_file_of_the_host_and_nothing_written(self):
+        for code, why in (
+            ("def run(d, a):\n    return {'x': open('/etc/passwd').read()}", "No such file"),
+            (
+                "def run(d, a):\n    with open('/tmp/x', 'w') as f:\n        f.write('x')\n    return d",
+                "File too large",
+            ),
+            ("def run(d, a):\n    open('/usr/x', 'w')\n    return d", "Read-only file system"),
+            ("def run(d, a):\n    import os\n    return {'env': dict(os.environ)}", None),
+        ):
+            if why is None:
+                env = skill_actions.run(code, {}, {})["env"]
+                self.assertFalse(set(env) - {"PWD", "LC_CTYPE"}, "a clean environment")
+                continue
             with self.assertRaises(skill_actions.ActionFailed) as caught:
                 skill_actions.run(code, {"a": 1}, {})
             self.assertRegex(str(caught.exception), why)

@@ -15,12 +15,26 @@ host: each call is a fresh python3 in bubblewrap with no network, no home, no pr
 nothing writable, a clean environment, a CPU and memory limit and a timeout. It gets the
 data and the arguments on stdin and gives the new data on stdout, checked like any skill
 data (skills.store.parse_data).
+
+What keeps it in (SECURITY.md says the same):
+- bubblewrap: only /usr, read-only, and an empty /tmp; no /home, /etc, /proc or /dev; new
+  namespaces for everything, so no network at all; a new session (it cannot type into the
+  terminal); a clean environment; it dies with the host.
+- limits set before bwrap starts: 2 s of CPU, 512 MiB of address space, no file written,
+  no core dump. The runner then forbids any new process or thread before the code runs
+  (RLIMIT_NPROC, counted in the sandbox's own user namespace): a fork bomb ends at its
+  first fork.
+- the host reads at most OUTPUT_LIMIT bytes of its output and of its errors, and kills it
+  past that or past TIMEOUT_S: a flood of output never fills the host's memory.
 """
 
 import json
+import os
 import re
 import resource
+import selectors
 import subprocess
+import time
 
 NAME = re.compile(r"[a-z][a-z0-9_]{1,23}")
 CODE_LIMIT = 3000
@@ -41,7 +55,8 @@ SANDBOX = [
     "/usr/bin/python3", "-I", "-S", "-c",
 ]  # fmt: skip
 RUNNER = """
-import json, sys
+import json, resource, sys
+resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
 given = json.loads(sys.stdin.read())
 scope = {}
 exec(compile(given["code"], "action", "exec"), scope)
@@ -82,32 +97,77 @@ def _limits():
     resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
     resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def _exchange(process, payload, deadline):
+    """(stdout, stderr) of `process` once it has read `payload` and closed both, never more
+    than OUTPUT_LIMIT bytes of either: ActionFailed past that or past `deadline`."""
+    kept = {process.stdout: bytearray(), process.stderr: bytearray()}
+    left = memoryview(payload)
+    os.set_blocking(process.stdin.fileno(), False)
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdin, selectors.EVENT_WRITE)
+        for stream in kept:
+            selector.register(stream, selectors.EVENT_READ)
+        while selector.get_map():
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                raise ActionFailed("it ran longer than %.0f s" % TIMEOUT_S)
+            for key, _ in selector.select(wait):
+                stream = key.fileobj
+                if stream is process.stdin:
+                    try:
+                        left = left[os.write(stream.fileno(), left[:65536]) :]
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        left = left[:0]
+                    if not left:
+                        selector.unregister(stream)
+                        stream.close()
+                    continue
+                chunk = os.read(stream.fileno(), 65536)
+                if not chunk:
+                    selector.unregister(stream)
+                    continue
+                kept[stream] += chunk
+                if len(kept[stream]) > OUTPUT_LIMIT:
+                    raise ActionFailed("it returned too much")
+    return bytes(kept[process.stdout]), bytes(kept[process.stderr])
 
 
 def run(code, data, args):
     """The new data that action code makes from `data` with `args`, run in the sandbox.
     ActionFailed (with what went wrong) when it fails, is too slow, or returns no object."""
-    payload = json.dumps({"code": code, "data": data, "args": args or {}})
+    payload = json.dumps({"code": code, "data": data, "args": args or {}}).encode()
+    deadline = time.monotonic() + TIMEOUT_S
+    process = subprocess.Popen(
+        [*SANDBOX, RUNNER],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        preexec_fn=_limits,
+    )
     try:
-        done = subprocess.run(
-            [*SANDBOX, RUNNER],
-            input=payload,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_S,
-            preexec_fn=_limits,
-        )
-    except subprocess.TimeoutExpired:
-        raise ActionFailed("it ran longer than %.0f s" % TIMEOUT_S) from None
-    if done.returncode in (-9, -24, 137, 152):
+        stdout, stderr = _exchange(process, payload, deadline)
+        try:
+            returncode = process.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise ActionFailed("it ran longer than %.0f s" % TIMEOUT_S) from None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
+    if returncode in (-9, -24, 137, 152):
         raise ActionFailed("it used too much time or memory")
-    if done.returncode != 0:
-        lines = [line for line in done.stderr.strip().splitlines() if line.strip()]
-        raise ActionFailed(lines[-1][:300] if lines else "it stopped with code %d" % done.returncode)
-    if len(done.stdout) > OUTPUT_LIMIT:
-        raise ActionFailed("it returned too much")
+    if returncode != 0:
+        lines = [line for line in stderr.decode(errors="replace").strip().splitlines() if line.strip()]
+        raise ActionFailed(lines[-1][:300] if lines else "it stopped with code %d" % returncode)
     try:
-        result = json.loads(done.stdout)
+        result = json.loads(stdout)
     except ValueError:
         raise ActionFailed("it returned no JSON") from None
     if not isinstance(result, dict):
