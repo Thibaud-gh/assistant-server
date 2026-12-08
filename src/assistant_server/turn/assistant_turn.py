@@ -8,13 +8,13 @@ import uuid
 
 from ..memory.lists import MemoryFull
 from ..planner.actions import CATALOG
-from ..planner.contract import Cancelled, capture_state
+from ..planner.contract import Cancelled
 from ..progress_speech import ProgressSpeech
-from ..skills.routing import building_request, close_request, is_action as custom_action
+from ..skills.routing import building_request, is_action as custom_action
 from . import limits
 from .record import TurnRecord
-from .router import Router
-from .text import echo_of, second_view, transcript_key
+from .planning import Planning
+from .text import echo_of, transcript_key
 
 # Below this likeness the voice is not the assistant's: measured, the users' follow-ups
 # and interruptions scored at most 0.21 against its voice, its own echo 0.23 to 0.46.
@@ -110,19 +110,6 @@ class AssistantTurn:
         """Latest text of the streaming second recogniser (the session passes `final`)."""
         self.record.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
         self.second_text = text
-
-    def second_opinion(self, text):
-        """What the second ASR has heard so far, when it materially differs from `text` (else None).
-
-        No waiting: the streaming recogniser trails speech by up to ~0.4 s, so
-        the plan starts on what is known now and the turn restarts it if a
-        different hearing arrives shortly after (SpeculativeTurn.second_hearing).
-        """
-        source = self.second_source or self
-        if len(self.assistant.asr_models) < 2:
-            return None
-        settled = getattr(source, "settled_second", None)
-        return second_view(text, settled() if callable(settled) else source.second_text)
 
     def end_audio(self):
         self.audio_end = time.perf_counter()
@@ -238,41 +225,6 @@ class AssistantTurn:
             )
         return result
 
-    def gpt_progress(self, event, **kw):
-        if event == "gpt.tool":
-            state = kw.pop("state", "active")
-            name = kw.get("tool_name", "Tool")
-            if state != "active":
-                self.tool_uses.append(dict(kw, state=state))
-            self.signal("tool", name, state=state, **kw)
-            return
-        if event == "gpt.clock":
-            self.signal("tool", "Checking current time", state="active")
-            return
-        if event == "gpt.commentary":
-            if self.progress_voice:
-                self.progress_voice.submit(kw.get("text", ""))
-            return
-        label = kw.pop("planner_label", self.assistant.label)
-        if kw.get("effort") == "none":
-            kw.pop("effort")
-            self.signal("gpt", label + " · local planning", state="active", **kw)
-            return
-        self.signal(
-            "gpt",
-            (
-                label + " · " + self.assistant.catalog_label
-                if kw.pop("catalog", False)
-                else (
-                    label + " · " + kw.pop("effort") + " reasoning"
-                    if "effort" in kw
-                    else label + " first token"
-                )
-            ),
-            state="active",
-            **kw,
-        )
-
     def note_asr_confidence(self, data):
         for key in (
             "asr_confidence",
@@ -383,231 +335,10 @@ class AssistantTurn:
                     "error", "No usable " + self.assistant.primary_asr.title() + " transcript", state="error"
                 )
                 return
-            self.mark("plan.start", text=text[:200])
-            state = self.read_context()
-            self.mark("context.ready", prefetched=bool(self.metrics.get("context_prefetched")))
-            if self.asr_alternatives:
-                state["asr_alternatives"] = list(self.asr_alternatives)
-            if self.carry:
-                # The planner sees one sentence, and what was already done for its first part.
-                state["request_continued"] = {
-                    "first_part": self.carry["text"][:600],
-                    "how": (
-                        "the wake word was said again mid-request"
-                        if self.carry.get("reason") == "new_wake"
-                        else "the user kept talking after a pause"
-                    ),
-                    **({"already_done": self.carry["done"]} if self.carry.get("done") else {}),
-                }
-            # How the capture began and whether the device's capture limit ended it.
-            whole = self.root or self
-            state["capture"] = capture_state(
-                whole.capture_source,
-                whole.audio_end - whole.started if whole.audio_end else None,
-                self.assistant.capture_limit_s,
-            )
-            custom = bool(state.get("_custom_skill_request"))
-            lane = self.assistant.lane(self, text, state, custom)
-            label = "Custom skill" if custom else lane.label
-            self.signal(
-                "nlu",
-                (
-                    label
-                    + " · direct to "
-                    + getattr(self.assistant.planner, "fallback_label", self.assistant.label)
-                    if label
-                    else "Fast intent check"
-                ),
-                state="active",
-            )
-            routing = Router(self.assistant).route(
-                text, state, lane, custom, alternatives=self.asr_alternatives, carry=self.carry
-            )
-            decision, stop = routing.decision, routing.stop
-            self.stopping = stop is not None
-            self.metrics["fast_nlu_ms"] = decision.duration_ms
-            self.signal(
-                "nlu",
-                "Direct command" if decision.actions else "Needs " + self.assistant.label,
-                duration_ms=decision.duration_ms,
-            )
-            if self.cancelled.is_set():
-                raise Cancelled()
-            if lane.plan is not None:
-                # Made by the integration without the planner (closing its screen, say).
-                self.route = self.assistant.planner_route
-                plan = lane.plan
-                self.metrics["planner"] = lane.planner
-                if lane.note:
-                    self.signal("gpt", lane.note, duration_ms=0)
-            elif custom and state["custom_skill"]["status"] != "closed" and close_request(text):
-                self.route = self.assistant.planner_route
-                plan = {
-                    "speech": "Okay, closed.",
-                    "actions": [
-                        {
-                            "action": "skill.close",
-                            "arguments": {"expected_revision": state["custom_skill"]["revision"]},
-                        }
-                    ],
-                }
-                self.metrics["planner"] = "custom_skill.close"
-            elif stop is not None and not stop:
-                # "Stop" while a skill is being built: the assistant stops talking, nothing else.
-                self.route = "fast"
-                self.mark("rule.match", actions=[])
-                self.rule_check = ([], state)
-                plan = {"speech": "", "actions": []}
-                self.metrics["planner"] = "stop.quiet"
-            elif (echo := self.own_echo(text)) is not None:
-                # The assistant's own reply coming back: known now, so nothing waits for a
-                # planner. The check at commit decides what is said and done.
-                self.route = "fast"
-                plan = {"speech": echo[0] if echo[1] else "", "actions": [], "memory_updates": []}
-                self.metrics["planner"] = "echo.early"
-            elif decision.actions:
-                self.route = "fast"
-                self.mark("rule.match", actions=[a["action"] for a in decision.actions])
-                self.rule_check = (decision.actions, state)
-                # After a lone "stop" nothing is said (and the assistant does not listen on).
-                speech = "" if self.stopping else self.assistant.rule_reply(decision.actions, state)
-                done = [
-                    {"action": a["action"], "arguments": a.get("arguments", {})}
-                    for a in (self.carry or {}).get("done", [])
-                ]
-                repeated = bool(done) and done == [
-                    {"action": a["action"], "arguments": a.get("arguments", {})} for a in decision.actions
-                ]
-                # Already carried out for the first part of this sentence: confirm, do not repeat.
-                plan = {"actions": [] if repeated else decision.actions, "speech": speech}
-            else:
-                effort = None
-                fixed_tool = self.assistant.rule_route(text, state) if lane.fixed_tools else None
-                if fixed_tool not in ("weather", "clock", "thanks", "repeat"):
-                    fixed_tool = None
-                if fixed_tool is None and self.root is not None and not self.asr_alternatives:
-                    # The planner in the cloud will take a second or more: ask the
-                    # recogniser now, beside it, whether it is unsure of a word.
-                    self.root.ask_doubts(self)
-                if fixed_tool:
-                    self.metrics.update(
-                        effort_router_skipped="fixed_tool_route",
-                        fixed_tool_route=fixed_tool,
-                        effort_router_ms=0,
-                    )
-                if lane.effort_routing and not fixed_tool:
-                    effort = self.assistant.choose_effort(self, text, state)
-                self.route = self.assistant.planner_route
-                self.signal(
-                    "gpt",
-                    (
-                        fixed_tool.title() + " · direct tool"
-                        if fixed_tool
-                        else self.assistant.label + " thinking"
-                    ),
-                    state="active",
-                )
-                if not fixed_tool:
-                    with (self.root or self).lock:
-                        if self.cancelled.is_set():
-                            raise Cancelled()
-                        other = self.second_opinion(text)
-                        # From here a different second hearing restarts the plan.
-                        self.second_sent = other
-                        self.cloud_pending = True
-                    if other:
-                        # Two recognisers disagreed: the planner weighs both hearings.
-                        state["asr_second_hearing"] = other
-                        self.metrics["asr_second_hearing"] = other[:300]
-                    self.mark("planner.start", second_hearing=bool(other))
-                    # Understood, and it will take seconds: a draft or picture on screen says so.
-                    self.record.working_sign(True)
-                else:
-                    self.mark("rule.match", tool=fixed_tool)
-                    if fixed_tool in ("clock", "weather"):
-                        # Nothing to carry out: the answer given at once stands when the
-                        # final transcript is the same, unless another hearing is a command.
-                        self.rule_check = ([], state)
-                try:
-                    plan, timing = self.assistant.ask(
-                        text,
-                        state,
-                        self.cancelled,
-                        progress=self.gpt_progress,
-                        effort=effort,
-                        # Writing a skill's screen is a long answer.
-                        **({"timeout": 120} if custom else {}),
-                    )
-                finally:
-                    self.cloud_pending = False
-                self.mark(
-                    "planner.ready",
-                    planner=timing.get("planner"),
-                    took_ms=timing.get("gpt_total_ms"),
-                    first_token_ms=timing.get("gpt_first_token_ms"),
-                    prestarted=timing.get("claude_prewarmed"),
-                    process_age_ms=timing.get("claude_process_age_ms"),
-                )
-                if self.progress_voice:
-                    self.progress_voice.final_ready.set()
-                self.metrics.update(self.assistant.planner_data(self, timing))
-                planner = timing.get("planner", "")
-                planner_label = self.assistant.planner_label(planner) or self.assistant.label
-                self.signal("gpt", planner_label + " plan ready", duration_ms=timing["gpt_total_ms"])
-                # What to save is the planner's judgement (a fact mentioned inside another
-                # request, "from now on ..."): no keyword in the request is required.
-                plan = self.assistant.validate_plan(plan)
-            skill_actions = [a for a in plan["actions"] if custom_action(a["action"])]
-            if skill_actions and not (custom or state.get("_custom_skills_available")):
-                raise ValueError("Custom skill action without any saved skill")
-            if any(
-                a["arguments"]["expected_revision"] != state["custom_skill"]["revision"]
-                for a in skill_actions
-            ):
-                raise ValueError("Stale custom skill plan")
-            from ..skills.routing import one_screen
-
-            plan = one_screen(plan, state.get("custom_skill"))
-            if skill_actions:
-                self.metrics["custom_skill_actions"] = [a["action"] for a in skill_actions]
-            plan = self.assistant.check_plan(self, plan, text, state)
-            self.planned_speech = plan.get("speech", "")
-            # The whole reply as planned (history keeps 400 characters): its own echo may
-            # need it said again in full, in the same voice (own_echo).
-            with self.assistant.history_lock:
-                said = [r for r in self.assistant.said if r["owner"] != self.owner]
-                self.assistant.said = said[-1:] + [
-                    {
-                        "owner": self.owner,
-                        "speech": self.planned_speech,
-                        "voice": plan.get("voice"),
-                        "follow_up": bool(plan.get("follow_up")),
-                    }
-                ]
+            answer = Planning(self).make(text)
+            plan, state, custom, rule_answer = answer.plan, answer.state, answer.custom, answer.rule_answer
             failed = False
-            plan_ready = time.perf_counter()
-            self.mark(
-                "plan.ready",
-                route=self.route,
-                planner=self.metrics.get("planner"),
-                observed={
-                    "speech": plan.get("speech", ""),
-                    "actions": [
-                        {"action": a["action"], "arguments": a["arguments"]} for a in plan["actions"]
-                    ],
-                    "follow_up": bool(plan.get("follow_up")),
-                    "voice": plan.get("voice"),
-                    "memory_updates": len(plan.get("memory_updates") or []),
-                },
-            )
-            # A rule's answer does not wait for the transcript to be confirmed:
-            # the capture is committed and the answer spoken at once.
-            rule_answer = self.route == "fast" or self.metrics.get("planner") in self.assistant.rule_planners
-            if rule_answer and plan.get("speech") and not plan.get("voice"):
-                # A saved preference can give rule answers a delivery.
-                styled = self.assistant.rule_voice(state)
-                if styled:
-                    plan = {**plan, "voice": styled}
+            plan_ready = answer.ready_at
             if (
                 rule_answer
                 and self.on_early

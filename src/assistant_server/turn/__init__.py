@@ -10,6 +10,7 @@ features plug in through the Assistant's hooks (assistant_server.assistant).
 The modules:
     assistant_turn  AssistantTurn: one transcript planned and answered
     speculative     SpeculativeTurn: plans while the speaker may go on
+    planning        Planning: from a transcript to a plan ready to commit (Answer)
     record          TurnRecord: what a turn reports (progress, timeline, sign, history)
     router          Router: where a request goes (a rule, the planner, a lone stop)
     text            joining, comparing and checking transcripts
@@ -17,6 +18,7 @@ The modules:
 """
 
 from .assistant_turn import AssistantTurn
+from .planning import Answer, Planning
 from .record import EVENT_NAMES, TurnRecord
 from .router import Lane, Route, Router
 from .speculative import SpeculativeTurn, TranscriptUnconfirmed
@@ -24,8 +26,10 @@ from .text import echo_of, ends_unfinished, join_request, plan_text_key, second_
 
 __all__ = [
     "EVENT_NAMES",
+    "Answer",
     "AssistantTurn",
     "Lane",
+    "Planning",
     "Route",
     "Router",
     "SpeculativeTurn",
