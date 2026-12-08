@@ -5,6 +5,10 @@
 // render(model, T) on every animation frame (unless ?frames=1, where a video renderer
 // drives window.renderAt(seconds) frame by frame). ?t=SECONDS freezes a replay there.
 //
+// Names: DASH_SETTINGS.aliases ({name: shown}, the server's --alias), and those a video
+// renderer gives window.dashAlias, replace whole words in every text of the data (case
+// ignored), so the page never shows the names replaced.
+//
 // model(T) describes the most recent turn at absolute time T (seconds since epoch):
 // {
 //   mode, T, since, session,                     // since = seconds since the turn started
@@ -119,18 +123,33 @@
   window.fmtS = s => s == null ? "–" : (s < 1 ? Math.round(s * 1000) + " ms" : s.toFixed(1) + " s");
   window.esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+  function aliasing(pairs) {
+    const quote = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rules = Object.entries(pairs || {}).map(([name, shown]) =>
+      [new RegExp(`(?<![\\p{L}\\p{N}])${quote(name)}(?![\\p{L}\\p{N}])`, "giu"), shown]);
+    const walk = v => {
+      if (typeof v === "string") { for (const [re, shown] of rules) v = v.replace(re, shown); return v; }
+      if (v && typeof v === "object") for (const k of Object.keys(v)) v[k] = walk(v[k]);
+      return v;
+    };
+    return walk;
+  }
+  const given = (window.DASH_SETTINGS || {}).aliases || {};
+  let alias = aliasing(given);
+  window.dashAlias = pairs => { alias = aliasing({ ...given, ...pairs }); if (data) alias(data); return true; };
+
   window.startDash = function (render) {
     const loop = () => { render(model(nowT()), nowT()); requestAnimationFrame(loop); };
     // Frame-by-frame rendering: the renderer sets the time.
     window.renderAt = s => { render(model(data.t0 + s), data.t0 + s); return true; };
     if (P.has("history")) {
       fetch("/history/" + P.get("history")).then(r => r.json()).then(d => {
-        data = d; window.__dashData = d; replayStart = performance.now(); window.dashReady = true;
+        data = alias(d); window.__dashData = d; replayStart = performance.now(); window.dashReady = true;
         if (!P.has("frames")) loop();
       });
     } else {
       const es = new EventSource("/stream");
-      es.onmessage = msg => { const d = JSON.parse(msg.data); offset = d.now - Date.now() / 1000; data = d; window.__dashData = d; window.dashReady = true; };
+      es.onmessage = msg => { const d = alias(JSON.parse(msg.data)); offset = d.now - Date.now() / 1000; data = d; window.__dashData = d; window.dashReady = true; };
       loop();
     }
   };

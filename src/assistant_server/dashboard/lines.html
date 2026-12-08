@@ -48,6 +48,8 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
+#caption { position: fixed; left: 10px; bottom: 6px; font: 600 13px var(--font); color: var(--voice);
+  background: var(--paper); padding: 2px 6px; z-index: 5; }
 html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); overflow: hidden;
   font-family: var(--font); }
 #wrap { width: 100vw; height: 100vh; display: flex; align-items: flex-start; justify-content: center; }
@@ -1020,6 +1022,12 @@ function render(m, T) {
   if (sk) $("skillTag").innerHTML = sk.name ? `${sk.status === "building" ? "Building" : "Open"} · <b>${esc(sk.name)}</b>` : (sk.status === "building" ? "Building a skill" : (sk.status === "saved" ? "Skill saved" : "Skill open"));
   $("map").innerHTML = drawMap(m, F, T);
 }
+
+// A line in the corner, given by the video renderer (a reply said again, not recorded).
+window.dashCaption = text => {
+  const c = document.createElement("div");
+  c.id = "caption"; c.textContent = text; document.body.appendChild(c); return true;
+};
 
 // model.js shares the data it loaded as window.__dashData (the turns and the judges' verdicts).
 startDash((m, T) => render(m, T));

@@ -335,12 +335,187 @@ class ReplayTests(unittest.TestCase):
         record = folder.config.recordings / "t/session.json"
         record.write_text(json.dumps({**json.loads(record.read_text()), "created_at": T0 + 2}))
         sf.write(str(record.parent / "audio.wav"), np.full(replay.RATE, 0.01), replay.RATE)
-        placed, gain = replay.soundtrack(folder.sources, T0, T0 + 5, self.root / "mic.wav")
-        self.assertEqual(placed, [("t", 2.0, 1.0)])
+        placed, gain, again = replay.soundtrack(folder.sources, T0, T0 + 5, self.root / "mic.wav")
+        self.assertEqual((placed, again), ([("t", 2.0, 1.0, None)], 0))
         audio, rate = sf.read(str(self.root / "mic.wav"))
         self.assertEqual((rate, len(audio)), (replay.RATE, 5 * replay.RATE))
         self.assertEqual(float(np.abs(audio[: 2 * replay.RATE]).max()), 0.0)
         self.assertGreater(float(np.abs(audio[2 * replay.RATE : 3 * replay.RATE]).min()), 0.05)  # raised
+
+
+def tone(seconds, level=0.3, rate=16000):
+    import numpy as np
+
+    return level * np.sin(2 * np.pi * 440 * np.arange(int(seconds * rate)) / rate)
+
+
+class VoicesTests(unittest.TestCase):
+    """The assistant's voice in a replay: recorded replies, and replies said again."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.folder = DataFolder(self.root / "data")
+
+    def recorded_turn(self, marks, turn="t", at=T0 + 2):
+        """A turn whose reply was recorded: 0.2 s sent from 1 s after its start."""
+        import soundfile as sf
+
+        self.folder.log(device(at, "wakeword", session=turn))
+        self.folder.record(turn, [stage(0, "listening")])
+        record = self.folder.config.recordings / turn / "session.json"
+        info = {
+            **json.loads(record.read_text()),
+            "created_at": at,
+            "reply_audio": [
+                {"file": "reply-1.wav", "speech_id": None, "interim": False}
+                | {"segments": [[1000, 0, 3200]], "marks": marks}
+            ],
+        }
+        record.write_text(json.dumps(info))
+        sf.write(str(record.parent / "reply-1.wav"), tone(0.2), 16000, subtype="PCM_16")
+        return record.parent, info
+
+    def test_a_recorded_reply_plays_where_it_was_sent_later_when_held_never_after_a_cut(self):
+        from assistant_server.dashboard import voices
+
+        start = T0 + 2 + 1 + voices.DEVICE_DELAY
+        folder, info = self.recorded_turn([[1400, "held"], [2400, "released"], [1500, "end"]])
+        times = [round(t - start, 3) for t, _ in voices.recorded(folder, info)]
+        # Frames sent before the hold but still in the device play once it is released.
+        self.assertEqual(times, [0, 0.02, 0.04] + [round(1.06 + 0.02 * k, 3) for k in range(7)])
+        self.assertTrue(all(len(a) == 320 for _, a in voices.recorded(folder, info)))
+        folder, info = self.recorded_turn([[1400, "held"], [1500, "cut"]], turn="u")
+        self.assertEqual(len(voices.recorded(folder, info)), 3, "what was held when it was cut never plays")
+
+    def test_the_soundtrack_has_the_recorded_reply_at_its_time_over_the_microphone(self):
+        import numpy as np
+        import soundfile as sf
+
+        from assistant_server.dashboard import replay, voices
+
+        folder, _ = self.recorded_turn([[1500, "end"]])
+        sf.write(str(folder / "audio.wav"), np.full(16000, 0.001), 16000)
+        placed, gain, again = replay.soundtrack(self.folder.sources, T0, T0 + 5, self.root / "s.wav")
+        self.assertEqual((placed[0][3], again), ("recorded", 0))
+        audio, _ = sf.read(str(self.root / "s.wav"))
+        at = int((2 + 1 + voices.DEVICE_DELAY) * 16000)
+        rms = lambda a, b: float(np.sqrt(np.mean(audio[a:b] ** 2)))
+        self.assertGreater(rms(at + 160, at + 3000), 0.05, "the reply")
+        self.assertLess(rms(at - 2000, at - 400), 0.01, "not before")
+
+    def test_while_the_assistant_speaks_its_echo_is_lowered_and_speech_over_it_kept(self):
+        import numpy as np
+
+        from assistant_server.dashboard import replay
+
+        people = np.full(32000, 0.004)  # its echo, quiet
+        people[20000:24000] = 0.08  # speech over it
+        speaking = np.zeros(32000, dtype=bool)
+        speaking[8000:30000] = True
+        gain = replay.duck(people, speaking)
+        self.assertAlmostEqual(float(gain[2000]), 1.0)
+        self.assertLess(float(gain[15000]), 0.2)
+        self.assertGreater(float(gain[22000]), 0.95)
+
+    def two_replies(self):
+        """A reply held 1.5 s and resumed, played whole; one stopped by speech over it."""
+        f = self.folder
+        f.log(
+            device(T0 + 1, "wakeword", session="one"),
+            {"at": T0 + 3, "event": "tts.generated", "voice": "calm"},
+            device(T0 + 10, "playback.complete", session="one"),
+            device(T0 + 20, "wakeword", session="two"),
+            {"at": T0 + 30, "event": "assistant.cancelled", "session": "two", "reason": "speech_barge_in"},
+        )
+        for turn, at, end in (("one", T0 + 1, "barge.resumed"), ("two", T0 + 20, "barge.stopped")):
+            f.record(
+                turn,
+                [
+                    stage(2900, "reply", label="It is sunny (laugh) and warm."),
+                    {
+                        "stage": "timeline",
+                        "events": [
+                            {"ms": 2800, "event": "tts.request", "words": 5, "voice": "cheeky"},
+                            {"ms": 3000, "event": "tts.first_audio"},
+                            {"ms": 5000, "event": "barge.paused", "spoken_ms": 2000},
+                            {"ms": 6500, "event": end, "paused_ms": 1500},
+                            {"ms": 9000, "event": "speech.end"},
+                        ],
+                    },
+                ],
+            )
+            record = f.config.recordings / turn / "session.json"
+            record.write_text(json.dumps({**json.loads(record.read_text()), "created_at": at}))
+
+    def test_replies_are_listed_with_what_is_needed_to_say_them_again(self):
+        from assistant_server.dashboard import voices
+
+        self.two_replies()
+        listed = voices.replies(self.folder.sources, T0, T0 + 60)
+        self.assertEqual((listed["format"], listed["device_delay"]), (1, voices.DEVICE_DELAY))
+        one, two = listed["replies"]
+        d = voices.DEVICE_DELAY
+        self.assertEqual(
+            {k: one[k] for k in ("session", "text", "voice", "style", "wav", "cut", "why")},
+            {
+                "session": "one",
+                "text": "It is sunny (laugh) and warm.",
+                "voice": "calm",
+                "style": "cheeky",
+                "wav": "01-one-1.wav",
+                "cut": None,
+                "why": "played whole",
+            },
+        )
+        self.assertEqual(one["pauses"], [{"at": round(2 - d, 3), "for": 1.5}])
+        self.assertAlmostEqual(one["start"], T0 + 4 + d, places=2)
+        self.assertAlmostEqual(one["end"], T0 + 10 + d, places=2)
+        self.assertEqual((two["wav"], two["pauses"], two["cut"]), ("02-two-1.wav", [], round(2 - d, 3)))
+        self.assertAlmostEqual(two["end"], two["start"] + 2 - d, places=2)
+
+    def test_a_reply_said_again_is_placed_with_its_pauses_and_cut(self):
+        import numpy as np
+
+        from assistant_server.dashboard import voices
+
+        audio = np.arange(5 * 16000, dtype=np.float64)
+        reply = {"start": 100.0, "pauses": [{"at": 1.0, "for": 2.0}], "cut": 3.0}
+        placed = voices.resynthesised(reply, audio)
+        self.assertEqual([(t, len(a), a[0]) for t, a in placed], [(100.0, 16000, 0), (103.0, 32000, 16000)])
+        self.assertEqual(
+            len(voices.resynthesised({"start": 0, "pauses": [], "cut": None}, audio)[0][1]), 80000
+        )
+
+    def test_the_list_command_and_a_replay_with_replies_said_again(self):
+        import numpy as np
+        import soundfile as sf
+
+        from assistant_server.dashboard import replay, voices
+
+        self.two_replies()
+        said = self.root / "said"
+        with mock.patch("sys.stdout"):
+            voices.main(
+                [str(T0), str(T0 + 60), str(said / "replies.json"), "--data", str(self.root / "data")]
+            )
+        listed = json.loads((said / "replies.json").read_text())
+        sf.write(str(said / listed["replies"][0]["wav"]), tone(3, rate=24000), 24000)  # any rate
+        placed, gain, again = replay.soundtrack(self.folder.sources, T0, T0 + 30, self.root / "s.wav", said)
+        self.assertEqual((again, [p[3] for p in placed]), (1, ["resynthesised", None]))
+        audio, _ = sf.read(str(self.root / "s.wav"))
+        at = int((4 + voices.DEVICE_DELAY) * 16000)
+        self.assertGreater(float(np.abs(audio[at + 1000 : at + 2000]).max()), 0.05)
+        self.assertEqual(float(np.abs(audio[: at - 100]).max()), 0.0)
+
+    def test_aliases(self):
+        from assistant_server.dashboard import replay
+
+        parser = mock.Mock(error=mock.Mock(side_effect=SystemExit))
+        self.assertEqual(replay.parse_aliases(parser, ["Ada = Mia", "Bo=Max"]), {"Ada": "Mia", "Bo": "Max"})
+        with self.assertRaises(SystemExit):
+            replay.parse_aliases(parser, ["Ada"])
 
 
 class CommandLineTests(unittest.TestCase):
@@ -370,6 +545,12 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual((made["host"], made["port"], made["live"]), ("127.0.0.1", 8781, True))
             self.assertEqual(made["sources"].turns, Path(root) / "other/recordings")
             self.assertEqual(made["settings"], {"wake_word": "Jarvis"})
+            with (
+                mock.patch("assistant_server.dashboard.__main__.make_server", fake),
+                mock.patch("sys.stdout"),
+            ):
+                main(["--alias", "Ada=Mia"])
+            self.assertEqual(made["settings"], {"aliases": {"Ada": "Mia"}}, "the page replaces the names")
 
 
 if __name__ == "__main__":
