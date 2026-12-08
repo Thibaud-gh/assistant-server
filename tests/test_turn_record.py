@@ -83,7 +83,7 @@ class SignalTests(unittest.TestCase):
 
     def test_labels_other_than_the_reply_are_cut_shorter(self):
         t = turn()
-        t.record.signal("gpt", "y" * 300)
+        t.record.signal("planner", "y" * 300)
         self.assertEqual(len(t.session.events[0][1]["label"]), 160)
 
     def test_nothing_is_sent_once_cancelled(self):
@@ -100,8 +100,8 @@ class SignalTests(unittest.TestCase):
     def test_an_attempt_reports_through_its_sink(self):
         seen = []
         t = turn(sink=lambda stage, label, **kw: seen.append((stage, label, kw["state"])) or "sent")
-        self.assertEqual(t.record.signal("gpt", "Thinking", state="active"), "sent")
-        self.assertEqual(seen, [("gpt", "Thinking", "active")])
+        self.assertEqual(t.record.signal("planner", "Thinking", state="active"), "sent")
+        self.assertEqual(seen, [("planner", "Thinking", "active")])
         self.assertEqual((t.session.events, t.record.sequence), ([], 0))
 
 
@@ -170,7 +170,6 @@ class TurnOverTests(unittest.TestCase):
         self.assertEqual(t.assistant.hooks, ["idle"])
         ended = [f for n, f in t.assistant.emitted if n == "turn.ended"]
         self.assertEqual((len(ended), ended[0]["route"], ended[0]["listen_ms"]), (1, "fast", None))
-
 
     def test_the_answering_attempt_gives_its_route(self):
         root = turn()

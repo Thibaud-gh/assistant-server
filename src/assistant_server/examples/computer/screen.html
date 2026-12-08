@@ -85,11 +85,11 @@ function post(path, body) {
 
 // The assistant's screens run in a sandboxed frame with no network. The bridge they call
 // (post: new data after a touch, save: their own state) is given to them here.
-const BRIDGE = "<script>(function(){var P=parent;window.EchoBridge={" +
+const BRIDGE = "<script>(function(){var P=parent;window.AssistantBridge={" +
   "post:function(t){P.postMessage({kind:'tap',data:t},'*')}," +
   "save:function(t){P.postMessage({kind:'save',state:t},'*')}};" +
   "window.addEventListener('message',function(e){var m=e.data;" +
-  "if(m&&m.kind==='show'&&window.__echoShow){window.__echoShow(m.data,m.state)}});})();<\/script>";
+  "if(m&&m.kind==='show'&&window.__assistantShow){window.__assistantShow(m.data,m.state)}});})();<\/script>";
 
 function withBridge(html) {
   const at = html.search(/<head[^>]*>/i);

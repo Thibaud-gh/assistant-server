@@ -85,6 +85,8 @@ the device.
   (`active`, `complete`), `label`, `elapsed_ms` (since the turn started) and `revision`
   (which hearing of the request it plans). `context` and `timeline` rows are dropped
   before the page sees them (the context holds the memories given to the planner).
+  Records written before the planner's stage was renamed say `gpt` for `planner`: the
+  server reads them as `planner` (server.OLD_STAGES), so old turns still replay.
 
 | Stage update | The page reads | Observation event |
 | --- | --- | --- |
@@ -96,8 +98,8 @@ the device.
 | `speculation.input` | a planner starts on `request` (its words) for `revision` | `planner.started` (needs `request`, `revision`) |
 | `speculation.cancelled` | a planner stops: `reason`; its `elapsed_ms` is the planner's age | (none yet: `planner.stopped`) |
 | `nlu`, `state: complete` | the rules' verdict; a label starting "Needs" means the planner answers | `rule.matched` |
-| `gpt`, label "... first token ..." | the planner starts writing | `planner.progress` `first_token` |
-| `gpt`, `state: complete` | the planner is ready | `planner.ready` |
+| `planner`, label "... first token ..." | the planner starts writing | `planner.progress` `first_token` |
+| `planner`, `state: complete` | the planner is ready | `planner.ready` |
 | `tool`, `active` / `complete` | a tool call on the planner's line: `label`, `duration_ms` | `planner.progress` `tool` |
 | `commit`, `state: complete` | the answer is chosen (`revision`) | `turn.committed` |
 | `device`, label "skill.open · completed" (and other `skill.*`, `picture.*`) | the skill builder frame | `skill.changed`, `action.done` |

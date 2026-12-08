@@ -271,8 +271,11 @@ class Assistant:
             answer = rule.answer(text, state, cancel, progress)
             if answer is not None:
                 plan, metrics = answer
-                if "gpt_total_ms" not in metrics:
-                    metrics = {**metrics, "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2)}
+                if "planner_total_ms" not in metrics:
+                    metrics = {
+                        **metrics,
+                        "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
+                    }
                 return plan, metrics
         planner = self.planner
         label = getattr(planner, "label", "Cloud")
@@ -286,20 +289,20 @@ class Assistant:
             # A lookup or a screen being drawn takes seconds: say so once. Plain
             # answers arrive in about two seconds and need no acknowledgement.
             if (
-                event == "gpt.tool"
+                event == "planner.tool"
                 and values.get("state") == "active"
                 and not acknowledged
                 and not any(state.get(key) for key in self.quiet_tools)
             ):
                 acknowledged.append(True)
-                progress("gpt.commentary", text="Let me check.")
+                progress("planner.commentary", text="Let me check.")
             progress(event, **{**values, "planner_label": label})
 
         if state.get("_custom_skill_request"):
             from .skills.routing import building_request
 
             if building_request(text, state):
-                progress("gpt.commentary", text="One moment, I'm working on the screen.")
+                progress("planner.commentary", text="One moment, I'm working on the screen.")
         try:
             plan, timing = planner.ask(
                 text, dict(state), cancel, progress=planner_progress, timeout=timeout, effort=effort
@@ -312,7 +315,7 @@ class Assistant:
             "fallback_model": getattr(planner, "model", None),
             "fallback_label": label,
             "fallback_effort": getattr(planner, "effort", None),
-            "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2),
+            "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
         }
 
     def _unavailable(self, error, started):
@@ -324,7 +327,7 @@ class Assistant:
         return unavailable_reply(error, self.validate_plan), {
             "planner": self.rules_name + ".cloud_unavailable",
             "cloud_retry_at": getattr(error, "retry_at", None),
-            "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2),
+            "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
         }
 
     def observe(self, callback):

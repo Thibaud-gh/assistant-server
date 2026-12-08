@@ -145,7 +145,7 @@ class FullScreenTests(Case):
         self.assertNotIn("preserveDrawingBuffer", script)
         self.assertIn("'image/jpeg'", script)
         self.assertIn("u.length<=%d" % POSTER_LIMIT, script)
-        self.assertIn("EchoBridge.post(JSON.stringify({_poster:u}))", script)
+        self.assertIn("AssistantBridge.post(JSON.stringify({_poster:u}))", script)
         self.assertNotIn("<!--", script)
         # The device's bridge takes 4000 characters a post (SkillPanel.MAX_DATA).
         self.assertLessEqual(len(json.dumps({POSTER: "x" * POSTER_LIMIT})), 4000)

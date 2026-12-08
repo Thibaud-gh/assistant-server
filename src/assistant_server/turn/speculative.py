@@ -238,7 +238,7 @@ class SpeculativeTurn(AssistantTurn):
             with self.lock:
                 if not box or self.active is not box[0] or self.cancelled.is_set():
                     return False
-                if stage == "gpt" and not gate.is_set():
+                if stage == "planner" and not gate.is_set():
                     label = label + " · speculative"
                 return self.signal(
                     stage, label, speculative=not gate.is_set(), revision=self.revision, **kwargs
@@ -274,7 +274,7 @@ class SpeculativeTurn(AssistantTurn):
             gate.set()
 
         def work():
-            # ask() also serializes GPT calls; cancellation of a previous plan
+            # ask() also serializes planner calls; cancellation of a previous plan
             # must settle before a replacement can alter its thread context.
             if previous and previous.thread:
                 while previous.thread.is_alive():

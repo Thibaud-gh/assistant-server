@@ -13,7 +13,7 @@ class ToolTiming:
         if identity in self.active:
             return
         self.active[identity] = (time.perf_counter(), name)
-        self.progress("gpt.tool", tool_id=identity, tool_name=name, state="active")
+        self.progress("planner.tool", tool_id=identity, tool_name=name, state="active")
 
     def end(self, identity, failed=False, cancelled=False):
         value = self.active.pop(identity, None)
@@ -27,4 +27,4 @@ class ToolTiming:
             "duration_ms": round((time.perf_counter() - started) * 1000, 3),
         }
         self.records.append(row)
-        self.progress("gpt.tool", **row)
+        self.progress("planner.tool", **row)

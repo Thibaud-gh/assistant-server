@@ -46,7 +46,7 @@ from ..tool_timing import ToolTiming
 from .actions import CATALOG, tolerate_mixed_slots
 from .contract import (
     Cancelled,
-    CloudLimit,
+    UsageLimitMemory,
     CloudUnavailable,
     custom_mode_of,
     instructions,
@@ -186,7 +186,7 @@ def planner_cwd(directory, log=lambda *a, **kw: None):
         wanted.mkdir(exist_ok=True, mode=0o700)
     found = context_files(wanted)
     if found:
-        log("gpt.context_files", cwd=str(wanted), files=found)
+        log("planner.context_files", cwd=str(wanted), files=found)
     return wanted
 
 
@@ -287,7 +287,7 @@ CORE_NOTE = (
 )
 
 
-class ClaudeCLIPlanner(CloudLimit):
+class ClaudeCLIPlanner(UsageLimitMemory):
     # Processes are started when listening starts and the unused ones are ended
     # shortly after the turn, so nothing runs between conversations. One started
     # 1.5 s before the request answers as fast as one started minutes before.
@@ -507,7 +507,7 @@ class ClaudeCLIPlanner(CloudLimit):
         swept = sweep_sessions(self.sessions)
         self._started = True
         self.log(
-            "gpt.ready",
+            "planner.available",
             model=self.model,
             effort=self.effort,
             planner="claude-cli",
@@ -827,7 +827,7 @@ class ClaudeCLIPlanner(CloudLimit):
             self._before_send(worker, state, cancel, request)
             self._claim(worker, request)
             tools = ToolTiming(progress)
-            progress("gpt.reasoning", effort=self.effort)
+            progress("planner.reasoning", effort=self.effort)
             started = time.perf_counter()
             first = None
             open_tools = {}
@@ -885,7 +885,7 @@ class ClaudeCLIPlanner(CloudLimit):
                     if kind == "assistant":
                         if first is None:
                             first = (time.perf_counter() - started) * 1000
-                            progress("gpt.first_token", duration_ms=round(first, 2))
+                            progress("planner.first_token", duration_ms=round(first, 2))
                         for block in (event.get("message") or {}).get("content") or []:
                             if isinstance(block, dict) and block.get("name") == "StructuredOutput":
                                 counts["answers_written"] += 1
@@ -956,11 +956,11 @@ class ClaudeCLIPlanner(CloudLimit):
                         self._later(self.saved.PENDING_S + 1, self._expire_pending)
                     return plan, {
                         **extra,
-                        "gpt_first_token_ms": round(first, 2) if first is not None else None,
-                        "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2),
+                        "planner_first_token_ms": round(first, 2) if first is not None else None,
+                        "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
                         "reasoning_effort": self.effort,
                         # Of the whole request: both answers when the planner was asked again.
-                        "gpt_usage": usage,
+                        "planner_usage": usage,
                         **(
                             {"edits_asked_again": 1, "edit_refused": asked_again[:300]} if asked_again else {}
                         ),

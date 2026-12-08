@@ -198,16 +198,16 @@ html (the screen):
 - Define window.render = function(data, state){...} that redraws everything
   from data and the screen state. It runs on load and after every update. Keep
   no other state.
-- For taps, build the complete new data and call Echo.setData(newData). The
+- For taps, build the complete new data and call Assistant.setData(newData). The
   host saves it and render runs again. Animate changes with CSS where it helps.
 - What the user makes on the screen itself (a drawing, a puzzle's progress, a
-  board's pieces) is the screen state, not data: Echo.setState(value) saves it
-  (any JSON under Echo.limit characters; drop the oldest part before it is
+  board's pieces) is the screen state, not data: Assistant.setState(value) saves it
+  (any JSON under Assistant.limit characters; drop the oldest part before it is
   full), render(data, state) gets it back whenever the skill opens, and
-  Echo.state() reads it. It is kept with the skill and never reaches you, so
+  Assistant.state() reads it. It is kept with the skill and never reaches you, so
   keep it compact (a drawing as short strokes of whole-number points, in
   coordinates that do not depend on the screen size). A Clear button calls
-  Echo.setState(null). Use it whenever the user expects what they made to be
+  Assistant.setState(null). Use it whenever the user expects what they made to be
   there next time.
 - data is a small JSON object (under 4000 characters) holding all the content:
   names, counts, items. Put content in data, not in the html.
@@ -215,4 +215,4 @@ html (the screen):
   screen and moves by itself (CSS @keyframes or SVG animation). It needs no
   window.render and no data. It may react to touch with a small script (a tap
   plants a flower, makes the dog jump); what touches add is kept with
-  Echo.setState when it should still be there next time.
+  Assistant.setState when it should still be there next time.

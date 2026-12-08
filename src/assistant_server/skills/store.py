@@ -45,7 +45,7 @@ from .routing import BUILDER, GALLERY, PICTURE, said, slug, words
 
 SKILL_FILE = Path(__file__).with_name("SKILL.md")
 DATA_LIMIT = 4000
-# What the screen itself keeps (Echo.setState: a drawing's strokes, a game's board).
+# What the screen itself keeps (Assistant.setState: a drawing's strokes, a game's board).
 # It never reaches the planner, so it can be larger than the data; with the largest
 # page it still fits a 64 KiB device packet.
 STATE_LIMIT = 16000

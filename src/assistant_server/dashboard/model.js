@@ -66,7 +66,7 @@
     // Understanding: the rules' verdict, then the planner (its latest revision).
     const fast = lastOf(evs, e => e.stage === "nlu");
     const fastDone = !!fast && fast.state === "complete";
-    const plans = evs.filter(e => e.stage === "gpt");
+    const plans = evs.filter(e => e.stage === "planner");
     const rev = plans.length ? Math.max(...plans.map(e => e.revision || 0)) : 0;
     const g = plans.filter(e => (e.revision || 0) === rev);
     const planning = !!g[0] && !lastOf(g, e => e.state === "complete") && !cancelled;
