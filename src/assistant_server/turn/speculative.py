@@ -310,6 +310,14 @@ class SpeculativeTurn(AssistantTurn):
         """A transcript of this capture; True when it ended the turn. Called with the lock held."""
         if self.cancelled.is_set():
             return
+        data = self._heard(data)
+        if data["final"]:
+            return self._final(data)
+        self._partial(data)
+
+    def _heard(self, data):
+        """What every transcript does: joined to a carried first part, told to observers, kept
+        as the latest hearing, and given to a ready check that waits for it. Returns it joined."""
         name = data["model"]
         if self.carry and name == self.assistant.primary_asr and not data["error"]:
             self.carrying.drop_on_stop(data)
@@ -332,68 +340,79 @@ class SpeculativeTurn(AssistantTurn):
         ):
             check["data"] = data
             check["done"].set()
-        if not data["final"]:
-            if name != self.assistant.primary_asr or data["error"] or self.audio_end is not None:
-                return
-            if self.accepted is not None:
-                return
-            if self.judging.kept_first:
-                # The judge went back to the first plan. While that plan is still being
-                # made, an end of speech with other words is judged again, with a plan
-                # for them: the wait for the first plan is used to decide better. Once it
-                # is ready, later words do not replace it.
-                if not (
-                    self.waiting
-                    and data.get("endpoint_revision") == self.revision
-                    and self.active is not None
-                    and not self.active.commit.is_set()
-                    and transcript_key(text)
-                    not in (transcript_key(self.candidate_text), self.judging.judged_key)
-                    and self.judging.set_aside(None)
-                ):
-                    return
-                self._start(text, alternatives=list(data.get("alternatives") or []))
-                return
-            if self.waiting and data.get("endpoint_revision") == self.revision:
-                alternatives = list(data.get("alternatives") or [])
-                if self.judging.is_first(text):
-                    # The sound stopped and no word was added: no judge is needed.
-                    self.judging.keep_first("same_words")
-                elif self.judging.awaits(text):
-                    # The plan for these words is kept and waits for its verdict.
-                    pass
-                elif self.active is None:
-                    self._start(text, alternatives=alternatives)
-                elif (
-                    alternatives
-                    and transcript_key(text) == transcript_key(self.candidate_text)
-                    and alternatives != self.active.asr_alternatives
-                    and not self.active.early
-                    and not (check and check["child"] is self.active)
-                ):
-                    # The recogniser is unsure of these words (`ask_doubts`): start
-                    # again now with its other hearings, behind the same closed
-                    # gate. When the plan is ready they are confirmed, not news.
-                    self.note_asr_confidence(data)
-                    self.mark("asr.unsure", alternatives=len(alternatives))
-                    self.signal(
-                        "endpoint", "Unsure what I heard · replanning", state="active", replanning=True
-                    )
-                    self.metrics["asr_early_doubts"] = True
-                    self._start(text, alternatives=alternatives)
-                elif transcript_key(text) != transcript_key(self.candidate_text):
-                    # ASR can revise its wording during silence. This is not a
-                    # new native speech-onset vote. Keep the current endpoint
-                    # revision and restart behind the same closed commit gate,
-                    # rather than wait until final audio EOF. A change of
-                    # punctuation or case alone is the same request.
-                    self.mark("asr.revised")
-                    self.signal(
-                        "endpoint", "Transcript updated · replanning", state="active", replanning=True
-                    )
-                    self.metrics["asr_revision_replans"] = self.metrics.get("asr_revision_replans", 0) + 1
-                    self._start(text, alternatives=alternatives)
+        return data
+
+    def _partial(self, data):
+        """A transcript while listening: at an end of speech, the plan follows the words."""
+        name, text = data["model"], data.get("full_text", data["text"])
+        if name != self.assistant.primary_asr or data["error"] or self.audio_end is not None:
             return
+        if self.accepted is not None:
+            return
+        if self.judging.kept_first:
+            self._partial_after_kept_first(data, text)
+        elif self.waiting and data.get("endpoint_revision") == self.revision:
+            self._partial_at_end(data, text)
+
+    def _partial_after_kept_first(self, data, text):
+        """The judge went back to the first plan. While that plan is still being made, an
+        end of speech with other words is judged again, with a plan for them: the wait for
+        the first plan is used to decide better. Once it is ready, later words do not
+        replace it."""
+        if not (
+            self.waiting
+            and data.get("endpoint_revision") == self.revision
+            and self.active is not None
+            and not self.active.commit.is_set()
+            and transcript_key(text) not in (transcript_key(self.candidate_text), self.judging.judged_key)
+            and self.judging.set_aside(None)
+        ):
+            return
+        self._start(text, alternatives=list(data.get("alternatives") or []))
+
+    def _partial_at_end(self, data, text):
+        """The words at the proposed end of speech: same as the plan set aside, awaiting a
+        verdict, new, unsure, or revised."""
+        check = self.confirmation.check
+        alternatives = list(data.get("alternatives") or [])
+        if self.judging.is_first(text):
+            # The sound stopped and no word was added: no judge is needed.
+            self.judging.keep_first("same_words")
+        elif self.judging.awaits(text):
+            # The plan for these words is kept and waits for its verdict.
+            pass
+        elif self.active is None:
+            self._start(text, alternatives=alternatives)
+        elif (
+            alternatives
+            and transcript_key(text) == transcript_key(self.candidate_text)
+            and alternatives != self.active.asr_alternatives
+            and not self.active.early
+            and not (check and check["child"] is self.active)
+        ):
+            # The recogniser is unsure of these words (`ask_doubts`): start
+            # again now with its other hearings, behind the same closed
+            # gate. When the plan is ready they are confirmed, not news.
+            self.note_asr_confidence(data)
+            self.mark("asr.unsure", alternatives=len(alternatives))
+            self.signal("endpoint", "Unsure what I heard · replanning", state="active", replanning=True)
+            self.metrics["asr_early_doubts"] = True
+            self._start(text, alternatives=alternatives)
+        elif transcript_key(text) != transcript_key(self.candidate_text):
+            # ASR can revise its wording during silence. This is not a
+            # new native speech-onset vote. Keep the current endpoint
+            # revision and restart behind the same closed commit gate,
+            # rather than wait until final audio EOF. A change of
+            # punctuation or case alone is the same request.
+            self.mark("asr.revised")
+            self.signal("endpoint", "Transcript updated · replanning", state="active", replanning=True)
+            self.metrics["asr_revision_replans"] = self.metrics.get("asr_revision_replans", 0) + 1
+            self._start(text, alternatives=alternatives)
+
+    def _final(self, data):
+        """A recogniser's final transcript: timed and compared, and the primary's first final
+        settles which plan answers. True when it ended the turn."""
+        name, text = data["model"], data.get("full_text", data["text"])
         self.finals[name] = data
         if self.accepted is not None and name == self.assistant.primary_asr:
             self.metrics["post_ready_asr_changed"] = plan_text_key(text) != plan_text_key(self.candidate_text)
@@ -410,52 +429,59 @@ class SpeculativeTurn(AssistantTurn):
         if self.active:
             self.active.metrics.update(self.metrics)
         if name == self.assistant.primary_asr and not self.final_received:
-            self.final_received = True
-            alternatives = list(data.get("alternatives") or [])
-            if data["error"] or not text.strip():
-                self._invalidate("invalid_final")
-                self.record.working_sign(False)
-                self.signal("error", "No usable " + name.title() + " transcript", state="error")
-                self.finished.set()
-                if self.barge is not None and self.barge.verdict is None:
-                    # Nothing heard over the paused reply: it resumes.
-                    self.barge.heard("", ended=True)
-                    return True
-                self.session.event("assistant.done", {"session": self.owner}, owner=self.owner)
+            if self._first_final(data, text):
                 return True
-            child = self.active
-            same = (
-                child is not None
-                and not child.cancelled.is_set()
-                and transcript_key(text) == transcript_key(self.candidate_text)
-            )
-            if same and child.early and (not alternatives or self.same_command(child, alternatives)):
-                # The early answer stands: the request may now settle. (It may
-                # already have finished; nothing is planned a second time.)
-                self.mark("confirmed")
-                child.confirmed.set()
-            elif (
-                same
-                and (not alternatives or alternatives == child.asr_alternatives)
-                and not child.finished.is_set()
-            ):
-                self._hand_over(child)
-                child.confirmed.set()
-                child.commit.set()
-            else:
-                self.metrics.update(
-                    speculative_attempts=self.attempts + 1,
-                    speculative_invalidations=self.invalidations,
-                    speculative_head_start_ms=0,
-                )
-                # Unsure final: replan with the alternatives rather than commit
-                # a speculative plan made from the top guess alone. An early
-                # answer the final transcript does not bear out is cut here.
-                self.mark("replan.final", early=bool(child and child.early))
-                self._start(text, committed=True, alternatives=alternatives)
-                if self.accepted is not None:
-                    self.accepted = self.active
         self.compare_finals()
+
+    def _first_final(self, data, text):
+        """The primary recogniser's first final: no usable words end the turn (True); the same
+        words confirm the early answer or commit the plan; other words are planned again."""
+        name = data["model"]
+        self.final_received = True
+        alternatives = list(data.get("alternatives") or [])
+        if data["error"] or not text.strip():
+            self._invalidate("invalid_final")
+            self.record.working_sign(False)
+            self.signal("error", "No usable " + name.title() + " transcript", state="error")
+            self.finished.set()
+            if self.barge is not None and self.barge.verdict is None:
+                # Nothing heard over the paused reply: it resumes.
+                self.barge.heard("", ended=True)
+                return True
+            self.session.event("assistant.done", {"session": self.owner}, owner=self.owner)
+            return True
+        child = self.active
+        same = (
+            child is not None
+            and not child.cancelled.is_set()
+            and transcript_key(text) == transcript_key(self.candidate_text)
+        )
+        if same and child.early and (not alternatives or self.same_command(child, alternatives)):
+            # The early answer stands: the request may now settle. (It may
+            # already have finished; nothing is planned a second time.)
+            self.mark("confirmed")
+            child.confirmed.set()
+        elif (
+            same
+            and (not alternatives or alternatives == child.asr_alternatives)
+            and not child.finished.is_set()
+        ):
+            self._hand_over(child)
+            child.confirmed.set()
+            child.commit.set()
+        else:
+            self.metrics.update(
+                speculative_attempts=self.attempts + 1,
+                speculative_invalidations=self.invalidations,
+                speculative_head_start_ms=0,
+            )
+            # Unsure final: replan with the alternatives rather than commit
+            # a speculative plan made from the top guess alone. An early
+            # answer the final transcript does not bear out is cut here.
+            self.mark("replan.final", early=bool(child and child.early))
+            self._start(text, committed=True, alternatives=alternatives)
+            if self.accepted is not None:
+                self.accepted = self.active
 
     def same_command(self, child, alternatives):
         """Every other plausible hearing leads to the command the early answer carried out."""
