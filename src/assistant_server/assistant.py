@@ -53,8 +53,8 @@ class Assistant:
         `default_rules()`: thanks, "say that again" and the time. `[]`: every request goes
         to the planner.
     asr: the recogniser the device sessions share: `begin(turn, publish, complete)` returns
-        the turn's audio sink (asr.recognisers.Recognisers). Default: the Qwen recogniser on the
-        GPU, with the streaming second hearing when its model is downloaded.
+        the turn's audio sink (asr.recognisers.Recognisers). Default: Qwen and the streaming
+        second hearing (Nemotron) on the GPU (defaults.RECOGNISERS).
     tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
         audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice).
     memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
@@ -214,7 +214,7 @@ class Assistant:
         if self._asr_models is not None:
             return self._asr_models
         if self._asr is None:
-            return defaults.recogniser_names(self.config)
+            return defaults.RECOGNISERS
         return tuple(getattr(self._asr or None, "models", None) or ("qwen",))
 
     @asr_models.setter

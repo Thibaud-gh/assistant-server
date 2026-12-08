@@ -14,9 +14,8 @@ It runs a real home assistant every day, but as a library it is young: read
 ## Requirements
 
 - Linux and Python 3.10 or newer.
-- An NVIDIA GPU with CUDA for the default speech recogniser (Qwen3-ASR 1.7B, 4 GB of
-  weights). It is tested on a 12 GB card, which also holds the optional second hearing
-  (Nemotron streaming, 2.5 GB of weights).
+- An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
+  weights, and Nemotron streaming, 2.5 GB). It is tested on a 12 GB card holding both.
 - The `claude` command (Claude Code), signed in with your own Claude account:
   `claude auth login`. The planner runs it headless, in a folder outside your projects.
   Its use follows your account's terms.
@@ -39,11 +38,9 @@ No model is part of this package. One command fetches each from its publisher, a
 revision, checks every file's size and SHA-256, and prints each model's licence and source:
 
 ```bash
-python -m assistant_server.models download       # about 4.4 GB
+python -m assistant_server.models download       # about 6.8 GB
 python -m assistant_server.models status         # what is there, and whether it loads
 ```
-
-The optional second hearing (Nemotron) is not in that set: add `--only nemotron` to fetch it.
 
 ## Quick start
 
@@ -110,8 +107,8 @@ Assistant(
   assistant = Assistant(rules=[*default_rules(), Dice()])
   ```
 
-- **Recogniser.** The default is `asr.recognisers.Recognisers` with Qwen3-ASR on the GPU, plus
-  Nemotron when its model is downloaded. A `DeviceSession` uses `assistant.asr` unless it
+- **Recogniser.** The default is `asr.recognisers.Recognisers` with Qwen3-ASR and Nemotron
+  on the GPU. A `DeviceSession` uses `assistant.asr` unless it
   is given `asr=`.
 - **Voice.** The default is `tts.pocket.PocketVoice` (Pocket TTS on the CPU, the voice
   "alba"). Any object with `chunks` will do (`assistant_server.tts.TTS`).
@@ -218,7 +215,7 @@ publisher under its own terms.
 | Model | Used for | Licence | Source |
 | --- | --- | --- | --- |
 | Qwen3-ASR 1.7B | the recogniser | Apache-2.0 | huggingface.co/Qwen/Qwen3-ASR-1.7B-hf |
-| Nemotron speech streaming 0.6B | the optional second hearing | NVIDIA Open Model License | huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b |
+| Nemotron speech streaming 0.6B | the second hearing | NVIDIA Open Model License | huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b |
 | TEN VAD | the speech detector (`ten-vad` package) | Apache-2.0 with additional conditions | github.com/TEN-framework/ten-vad |
 | WeSpeaker ResNet34 | the speaker model | Apache-2.0 | huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34 |
 | smart-turn v3.2 | the end-of-turn model | BSD-2-Clause | huggingface.co/pipecat-ai/smart-turn-v3 |
