@@ -181,7 +181,7 @@ class TurnEngine:
         self.frames = []
         self.play_frames = 0
         self.closed = threading.Event()
-        self.comparison = asr
+        self.recognisers = asr
         self.asr_turn = None
         self.recording_store = recordings
         self.recording = None
@@ -430,7 +430,7 @@ class TurnEngine:
 
         def callback(kind, data):
             if epoch == self.endpoint_epoch:
-                self.desktop_decision(owner, kind, data)
+                self.endpoint_decision(owner, kind, data)
 
         origin = self.endpoint_offset
         skew = origin - self.recording_origin
@@ -628,7 +628,7 @@ class TurnEngine:
                 self.log("interaction.window_closed", session=owner)
                 self.monitor_ended(owner)
 
-    def desktop_decision(self, owner, kind, data):
+    def endpoint_decision(self, owner, kind, data):
         """Inference callbacks never act on a superseded owner/connection."""
         if self.closed.is_set() or owner != self.asr_owner or owner not in {self.session, self.monitor_owner}:
             return
@@ -656,7 +656,7 @@ class TurnEngine:
                 self.pending_resume = dict(data)
                 return
             if self.monitor_owner == owner:
-                self._desktop_barge(owner, data)
+                self._endpoint_barge(owner, data)
             elif self.session == owner and self.brain_turn:
                 # The voice check's word on this sound goes to the judge of resumes as a hint.
                 needed = getattr(getattr(self.turn_endpoint, "rules", None), "speaker_precommit", None)
@@ -688,7 +688,7 @@ class TurnEngine:
             if label:
                 self.brain_turn.signal("endpoint", label, state="active")
 
-    def _desktop_barge(self, owner, data):
+    def _endpoint_barge(self, owner, data):
         if self.resume_sent or owner != self.asr_owner or self.closed.is_set():
             return
         interactive_turn = self.interactive_waiting
@@ -890,8 +890,8 @@ class TurnEngine:
         # The request heard over the reply is dropped whole: no plan, no answer, no recording.
         if dropped is not None:
             dropped.cancel("barge_ignored")
-        if self.comparison:
-            self.comparison.cancel(new)
+        if self.recognisers:
+            self.recognisers.cancel(new)
         if self.asr_turn is not None and getattr(self.asr_turn, "owner", new) == new:
             self.asr_turn = None
         if self.recording and self.recording.owner == new:
@@ -1034,7 +1034,7 @@ class TurnEngine:
                 raise TimeoutError("Device did not close capture")
         if self.pending_resume is not None and owner == self.asr_owner:
             data, self.pending_resume = self.pending_resume, None
-            self._desktop_barge(owner, data)
+            self._endpoint_barge(owner, data)
 
     def stream_speech(self, chunks, owner, cancel, follow_up=False, intermediate=False, listen_ms=None):
         """Pace sentence audio to the device in 20 ms frames, at real time."""
@@ -1270,7 +1270,7 @@ class TurnEngine:
         self.capture_stopped = threading.Event()
         if self.recording_store:
             self._tell(None, "audio", self.adapter.recording_enabled, turn, self.recording is not None)
-        if not self.comparison:
+        if not self.recognisers:
             return
         with self.lock:
             self.reply_owner = turn
@@ -1290,7 +1290,7 @@ class TurnEngine:
         def publish(data):
             data = dict(data)
             full_text = data.pop("full_text", data["text"])
-            if data["model"] != getattr(self.comparison, "primary", data["model"]) and not data["error"]:
+            if data["model"] != getattr(self.recognisers, "primary", data["model"]) and not data["error"]:
                 # The second (streaming) recogniser: word evidence for the resume
                 # rule and a second hearing for the planner. Never planned on.
                 samples = data.get("audio_samples")
@@ -1308,7 +1308,7 @@ class TurnEngine:
                 if not self._tell(turn, "asr", self.adapter.show_transcript, turn, data):
                     return
             except OSError:
-                self.comparison.cancel(turn)
+                self.recognisers.cancel(turn)
                 return
             if recording:
                 recording.hypothesis(dict(data, text=full_text))
@@ -1333,7 +1333,7 @@ class TurnEngine:
                 recording.completed()
             self.log("asr.done", session=owner)
 
-        self.asr_turn = self.comparison.begin(turn, publish, complete)
+        self.asr_turn = self.recognisers.begin(turn, publish, complete)
         if self.session_endpointing:
             rules = self.new_endpoint(turn, reference, recording, who=inherited_who, heard=inherited_heard)
             if recording:
@@ -1516,13 +1516,13 @@ class TurnEngine:
             self.recording.finish(data.get("reason", "cancelled"), data)
         if name == "session.cancel":
             self.capture_finished(turn, data.get("reason", "cancelled"))
-        if self.comparison and name == "session.cancel":
+        if self.recognisers and name == "session.cancel":
             if self.brain_turn and self.brain_turn.owner == turn:
                 self.brain_turn.cancel(data.get("reason", "cancelled"))
             with self.lock:
                 if turn == self.asr_owner:
                     self.asr_owner = None
-            self.comparison.cancel(turn)
+            self.recognisers.cancel(turn)
             if self.asr_turn and self.asr_turn.owner == turn:
                 self.asr_turn = None
         if turn == self.session:
@@ -1548,7 +1548,7 @@ class TurnEngine:
         frames = self.frames
         self.frames = []
         self.log("capture.levels", session=self.session, **audio_levels(frames))
-        if self.comparison and self.asr_turn:
+        if self.recognisers and self.asr_turn:
             if frames and data.get("reason") in {
                 "hybrid_eos",
                 "duration_limit",
@@ -1560,7 +1560,7 @@ class TurnEngine:
                 else:
                     self.asr_turn.finish()
             else:
-                self.comparison.cancel(self.session)
+                self.recognisers.cancel(self.session)
                 self.asr_turn = None
         self.captured(self.session, frames, data.get("reason"))
         self.session = None
@@ -1629,8 +1629,8 @@ class TurnEngine:
         if self.recording:
             self.recording.finish("disconnect")
             self.recording.close_monitor()
-        if self.comparison and self.asr_turn:
-            self.comparison.cancel(self.asr_turn.owner)
+        if self.recognisers and self.asr_turn:
+            self.recognisers.cancel(self.asr_turn.owner)
         self.asr_turn = None
         self.session = None
         self.frames = []

@@ -194,7 +194,7 @@ class SpeechEndpoint:
                 self.acoustic = ResumeEvidence()
                 if monitor:
                     self.onsets.ended(0)
-        self.thread = threading.Thread(target=self._run, name="desktop-endpoint", daemon=True)
+        self.thread = threading.Thread(target=self._run, name="speech-endpoint", daemon=True)
         self.thread.start()
 
     def device_on(self):

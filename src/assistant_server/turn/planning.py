@@ -187,7 +187,7 @@ class Planning:
         if fixed_tool is None and turn.root is not None and not turn.asr_alternatives:
             # The planner in the cloud will take a second or more: ask the
             # recogniser now, beside it, whether it is unsure of a word.
-            turn.root.ask_doubts(turn)
+            turn.root.confirmation.ask_doubts(turn)
         if fixed_tool:
             turn.metrics.update(
                 effort_router_skipped="fixed_tool_route",

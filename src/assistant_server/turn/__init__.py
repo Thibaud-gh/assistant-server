@@ -10,6 +10,9 @@ features plug in through the Assistant's hooks (assistant_server.assistant).
 The modules:
     assistant_turn  AssistantTurn: one transcript planned and answered
     speculative     SpeculativeTurn: plans while the speaker may go on
+    carry           Carry: a request cut short, continued as one sentence
+    judging         ResumeJudging: whether more sound adds to a request already planned
+    confirmation    Confirmation: when a speculative turn's ready plan is committed
     commit          Commit: from a ready plan to carried out (actions, memories)
     planning        Planning: from a transcript to a plan ready to commit (Answer)
     record          TurnRecord: what a turn reports (progress, timeline, sign, history)
@@ -20,22 +23,28 @@ The modules:
 """
 
 from .assistant_turn import AssistantTurn
+from .carry import Carry
 from .commit import Commit
+from .confirmation import Confirmation, TranscriptUnconfirmed
+from .judging import ResumeJudging
 from .planning import Answer, Planning
 from .record import EVENT_NAMES, TurnRecord
 from .reply import Reply
 from .router import Lane, Route, Router
-from .speculative import SpeculativeTurn, TranscriptUnconfirmed
+from .speculative import SpeculativeTurn
 from .text import echo_of, ends_unfinished, join_request, plan_text_key, second_view, transcript_key
 
 __all__ = [
     "EVENT_NAMES",
     "Answer",
     "AssistantTurn",
+    "Carry",
     "Commit",
+    "Confirmation",
     "Lane",
     "Planning",
     "Reply",
+    "ResumeJudging",
     "Route",
     "Router",
     "SpeculativeTurn",
