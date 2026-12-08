@@ -21,7 +21,8 @@ pieces paced at real time) and listens a few seconds for a follow-up without a n
 trigger. It assumes no screen, no echo cancellation and no detector on the device.
 
 `python -m assistant_server` runs exactly this on this computer's microphone and speakers
-(`assistant_server.devices.LocalDevice`, Enter starts a turn).
+(`assistant_server.devices.LocalDevice`, Enter starts a turn); with `--headphones` it sets
+`echo_cancelled=True`, as the microphone then does not hear the reply.
 `assistant_server.devices.FileDevice` uses a WAV file as the microphone, for tests and
 offline runs.
 

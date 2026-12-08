@@ -47,7 +47,7 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(self.built, [])
         self.assertFalse(self.config.memory.exists())
         self.assertEqual([type(rule) for rule in assistant.rules], [ThanksRule, RepeatRule, ClockRule])
-        self.assertEqual(assistant.asr_models, ("qwen",))
+        self.assertEqual(assistant.asr_models, ("qwen", "nemotron"))
         self.assertEqual(self.built, [], "the recogniser names are known without loading it")
         self.assertIs(assistant.planner, self.planner)
         self.assertIs(assistant.asr, self.asr)
@@ -147,15 +147,23 @@ class SetupErrorTests(unittest.TestCase):
             defaults.voice(self.config)
         self.assertIn("download --only voice", str(raised.exception))
 
-    def test_the_second_hearing_joins_when_its_model_is_there(self):
-        self.assertEqual(defaults.recogniser_names(self.config), ("qwen",))
-        model = models.MODELS["nemotron"]
+    def test_a_missing_second_hearing_says_what_to_run_like_qwen(self):
+        model = models.MODELS["qwen"]
         for file in model.files:
             path = model.folder(self.config) / file.path
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("wb") as handle:
                 handle.truncate(file.bytes)
-        self.assertEqual(defaults.recogniser_names(self.config), ("qwen", "nemotron"))
+        torch = mock.Mock()
+        torch.cuda.is_available.return_value = True
+        with mock.patch.dict("sys.modules", {"torch": torch, "transformers": mock.Mock()}):
+            with self.assertRaises(models.MissingModel) as raised:
+                defaults.recogniser(self.config)
+        self.assertIn("python -m assistant_server.models download --only nemotron", str(raised.exception))
+
+    def test_the_default_runs_both_recognisers(self):
+        self.assertEqual(defaults.RECOGNISERS, ("qwen", "nemotron"))
+        self.assertEqual(Assistant(planner=Planner({}), config=self.config).asr_models, ("qwen", "nemotron"))
 
 
 class EventLogTests(unittest.TestCase):

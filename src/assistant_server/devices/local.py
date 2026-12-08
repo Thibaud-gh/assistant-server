@@ -1,12 +1,15 @@
 """This computer's microphone and speakers as a device: Enter starts a turn.
 
     python -m assistant_server                  # runs it with Assistant()
+    python -m assistant_server --headphones     # the same, listening over its replies
 
     from assistant_server.devices import LocalDevice
     LocalDevice(assistant).run()                # Enter talks; q then Enter quits
 
 Audio goes through the optional `sounddevice` package (pip install sounddevice). There is
-no echo cancellation, so a reply is interrupted by Enter, not by voice; headphones help.
+no echo cancellation, so on speakers a reply is interrupted by Enter, not by voice. With
+headphones the microphone does not hear the reply: `LocalDevice(assistant,
+echo_cancelled=True)` then listens over replies, and speech over one may interrupt it.
 Every other keyword goes to the DeviceSession (on_event=, asr=, ...).
 """
 

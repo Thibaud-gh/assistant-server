@@ -5,8 +5,8 @@ revision, into the data folder (assistant_server.config), and every file is chec
 against its pinned size and SHA-256:
 
     python -m assistant_server.models status            # what is there (--verify: hash it)
-    python -m assistant_server.models download          # the default set
-    python -m assistant_server.models download --only nemotron
+    python -m assistant_server.models download          # every model
+    python -m assistant_server.models download --only voice
 
 Each model's licence is between you and its publisher: the command prints it with the
 source before downloading.
@@ -47,8 +47,6 @@ class Model:
     licence: str
     source: str
     files: tuple
-    # In the default set (`download` with no --only).
-    default: bool = True
     # A recogniser: its folder gets download-manifest.json (the model, its revision, its files).
     repository: str | None = None
     revision: str | None = None
@@ -77,7 +75,6 @@ QWEN = ("Qwen/Qwen3-ASR-1.7B-hf", "bcd2b5b7f32b480ab5790554cfa8347f246a14f3")
 NEMOTRON = ("nvidia/nemotron-speech-streaming-en-0.6b", "ebe59e5a817142986528bbbee5dba8db7b38ed50")
 STREAMING_TURN = ("strangelab/streaming-turn-detection-onnx", "8c4e53f0c70da7d9127b2180e3ac30bde5e9b7c5")
 VOICE = ("kyutai/pocket-tts-without-voice-cloning", "a7056f505a4a8ca72d8b5fb1440071d6f1a35739")
-SILERO = "066409f3d9db45a30d21dfcbf9147826ffdd7052"
 
 MODELS = {
     "qwen": Model(
@@ -129,7 +126,7 @@ MODELS = {
     ),
     "nemotron": Model(
         "nemotron",
-        "streaming second hearing (GPU, optional)",
+        "streaming second hearing (GPU)",
         "asr_models",
         "nemotron",
         "NVIDIA Open Model License",
@@ -174,26 +171,8 @@ MODELS = {
                 ),
             ],
         ),
-        default=False,
         repository=NEMOTRON[0],
         revision=NEMOTRON[1],
-    ),
-    "silero-vad": Model(
-        "silero-vad",
-        "speech detector (CPU; used with ASSISTANT_SERVER_VAD=silero)",
-        "turn_models",
-        "",
-        "MIT",
-        "https://github.com/snakers4/silero-vad",
-        (
-            File(
-                "silero-vad.onnx",
-                "https://raw.githubusercontent.com/snakers4/silero-vad/%s/src/silero_vad/data/silero_vad.onnx"
-                % SILERO,
-                2327524,
-                "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
-            ),
-        ),
     ),
     "speaker": Model(
         "speaker",
@@ -419,7 +398,7 @@ def describe(model, config=None):
 
 
 def ten_vad_line():
-    """The default speech detector comes from the ten-vad package, not a download."""
+    """The speech detector comes from the ten-vad package, not a download."""
     try:
         from .endpoint.turn_models import TenVadStream
 
@@ -428,7 +407,7 @@ def ten_vad_line():
     except Exception as error:
         found = "does not load: %s" % str(error)[:300]
     return (
-        "ten-vad: speech detector (CPU, the default), from the ten-vad package: "
+        "ten-vad: speech detector (CPU), from the ten-vad package: "
         + found
         + (
             "\n  licence: Apache-2.0 with additional conditions\n  source: https://github.com/TEN-framework/ten-vad"
@@ -451,21 +430,21 @@ def main(argv=None):
     print("data folder: %s" % config.data)
     if args.command == "list":
         for model in MODELS.values():
-            print(describe(model, config) + ("" if model.default else "\n  (not in the default set)"))
+            print(describe(model, config))
         print(ten_vad_line())
         return 0
     if args.command == "status":
         missing = []
         for model in MODELS.values():
             found = state(model.name, config, args.verify)
-            if found != "ok" and model.default:
+            if found != "ok":
                 missing.append(model.name)
             print("%-15s %-11s %-22s %s" % (model.name, found, place(model, config), model.what))
         print(ten_vad_line().split("\n")[0])
         if missing:
             print("to download: python -m assistant_server.models download")
         return 1 if missing else 0
-    names = args.only or [name for name, model in MODELS.items() if model.default]
+    names = args.only or list(MODELS)
     need = sum(MODELS[name].size for name in names if not installed(name, config))
     free = shutil.disk_usage(config.data if config.data.exists() else Path.cwd()).free
     if need and free < need + 512 * 1024**2:

@@ -19,9 +19,7 @@ reads to name speakers (voice_profile.load_people, voice_profile.identify). Enro
 same person again replaces their signature. At most voice_profile.PEOPLE_LIMIT people.
 
 Needs the pipeline's CPU models (Config.turn_models, or --models) and its speech detector
-(Config.vad: TEN VAD from Config.ten_vad of ASSISTANT_SERVER_DATA, or
-ASSISTANT_SERVER_TEN_VAD_DIR; ASSISTANT_SERVER_VAD=silero uses the Silero model among the
-CPU models instead).
+(TEN VAD, endpoint.turn_models).
 """
 
 import argparse

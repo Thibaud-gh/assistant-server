@@ -168,14 +168,6 @@ class PublicBoundaryTests(unittest.TestCase):
                 self.assertIn(str(path), str(raised.exception))
                 self.assertIn(said, str(raised.exception))
 
-    def test_the_speech_detector_is_a_config_setting(self):
-        from assistant_server import config
-
-        with mock.patch.dict("os.environ", {"ASSISTANT_SERVER_VAD": ""}):
-            self.assertEqual(config.current().vad, "ten")
-        with mock.patch.dict("os.environ", {"ASSISTANT_SERVER_VAD": "silero"}):
-            self.assertEqual(config.current().vad, "silero")
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,14 +54,13 @@ def planner(config=None, log=None):
 # The recogniser.
 
 
-def recogniser_names(config=None):
-    """The recognisers the default runs: Qwen, and the streaming second hearing (Nemotron)
-    when its model is downloaded."""
-    return ("qwen", "nemotron") if models.installed("nemotron", config) else ("qwen",)
+# The recognisers the default runs: Qwen, whose transcript is planned, and the streaming
+# second hearing (Nemotron), whose words the resume rule counts and the planner weighs.
+RECOGNISERS = ("qwen", "nemotron")
 
 
 def recogniser(config=None, log=None):
-    """The shared recogniser (asr.recognisers.Recognisers) on the GPU."""
+    """The shared recognisers (asr.recognisers.Recognisers: RECOGNISERS) on the GPU."""
     config = config or current()
     try:
         import torch
@@ -75,12 +74,11 @@ def recogniser(config=None, log=None):
             "The default recogniser runs on an NVIDIA GPU with CUDA, and PyTorch sees none here.\n"
             "  Give your own: Assistant(asr=...)"
         )
-    names = recogniser_names(config)
-    for name in names:
+    for name in RECOGNISERS:
         models.require(name, config, hash_files=False)
     from .asr.recognisers import Recognisers
 
-    return Recognisers.load(log or (lambda *a, **kw: None), names=names, model_root=config.asr_models)
+    return Recognisers.load(log or (lambda *a, **kw: None), names=RECOGNISERS, model_root=config.asr_models)
 
 
 # The voice.

@@ -99,5 +99,19 @@ class PinTests(unittest.TestCase):
                     self.assertIn(model.revision, file.url)
 
 
+class SpeechDetectorTests(unittest.TestCase):
+    def test_a_detector_that_does_not_load_says_what_to_install(self):
+        from assistant_server.endpoint import turn_models
+
+        missing = OSError("libc++.so.1: cannot open shared object file")
+        with mock.patch.object(turn_models, "load_ten_vad", side_effect=missing):
+            with self.assertRaises(RuntimeError) as raised:
+                turn_models.TenVadStream()
+            line = models.ten_vad_line()
+        self.assertIn("apt install libc++1", str(raised.exception))
+        self.assertIn("libc++.so.1", str(raised.exception))
+        self.assertIn("ten-vad: speech detector (CPU), from the ten-vad package: does not load", line)
+
+
 if __name__ == "__main__":
     unittest.main()
