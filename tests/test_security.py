@@ -123,3 +123,25 @@ class ComputerScreenTests(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(len(self.taps), 1)
 
+
+class StoredFileTests(unittest.TestCase):
+    def test_the_event_log_is_its_owners_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = EventLog(Config(Path(folder)))
+            log("transcript.final", text="my bank's number is in the drawer")
+            self.assertEqual(stat.S_IMODE(os.stat(log.path).st_mode), 0o600)
+
+    def test_a_fresh_data_folder_is_its_owners_only(self):
+        from assistant_server import defaults
+
+        with tempfile.TemporaryDirectory() as parent:
+            config = Config(Path(parent) / "data")
+            created = defaults.prepare(config)
+            self.assertIn(config.data, created)
+            for path in created:
+                expected = 0o600 if path.is_file() else 0o700
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), expected, path)
+
+
+if __name__ == "__main__":
+    unittest.main()

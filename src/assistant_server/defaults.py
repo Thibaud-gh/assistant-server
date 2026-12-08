@@ -161,18 +161,23 @@ STARTERS = {"people": _people}
 
 def prepare(config=None):
     """Create the data folder's folders and starter files that are missing; returns
-    the paths created."""
+    the paths created. What it creates is its owner's only (folders 0700, files 0600):
+    recordings, people and memories are personal."""
     config = config or current()
     created = []
+    if not config.data.exists():
+        config.data.mkdir(parents=True, mode=0o700)
+        created.append(config.data)
     for name in FOLDERS:
         path = getattr(config, name)
         if not path.exists():
-            path.mkdir(parents=True, exist_ok=True)
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
             created.append(path)
     for name, content in STARTERS.items():
         path = getattr(config, name)
         if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             path.write_text(json.dumps(content(), indent=1) + "\n")
+            path.chmod(0o600)
             created.append(path)
     return created
