@@ -24,3 +24,6 @@ tokenizer and the HTTP server are left out. Each changed file says at its top wh
 Model weights are not part of this repository. The expressive voice's weights (Breeze TTS 2)
 are downloaded from their publisher and are under the BreezeBlue Research and Non-Commercial
 License: research and non-commercial use only, the audio they make included.
+
+src/assistant_server/tts/breeze/voices/young-velvet/reference.wav is audio made with Breeze
+TTS 2 and is not MIT: see the NOTICE.md beside it.
