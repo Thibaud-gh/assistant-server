@@ -125,7 +125,8 @@ The computer example's wake word and echo canceller are the one optional install
 
 The assistant on this computer's microphone and speakers. Press Enter, then speak; it
 decides when you have finished and answers, and within a few seconds of its reply you can
-go on without pressing Enter. `q` then Enter quits.
+go on without pressing Enter. `q` then Enter quits. It prints a line for each step: when it
+listens and thinks, the words it heard (`you: ...`) and its reply (`assistant: ...`).
 
 ```bash
 python -m assistant_server                  # on speakers
@@ -137,9 +138,10 @@ The same in your own code:
 ```python
 from assistant_server import Assistant
 from assistant_server.devices import LocalDevice
+from assistant_server.devices.local import EventPrinter
 
 assistant = Assistant().prepare()    # every default; prepare() loads them now
-LocalDevice(assistant, echo_cancelled=False).run()
+LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter()).run()
 ```
 
 `echo_cancelled` says whether the microphone is free of the reply:

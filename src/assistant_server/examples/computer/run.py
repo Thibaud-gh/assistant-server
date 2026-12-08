@@ -20,6 +20,8 @@ import sys
 import threading
 
 from . import wakeword
+from ...defaults import SetupError
+from ...models import MissingModel
 from .audio import AudioUnavailable, SoundDeviceMicrophone, SoundDeviceSpeaker, list_devices
 from .frontend import DeviceFrontEnd, make_canceller
 
@@ -102,7 +104,9 @@ def run_local(assistant, args, log=print):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="python -m assistant_server.examples.computer",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--assistant", help="module:function returning your Assistant (default: Assistant())")
     add_arguments(parser)
@@ -124,4 +128,7 @@ def main(argv=None):
     except AudioUnavailable as error:
         print(f"audio unavailable: {error}", file=sys.stderr)
         return 2
+    except (SetupError, MissingModel) as error:
+        print(error, file=sys.stderr)
+        return 1
     return 0
