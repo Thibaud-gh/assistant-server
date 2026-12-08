@@ -7,7 +7,11 @@
 - the wake word, a key or the page's Talk button start a turn (`front.on_trigger`);
 - the echo canceller sets `echo_cancelled` once it is a strong one and has settled on the
   room (`front.on_echo`), so talking over a reply works from then on;
-- the browser page is the `screen`, and shows the session's events (`ScreenView`).
+- the browser page is the `screen`, and shows the session's events (`ScreenView`);
+- music: it declares music.play_uri and opens what the planner found in the Spotify app
+  (`play_on_this_computer`), so the Spotify search is offered once the Spotify connector is
+  connected in the Claude account (assistant_server.services, docs/services.md). Give your
+  own `actions=` and `perform=` to replace it.
 
 `front` is a DeviceFrontEnd (frontend.py) or anything with its calls and callbacks, such as
 a proxy for a front end on another computer. Every other keyword goes to the DeviceSession.
@@ -15,9 +19,33 @@ a proxy for a front end on another computer. Every other keyword goes to the Dev
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import threading
 
+from ...services.music import ACTIONS as MUSIC_ACTIONS, PLAY
 from ...session import DeviceSession
+
+# The music action this computer carries out.
+PLAY_ACTION = next(action for action in MUSIC_ACTIONS if action["name"] == PLAY)
+
+
+def play_on_this_computer(action, arguments, run=subprocess.run):
+    """music.play_uri: the system opens the spotify: uri, which the Spotify app (installed and
+    signed in) takes. Without the app nothing can open it, and the action fails."""
+    uri = arguments["uri"]
+    if sys.platform == "win32":
+        os.startfile(uri)
+        return "completed"
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    done = run([opener, uri], capture_output=True, timeout=15)
+    if done.returncode != 0:
+        return {
+            "status": "error",
+            "error": "Nothing on this computer opens Spotify links: install the Spotify app",
+        }
+    return "completed"
 
 
 def computer_session(front, assistant, **options):
@@ -25,6 +53,8 @@ def computer_session(front, assistant, **options):
     view = ScreenView(front, primary=getattr(assistant, "primary_asr", None))
     player = Player(front)
     extra = options.pop("on_event", None)
+    if "actions" not in options and "perform" not in options:
+        options.update(actions=[PLAY_ACTION], perform=play_on_this_computer)
 
     def on_event(event):
         view.event(event)

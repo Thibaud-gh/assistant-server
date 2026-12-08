@@ -29,6 +29,7 @@ session does (its own end of speech and resume).
 | wake word | `openwakeword`, `onnxruntime` | Enter, or the screen's Talk button, starts a turn |
 | strong echo cancellation | `livekit` (WebRTC's AEC3) | a weaker canceller runs (SpeexDSP if the system has `libspeexdsp`, else numpy); use headphones to talk over replies |
 | screen | nothing (standard library) | `--no-screen` |
+| music | the Spotify app, installed and signed in, and Spotify connected in your Claude account (`docs/services.md`) | a music request is answered with what to connect; with the connector but no app, playing fails |
 
 ```bash
 pip install -e ".[computer]"
@@ -89,6 +90,10 @@ front.start()
   speaker-to-microphone delay estimated from the audio.
 - **`audio`**: sounddevice microphone and speaker opened at their own rate, the playback
   buffer, and a WAV-file microphone and a null speaker for tests.
+- **music**: the session declares `music.play_uri` (`assistant_server.services.music`) and
+  carries it out by opening the `spotify:` uri with the system's opener (`xdg-open`, `open`),
+  which hands it to the Spotify app (`device.play_on_this_computer`). Pass your own `actions=`
+  and `perform=` to `computer_session` to replace it.
 - **`screen`**: the web page (`screen.html`), served on 127.0.0.1 only; every request
   carries a token made for the run.
 
