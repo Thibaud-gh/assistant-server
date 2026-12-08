@@ -271,37 +271,8 @@ Assistant(
 )
 ```
 
-The defaults are the Claude CLI planner (`planner.claude_cli.ClaudeCLIPlanner`, Sonnet at
-medium effort; its optional hooks are in `Assistant`'s class docstring), the recognisers
-Qwen3-ASR and Nemotron on the GPU (`asr.recognisers.Recognisers`), the voice Breeze TTS 2
-on the GPU (`tts.breeze.BreezeVoice`), and memories and saved skills in the data folder. The
-built-in rules answer thanks, "say that again" and the time. A rule of your own is an
-answer rule like this one, or any object with `classify(text, state) -> Decision` for a
-device command said in full:
-
-```python
-from assistant_server import Assistant, Rule
-from assistant_server.rules import default_rules
-
-class Dice(Rule):
-    name, planners, label = "dice", ("dice.roll",), "Dice"
-    def matches(self, text, state):
-        return "roll a die" in text.lower()
-    def answer(self, text, state, cancel, progress):
-        return {"speech": "Four.", "actions": []}, {"planner": "dice.roll"}
-
-assistant = Assistant(rules=[*default_rules(), Dice()])
-```
-
-When a default cannot be built, the error says what to run: a model to download, the
-`claude` command to install or sign in, or no GPU (then pass `asr=`).
-
-Two judges are on by default: whether more speech after a pause changes the request being
-planned, and, on a device that can pause its speaker, whether speech over a reply is meant
-for the assistant. Each question is a small request through the `claude` command, asked
-only when there is something to judge; a judge that cannot run changes nothing. To turn
-them off: `assistant.resume_judge = False` and `assistant.barge_pause = False`
-([`docs/how-it-works.md`](docs/how-it-works.md)).
+What each default is, a rule of your own, and the two judges (and how to turn them off):
+[`docs/replace-a-default.md`](docs/replace-a-default.md).
 
 ## Dashboard
 
