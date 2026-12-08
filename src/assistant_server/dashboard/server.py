@@ -76,6 +76,8 @@ ALIASES = {
     "turn.cancelled": "assistant.cancelled",
     "turn.ended": "assistant.timeline",
 }
+# Stage names in turn records written before a rename, read as today's names.
+OLD_STAGES = {"gpt": "planner"}
 TRIGGERS = {"wake_word": "wakeword", "button": "wakeword", "follow_up": "followup", "barge_in": "bargein"}
 KEEP_TURNS = 6  # live: the latest turns kept in view
 LIVE_WINDOW = 900  # live: seconds of device events kept
@@ -156,7 +158,11 @@ def observed(e):
 def turn(path, t_wake=None):
     """One turn record, as the page reads it."""
     d = json.loads(Path(path).read_text())
-    events = [e for e in d.get("pipeline_events", []) if e.get("stage") not in ("context", "timeline")]
+    events = [
+        {**e, "stage": OLD_STAGES[e["stage"]]} if e.get("stage") in OLD_STAGES else e
+        for e in d.get("pipeline_events", [])
+        if e.get("stage") not in ("context", "timeline")
+    ]
     hyps = [
         {
             "ms": h.get("received_after_wake_ms"),

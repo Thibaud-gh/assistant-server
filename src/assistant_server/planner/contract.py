@@ -61,7 +61,7 @@ def retry_epoch(retry_at, now=None):
     return moment.timestamp()
 
 
-class CloudLimit:
+class UsageLimitMemory:
     """Remembers a subscription usage limit so requests skip a doomed round trip."""
 
     unavailable = None
@@ -84,7 +84,7 @@ class CloudLimit:
         self.unavailable_until = (
             min(retry, now + self.UNAVAILABLE_RECHECK_S) if retry else now + self.UNAVAILABLE_RECHECK_S
         )
-        self.log("gpt.unavailable", reason=error.reason, retry_at=error.retry_at)
+        self.log("planner.unavailable", reason=error.reason, retry_at=error.retry_at)
 
 
 def custom_mode_of(state):

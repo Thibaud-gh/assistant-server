@@ -1,14 +1,8 @@
-"""Luna out of usage: Bolt answers alone (or says when to retry), never silence."""
+"""A quoted usage-limit reset time: the next time the planner is tried."""
 
 import unittest
 
 from assistant_server.planner.contract import retry_epoch
-
-LIMIT = {
-    "message": "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit "
-    "https://chatgpt.com/settings/usage to purchase more credits or try again at 8:00 PM.",
-    "codexErrorInfo": "usageLimitExceeded",
-}
 
 
 class Classification(unittest.TestCase):

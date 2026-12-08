@@ -1,4 +1,4 @@
-"""One short post-commit acknowledgement, independent of the GPT event reader."""
+"""One short post-commit acknowledgement, independent of the planner's event reader."""
 
 import re
 import threading

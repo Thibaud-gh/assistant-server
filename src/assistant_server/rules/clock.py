@@ -117,7 +117,7 @@ def fast_answer(text, progress=None):
         import uuid
 
         progress(
-            "gpt.tool",
+            "planner.tool",
             tool_id=str(uuid.uuid4()),
             tool_name="Current time",
             state="complete",
@@ -128,7 +128,7 @@ def fast_answer(text, progress=None):
         "clock_calls": 1,
         "clock_timezone": clock["timezone"],
         "clock_observed_at": clock["iso8601"],
-        "gpt_total_ms": round((time.perf_counter() - started) * 1000, 2),
+        "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
     }
 
 

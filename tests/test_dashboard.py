@@ -72,8 +72,8 @@ def one_request(folder, turn="turn-1", at=T0):
             stage(2000, "endpoint", label="Possible ending · still listening", state="active"),
             {"stage": "speculation.input", "request": "what time is it", "revision": 1},
             {"stage": "context", "user_profile": {"memories": {"a": "a private memory"}}},
-            stage(2100, "gpt", label="Planner thinking", state="active", revision=1),
-            stage(3000, "gpt", label="Planner plan ready", state="complete", revision=1),
+            stage(2100, "planner", label="Planner thinking", state="active", revision=1),
+            stage(3000, "planner", label="Planner plan ready", state="complete", revision=1),
             stage(3100, "commit", label="Answer ready", state="complete", revision=1),
             stage(3200, "device", label="skill.open · completed", state="complete"),
             stage(3300, "tts", label="Voice speaking", state="complete"),
@@ -164,6 +164,15 @@ class HistoryTests(unittest.TestCase):
         self.folder.record("t2", [stage(0, "listening", label="Listening")], source=None)
         data = server.history(self.folder.sources, T0 - 1, T0 + 1)
         self.assertEqual(data["turns"][0]["source"], "bargein")
+
+    def test_records_written_before_the_rename_read_with_todays_stage_names(self):
+        self.folder.log(device(T0, "wakeword", session="old"))
+        self.folder.record("old", [stage(100, "gpt", label="Planner thinking", state="active")])
+        events = server.history(self.folder.sources, T0 - 1, T0 + 1)["turns"][0]["events"]
+        self.assertEqual(
+            [(e["stage"], e["label"], e["elapsed_ms"]) for e in events],
+            [("planner", "Planner thinking", 100)],
+        )
 
     def test_missing_records_and_strange_turn_ids_are_skipped(self):
         self.folder.log(

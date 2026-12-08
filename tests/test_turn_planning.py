@@ -35,8 +35,8 @@ class Assistant:
 
     def ask(self, text, state, cancel, progress=None, effort=None, **kw):
         self.asked.append((text, effort, dict(state), kw))
-        progress("gpt.tool", tool_name="Search", state="done")
-        return {"speech": "Blue light scatters.", "actions": []}, {"gpt_total_ms": 5, "planner": "cloud"}
+        progress("planner.tool", tool_name="Search", state="done")
+        return {"speech": "Blue light scatters.", "actions": []}, {"planner_total_ms": 5, "planner": "cloud"}
 
     def planner_data(self, turn, timing):
         return {"planner": timing["planner"]}
@@ -106,7 +106,7 @@ class PlanTests(unittest.TestCase):
         plan = Planning(turn).plan("Close it.", {}, routed(lane=lane))
         self.assertEqual(
             (plan["speech"], turn.metrics["planner"], turn.signals),
-            ("Closed.", "cards.close", [("gpt", "Cards")]),
+            ("Closed.", "cards.close", [("planner", "Cards")]),
         )
 
     def test_close_said_to_an_open_skill(self):

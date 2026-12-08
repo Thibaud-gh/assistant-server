@@ -20,7 +20,7 @@ class Planner:
 
     def ask(self, text, state, cancel, progress=None, timeout=50, effort=None):
         self.asked.append(text)
-        return {"speech": "Light scatters.", "actions": []}, {"gpt_total_ms": 1}
+        return {"speech": "Light scatters.", "actions": []}, {"planner_total_ms": 1}
 
 
 class Dice(Rule):
@@ -63,7 +63,7 @@ class RulesTests(unittest.TestCase):
     def test_an_answer_rule_answers_without_the_planner(self):
         plan, metrics = self.ask("Roll a die for me")
         self.assertEqual((plan["speech"], metrics["planner"]), ("Four.", "dice.roll"))
-        self.assertIn("gpt_total_ms", metrics)
+        self.assertIn("planner_total_ms", metrics)
         self.assertEqual(self.ask("What time is it?")[1]["planner"], "clock.now")
         self.assertEqual(self.planner.asked, [])
 

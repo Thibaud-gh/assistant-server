@@ -126,7 +126,7 @@ class Planning:
             turn.route = assistant.planner_route
             turn.metrics["planner"] = lane.planner
             if lane.note:
-                turn.signal("gpt", lane.note, duration_ms=0)
+                turn.signal("planner", lane.note, duration_ms=0)
             return lane.plan
         if custom and state["custom_skill"]["status"] != "closed" and close_request(text):
             turn.route = assistant.planner_route
@@ -198,7 +198,7 @@ class Planning:
             effort = assistant.choose_effort(turn, text, state)
         turn.route = assistant.planner_route
         turn.signal(
-            "gpt",
+            "planner",
             (fixed_tool.title() + " · direct tool" if fixed_tool else assistant.label + " thinking"),
             state="active",
         )
@@ -238,8 +238,8 @@ class Planning:
         turn.mark(
             "planner.ready",
             planner=timing.get("planner"),
-            took_ms=timing.get("gpt_total_ms"),
-            first_token_ms=timing.get("gpt_first_token_ms"),
+            took_ms=timing.get("planner_total_ms"),
+            first_token_ms=timing.get("planner_first_token_ms"),
             prestarted=timing.get("claude_prewarmed"),
             process_age_ms=timing.get("claude_process_age_ms"),
         )
@@ -248,7 +248,7 @@ class Planning:
         turn.metrics.update(assistant.planner_data(turn, timing))
         planner = timing.get("planner", "")
         planner_label = assistant.planner_label(planner) or assistant.label
-        turn.signal("gpt", planner_label + " plan ready", duration_ms=timing["gpt_total_ms"])
+        turn.signal("planner", planner_label + " plan ready", duration_ms=timing["planner_total_ms"])
         # What to save is the planner's judgement (a fact mentioned inside another
         # request, "from now on ..."): no keyword in the request is required.
         return assistant.validate_plan(plan)
@@ -270,27 +270,27 @@ class Planning:
     def progress(self, event, **kw):
         """The planner's progress (its tools, effort, first token) as the turn's progress lines."""
         turn, assistant = self.turn, self.turn.assistant
-        if event == "gpt.tool":
+        if event == "planner.tool":
             state = kw.pop("state", "active")
             name = kw.get("tool_name", "Tool")
             if state != "active":
                 turn.tool_uses.append(dict(kw, state=state))
             turn.signal("tool", name, state=state, **kw)
             return
-        if event == "gpt.clock":
+        if event == "planner.clock":
             turn.signal("tool", "Checking current time", state="active")
             return
-        if event == "gpt.commentary":
+        if event == "planner.commentary":
             if turn.progress_voice:
                 turn.progress_voice.submit(kw.get("text", ""))
             return
         label = kw.pop("planner_label", assistant.label)
         if kw.get("effort") == "none":
             kw.pop("effort")
-            turn.signal("gpt", label + " · local planning", state="active", **kw)
+            turn.signal("planner", label + " · local planning", state="active", **kw)
             return
         turn.signal(
-            "gpt",
+            "planner",
             (
                 label + " · " + assistant.catalog_label
                 if kw.pop("catalog", False)

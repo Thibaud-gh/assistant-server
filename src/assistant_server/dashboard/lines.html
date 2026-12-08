@@ -299,7 +299,7 @@ function linesOf(chain, device, T) {
           L.rules = { t: e._t, answer: /^needs\b/i.test(lab) ? null : lab, span: L.spans.length - 1, try: L.tries }; stamp(e._t);
           L.rulesList.push(L.rules);
         }
-      } else if (st === "gpt" || st === "tool") {
+      } else if (st === "planner" || st === "tool") {
         const a = [...running].reverse().find(x => x.rev === e.revision && !x.end) || [...running].reverse().find(x => !x.end);
         if (!a) continue;
         if (st === "tool") {

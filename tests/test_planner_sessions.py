@@ -248,7 +248,7 @@ class SessionTests(unittest.TestCase):
         ):
             self.planner.start()
         self.assertFalse(old.exists())
-        self.assertEqual(dict(logged)["gpt.ready"]["sessions_swept"], 1)
+        self.assertEqual(dict(logged)["planner.available"]["sessions_swept"], 1)
 
     def test_the_folder_is_the_one_the_cli_names_after_the_planners_folder(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/config"}):

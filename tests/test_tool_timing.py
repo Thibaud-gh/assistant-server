@@ -26,6 +26,6 @@ class ToolTimingTests(unittest.TestCase):
         self.assertFalse(events)
         plan, metrics = fast_answer("What time is it?", progress=callback)
         self.assertEqual(len(events), 1)
-        self.assertEqual(events[0][0], "gpt.tool")
+        self.assertEqual(events[0][0], "planner.tool")
         self.assertEqual(events[0][1]["state"], "complete")
         self.assertGreaterEqual(events[0][1]["duration_ms"], 0)
