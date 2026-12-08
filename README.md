@@ -92,6 +92,11 @@ The computer example's wake word and echo canceller are the one optional install
    (Settings, Connectors); there is nothing else to install. Travel times (Google Maps)
    need a key: see [`docs/services.md`](docs/services.md), which also gives the details and
    limits of all three (the calendar is read-only, and playing music is the device's job).
+   To see which are set up:
+
+   ```bash
+   python -m assistant_server.services
+   ```
 
 2. **Download the models.** No model is part of this package. One command fetches each
    from its publisher, at a pinned revision, checks every file's size and SHA-256, and
@@ -164,7 +169,9 @@ For a wake word and a real echo canceller on speakers, run the computer example:
 
 A smart speaker in another room streams its microphone to the server. It cancels its own
 echo, has its own end-of-speech detector and a touch screen. Your code receives what it
-sends, over whatever connection it has, and gives it to one `DeviceSession`:
+sends, over whatever connection it has, and gives it to one `DeviceSession`. This example
+is illustrative and does not run as it is: `speaker` stands for your device's own code, and
+`pcm`, `sample`, `p`, `name` and `data` for what its messages carry.
 
 ```python
 from assistant_server import Assistant, DeviceSession
@@ -278,15 +285,21 @@ python -m assistant_server.dashboard --port 8780      # http://127.0.0.1:8780/
 
 A live map of each request (listening, pauses and resumes, the planner, the reply), read
 from the event log in the data folder; `/?history=FROM/TO` replays a past stretch. To fill
-the event log, give the assistant and its sessions the same `EventLog`:
+the event log, give the assistant and its sessions the same `EventLog`. Example 1 with an
+event log:
 
 ```python
+from assistant_server import Assistant
 from assistant_server.config import EventLog
+from assistant_server.devices import LocalDevice
+from assistant_server.devices.local import EventPrinter
 
 log = EventLog()
-assistant = Assistant(log=log)
-session = DeviceSession(assistant, play=speaker.play, log=log)
+assistant = Assistant(log=log).prepare()
+LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter(), log=log).run()
 ```
+
+With a device of your own, pass the same `log=log` to its `DeviceSession`.
 
 See `src/assistant_server/dashboard/README.md`.
 
@@ -301,11 +314,24 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | CPU models (end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
 | the voice | `models/tts/` |
 | memories and preferences | `memory/` |
-| saved skills | `skills/` |
-| people and their voice signatures | `people/people.json` |
-| the planner's working folder | `planner/` |
-| recorded turns | `recordings/` |
-| the event log | `events.jsonl` |
+| saved skills, and pictures in the gallery | `skills/default/skills/`, `skills/default/pictures/` |
+| people and their voice signatures (`enrol`) | `people/people.json` |
+| the planner's own files: its tool servers' settings, `calendars.json`, `google-maps.key` | `planner/` |
+| recorded turns, which the dashboard replays (an integration's recorder writes them) | `recordings/` |
+| the event log (when you give an `EventLog`) | `events.jsonl` |
+
+Enrolment also creates the empty folders `voices/`, `journal/` and `recordings/`: the places
+the layout keeps for an integration's own records; the package itself writes nothing there.
+
+Not in the data folder:
+
+- the folder the `claude` command runs in for the planner and the judges:
+  `~/.cache/assistant-server/planner-cwd` (`ASSISTANT_SERVER_PLANNER_CWD` names another),
+  empty, outside any repository so that no project's instructions reach the planner;
+- the `claude` command's own files: its sign-in, and the sessions the planner saves under
+  `~/.claude/projects/` (in the folder named after the one above). The planner deletes each
+  session once nothing uses it, and at start those an earlier run left behind for more than
+  an hour.
 
 `python -m assistant_server.models status` prints each model's folder. An install made
 before this layout keeps its own with a `layout.json` in its data folder: every entry of
