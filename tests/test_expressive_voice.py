@@ -144,7 +144,7 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(contract.voice_note(), "")
 
         class Styled:
-            styles = tuple(styles.STYLES)
+            styles = True
 
             def chunks(self, text, cancel, **options):
                 yield np.zeros(160, dtype=np.int16)
@@ -160,6 +160,14 @@ class PlannerTests(unittest.TestCase):
         CATALOG.voices = ("normal",)
         Assistant(planner=False, tts=object())
         self.assertEqual(CATALOG.voices, ("normal",))
+
+    def test_choices_an_integration_set_are_kept(self):
+        class Styled:
+            styles = True
+
+        CATALOG.voices = ("normal", "calm")
+        Assistant(planner=False, tts=Styled())
+        self.assertEqual(CATALOG.voices, ("normal", "calm"))
 
 
 class WorkerTests(unittest.TestCase):

@@ -67,8 +67,8 @@ class BreezeVoice:
 
     voice_label = "Breeze TTS 2"
     needs_owner = True
-    # The delivery styles the planner may choose (Assistant offers them to the planner).
-    styles = tuple(styles.STYLES)
+    # It performs the delivery styles of tts.styles (the Assistant offers them to the planner).
+    styles = True
 
     def __init__(self, voice=None, resident=True, config=None, log=None):
         self.config = config or current()

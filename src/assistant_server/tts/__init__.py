@@ -9,10 +9,9 @@ and stops early when `cancel` (a threading.Event) is set. `on_chunk(stats)` is g
 {"compute_ms", "audio_ms"} for each piece of audio made. `owner` (the turn id) is passed
 only to a voice with `needs_owner = True` (one that shares a GPU with the recognisers and
 must know whose turn it speaks for), and `style` (a delivery style the planner chose) only
-to a voice with `styles`, the names of the styles it can perform (tts.styles.STYLES): the
-Assistant offers them to the planner, which may then also write vocal events such as
-"(laugh)" into the speech; to any other voice the text is given without them
-(Assistant.unstyled). `voice_label` names it in the progress labels, `prepare()` (optional)
+to a voice with `styles = True`, one that performs the styles of tts.styles: the Assistant
+offers them to the planner, which may then also write vocal events such as "(laugh)" into
+the speech; to any other voice the text is given without them (Assistant.unstyled). `voice_label` names it in the progress labels, `prepare()` (optional)
 loads its model, `share_gpu(recognisers)` (optional) lets a voice on the GPU take turns with
 the recognisers, and `close()` is called when the Assistant closes.
 

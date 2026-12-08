@@ -59,7 +59,7 @@ class Assistant:
     tts: the voice (assistant_server.tts.TTS: `chunks(text, cancel, ...)` yielding int16
         audio at 16 kHz). Default: the CPU voice (tts.pocket.PocketVoice). The expressive
         voice on the GPU: `tts=BreezeVoice()` (tts.breeze): the planner then chooses a style
-        for each reply (its `styles`), and the voice takes turns on the GPU with the default
+        for each reply (its `styles = True`), and the voice takes turns on the GPU with the default
         recognisers (its `share_gpu`, before the first capture: prepare() does it).
     memory: memories and preferences (memory.lists.MemoryLists). Default: in the data
         folder.
@@ -184,13 +184,15 @@ class Assistant:
         self._offer_styles(value)
 
     def _offer_styles(self, voice):
-        """A voice that performs delivery styles (its `styles`) lets the planner choose one per
-        reply: plan["voice"] (planner.actions.CATALOG.voices), and the planner is told how."""
-        names = getattr(voice, "styles", None) if voice else None
-        if names:
+        """A voice that performs the delivery styles (`styles = True`) lets the planner choose
+        one per reply, from tts.styles.VOICES (plan["voice"], planner.actions.CATALOG.voices),
+        and the planner is told how. An integration that set its own choices keeps them."""
+        if voice and getattr(voice, "styles", False) is True:
             from .planner.actions import CATALOG
+            from .tts.styles import VOICES
 
-            CATALOG.voices = ("normal", *names)
+            if CATALOG.voices == ("normal",):
+                CATALOG.voices = VOICES
 
     def _share_gpu(self):
         """A voice on the GPU takes turns with the recognisers this Assistant built (its

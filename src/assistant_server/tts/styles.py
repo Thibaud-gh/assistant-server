@@ -1,6 +1,6 @@
 """How a reply can be delivered: the styles the planner chooses from, and the voice folders.
 
-A voice that can perform styles (one with `styles`, such as the expressive voice
+A voice that can perform styles (one with `styles = True`, such as the expressive voice
 tts.breeze.BreezeVoice) lets the planner choose one per reply: plan["voice"] is "normal" or
 one of STYLES, and the speech may hold vocal events (VOCAL_EVENTS) where they would
 naturally happen. The voice is designed from a text description: a reply in a style keeps
