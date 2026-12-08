@@ -13,7 +13,9 @@ read from the prompt cache instead of being written again. Which session a proce
 from, and when each saved session is deleted, is decided by sessions.SavedSessions; this
 module starts the processes and runs the requests.
 
-An integration subclasses ClaudeCLIPlanner and overrides its plug-in points: the
+By default it offers the services that are set up (assistant_server.services: the
+calendar, travel times, music) and tells the planner which are not, with the sentence to
+say. An integration subclasses ClaudeCLIPlanner and overrides its plug-in points: the
 standing rules and the skills' instructions, the tool servers and account connectors it
 offers, the response schema, its own request shape (mode_of) and environment (variant),
 what a request reads through its tools (_on_block) and what the plan becomes after
@@ -30,12 +32,15 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from typing import NamedTuple
 
+from .. import services
 from ..rules.clock import fast_answer
 from ..config import current
+from ..services import connector_tool
 from ..skills.edits import EditRefused, check_edits
 from ..tool_timing import ToolTiming
 from .actions import CATALOG, tolerate_mixed_slots
@@ -87,11 +92,6 @@ def claude_executable():
         ),
         None,
     )
-
-
-def connector_tool(server, tool=None):
-    """The CLI's name for a claude.ai connector (and one of its tools)."""
-    return "mcp__claude_ai_" + re.sub(r"[^A-Za-z0-9]", "_", server) + ("__" + tool if tool else "")
 
 
 def list_connectors(timeout=40):
@@ -299,14 +299,20 @@ class ClaudeCLIPlanner(CloudLimit):
     WARM_MAX_AGE_S = 600
     # How long a new core waits for the account's connectors before its first request.
     CORE_SETTLE_S = 2.5
+    # How old a process must be before a request is sent to it while connectors are in use.
+    CONNECTOR_SETTLE_S = 2.0
 
-    def __init__(self, model="sonnet", effort="medium", directory=None, log=lambda *a, **kw: None):
+    def __init__(
+        self, model="sonnet", effort="medium", directory=None, log=lambda *a, **kw: None, config=None
+    ):
         if effort not in {"low", "medium", "high"}:
             effort = "medium"
         self.model = model
         self.effort = effort
         self.log = log
-        self.directory = Path(directory if directory is not None else current().planner).resolve()
+        # The data folder the services are read from (config.current() when not given).
+        self._config = config
+        self.directory = Path(directory if directory is not None else self.config.planner).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.directory.chmod(0o700)
         self.cwd = planner_cwd(self.directory, log)
@@ -321,13 +327,21 @@ class ClaudeCLIPlanner(CloudLimit):
         self.release_timer = None
         self.closed = False
         self.mcp_config = self.directory / "mcp.json"
-        # Filled at start(): the claude.ai connectors connected on the CLI's account.
+        # Filled at start(): the claude.ai connectors connected on the CLI's account, and
+        # the services with local tools that are set up (their tool server is started).
         self.connectors = []
+        self.local_services = []
         self._started = False
         # Which saved session each process forks from, and when each may be deleted.
         self.saved = SavedSessions(self._on_disk)
         # The timers that expire answers not used (cancelled at close).
         self.timers = set()
+
+    @property
+    def config(self):
+        if self._config is None:
+            self._config = current()
+        return self._config
 
     @property
     def label(self):
@@ -342,21 +356,40 @@ class ClaudeCLIPlanner(CloudLimit):
     def prepare(self):
         """Once before the first request: start what the tool servers need."""
 
-    # Names of the local tool servers (MCP) this planner offers: their tools are mcp__<name>__*.
-    TOOL_SERVERS = ()
+    @property
+    def TOOL_SERVERS(self):
+        """Names of the local tool servers (MCP) this planner offers: their tools are
+        mcp__<name>__*. By default the services' tool server, when a service with local
+        tools is set up."""
+        return (services.TOOL_SERVER,) if self.local_services else ()
 
     def tool_servers(self):
         """{name: MCP server config} for TOOL_SERVERS, written for the CLI at start."""
-        return {}
+        self.local_services = services.local_ready(self.config)
+        if not self.local_services:
+            return {}
+        return {
+            services.TOOL_SERVER: {
+                "command": sys.executable,
+                "args": ["-m", "assistant_server.services.tools"],
+                "env": {"ASSISTANT_SERVER_DATA": str(self.config.data)},
+            }
+        }
+
+    def services_ready(self):
+        """Names of the services set up on this install (services.ready)."""
+        return services.ready(self.config, self.connectors, self.local_services)
 
     def connector_names(self):
         """The account's connectors this planner uses (for the log)."""
-        return []
+        used = {s.connector for s in services.services() if s.name in self.services_ready()}
+        return [name for name in self.connectors if name in used]
 
     def _connector_flags(self, variant=None):
-        """(allowed tools, disallowed tools, prompt notes) for the account's connectors.
-        By default every connector is switched off."""
-        return [], [connector_tool(name) for name in self.connectors], ""
+        """(allowed tools, disallowed tools, prompt notes) for the account's connectors: the
+        services that are set up and apply to the device, and the rule for those that are
+        not (services.flags). Every other connector is switched off."""
+        return services.flags(self.services_ready(), self.connectors, self.config, CATALOG.everything())
 
     def base_instructions(self):
         """The standing rules, first in the system prompt."""
@@ -400,23 +433,62 @@ class ClaudeCLIPlanner(CloudLimit):
 
     @contextlib.contextmanager
     def _request(self, state, cancel):
-        """One request's own context (what it reads through its tools), for the hooks below."""
-        yield {}
+        """One request's own context (what it reads through its tools), for the hooks below:
+        by default the services' tool calls ({id: [service, tool, result]})."""
+        yield {"service_calls": {}}
 
     def _before_send(self, worker, state, cancel, request):
-        """The request's process is chosen; the turn is sent next (it may wait here)."""
+        """The request's process is chosen; the turn is sent next (it may wait here).
+
+        By default, while the account's connectors are in use, a process younger than
+        CONNECTOR_SETTLE_S waits: the connectors attach about half a second after the CLI
+        starts, and a request sent before then plans without them. A process started when
+        listening started is older than that already."""
+        if not self.connector_names():
+            return
+        while time.monotonic() - worker.started < self.CONNECTOR_SETTLE_S:
+            if cancel.is_set():
+                raise Cancelled()
+            time.sleep(0.05)
 
     def _claim(self, worker, request):
         """This process prepares this request (its tool calls are this request's)."""
 
     def _on_block(self, kind, block, tools, open_tools, counts, progress, request):
-        """A content block of the stream: an assistant's tool call or a tool's result."""
+        """A content block of the stream: an assistant's tool call or a tool's result.
+        By default: the web search, and the services' tools (labelled, checked, and their
+        results kept for the services' checks of the plan)."""
         if kind == "assistant":
             self._tool_started(block, tools, open_tools, counts, progress)
+            self._service_started(block, tools, open_tools, request)
+        self._service_finished(block, request)
         self._tool_finished(block, tools, open_tools)
 
+    def _service_started(self, block, tools, open_tools, request):
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            return
+        identity, name = block.get("id"), str(block.get("name", ""))
+        service, tool = services.owner(name)
+        if service is None or not identity or identity in open_tools:
+            return
+        service.check_call(tool, block.get("input") or {}, self.config)
+        request.setdefault("service_calls", {})[identity] = [service, tool, None]
+        open_tools[identity] = service.label(tool)
+        tools.begin(identity, service.label(tool))
+
+    @staticmethod
+    def _service_finished(block, request):
+        calls = request.get("service_calls") or {}
+        if isinstance(block, dict) and str(block.get("type", "")).endswith("tool_result"):
+            if block.get("tool_use_id") in calls:
+                calls[block["tool_use_id"]][2] = block.get("content")
+
     def _finish(self, plan, state, request):
-        """(plan, extra metrics) once the plan is valid and its speech clean."""
+        """(plan, extra metrics) once the plan is valid and its speech clean. By default
+        each service checks the plan against its own tools' results in this request."""
+        calls = list((request.get("service_calls") or {}).values())
+        for service in services.services():
+            service.check_plan(plan, [(tool, result) for owner, tool, result in calls if owner is service])
         return plan, {}
 
     # ---- start --------------------------------------------------------------------------
