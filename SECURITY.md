@@ -77,7 +77,7 @@ limits what the planner, the code it writes and the pages it writes can reach.
 - **Someone with your user account**, or root, on this computer: they can read the data
   folder and change the code.
 - **The dashboard on the network.** It binds to 127.0.0.1 and has no authentication; with
-  `--host 0.0.0.0` anyone on your network can read every transcript.
+  `--host` set to an address on your network, anyone on it can read every transcript.
 - **The `claude` command itself, the connectors, and the models' publishers** are trusted.
 
 ## The mechanisms
