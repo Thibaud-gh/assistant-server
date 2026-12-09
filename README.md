@@ -47,6 +47,11 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
   stayed free.
   The PyTorch that `pip` installs (2.11 from PyPI) is built for CUDA 13.0, which needs an
   NVIDIA driver of the 580 series or newer.
+- 16 GB of RAM. Measured with both recognisers and the voice loaded: the assistant and the
+  voice's process together peaked at 5.8 GiB resident (5,916 MiB; the voice alone 4.2 GiB),
+  and on a 16 GB desktop with other programs open the available memory fell to 2.2 GiB. The
+  voice's weights are read from their files as they move to the GPU, not copied into memory
+  first; its text-embedding tables (1.7 GB) stay in memory, where they run.
 - A Claude account, for the planner (see [One-time setup](#one-time-setup)).
 - Four system packages (Debian and Ubuntu:
   `apt install python3-venv bubblewrap libportaudio2 libc++1`): venv, for the package's own
