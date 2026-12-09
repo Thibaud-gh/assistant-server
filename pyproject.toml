@@ -20,9 +20,11 @@ dependencies = [
     "jsonschema",
     "torch>=2.11,<2.12",
     "torchaudio==2.11.0",
-    "transformers>=5",
+    # Exact versions for the two the voice's carried code depends on: transformers 5.27 changed a
+    # class the audio tokenizer sets up, and the voice failed to load (found by a fresh install).
+    "transformers==5.20.2",
     "accelerate",
-    "bitsandbytes",
+    "bitsandbytes==0.49.2",
     "librosa",
     "onnxruntime",
     "ten-vad",
