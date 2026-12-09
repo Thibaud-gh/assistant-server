@@ -62,7 +62,7 @@ def main(argv=None):
         input=device(args.input),
         output=device(args.output),
         echo_cancelled=args.headphones,
-        on_event=EventPrinter(),
+        on_event=EventPrinter(recogniser=assistant.primary_asr),
         # Music found by the planner opens in this computer's Spotify app.
         actions=[PLAY_ACTION],
         perform=play_on_this_computer,

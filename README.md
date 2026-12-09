@@ -166,7 +166,7 @@ from assistant_server.devices import LocalDevice
 from assistant_server.devices.local import EventPrinter
 
 assistant = Assistant().prepare()    # every default; prepare() loads them now
-LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter()).run()
+LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter(recogniser=assistant.primary_asr)).run()
 ```
 
 `echo_cancelled` says whether the microphone is free of the reply:
@@ -312,7 +312,7 @@ from assistant_server.devices.local import EventPrinter
 
 log = EventLog()
 assistant = Assistant(log=log).prepare()
-LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter(), log=log).run()
+LocalDevice(assistant, echo_cancelled=False, on_event=EventPrinter(recogniser=assistant.primary_asr), log=log).run()
 ```
 
 With a device of your own, pass the same `log=log` to its `DeviceSession`.

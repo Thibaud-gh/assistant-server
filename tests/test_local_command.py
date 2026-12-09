@@ -114,3 +114,12 @@ class EventPrinterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EventPrinterRecogniserTests(unittest.TestCase):
+    def test_only_the_main_recognisers_words_are_printed(self):
+        lines = []
+        show = EventPrinter(lines.append, recogniser="qwen")
+        show({"event": "transcript.final", "turn_id": "a", "model": "qwen", "text": "What time is it?"})
+        show({"event": "transcript.final", "turn_id": "a", "model": "nemotron", "text": "Whatever is it"})
+        self.assertEqual(lines, ["you: What time is it?"])

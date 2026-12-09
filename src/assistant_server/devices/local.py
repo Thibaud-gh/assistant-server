@@ -28,8 +28,12 @@ class EventPrinter:
     to see: when it listens, thinks and is idle again, the words it heard, its reply, and
     errors."""
 
-    def __init__(self, say=print):
+    def __init__(self, say=print, recogniser=None):
+        """`recogniser`: whose words are printed (the assistant's `primary_asr`); the second
+        recogniser's hearing is evidence for the end of speech, not what the person said.
+        None: every recogniser's."""
         self.say = say
+        self.recogniser = recogniser
         # The words last printed for each turn still going on.
         self.heard = {}
         # A reply was printed since listening last started (what follows it is no thinking).
@@ -40,7 +44,11 @@ class EventPrinter:
         if name == "state" and (state in ("listening", "idle") or (state == "thinking" and not self.replied)):
             self.replied = self.replied and state != "listening"
             self.say("(%s)" % state)
-        elif name == "transcript.final" and self.heard.get(event.get("turn_id")) != event.get("text"):
+        elif (
+            name == "transcript.final"
+            and (self.recogniser is None or event.get("model") in (None, self.recogniser))
+            and self.heard.get(event.get("turn_id")) != event.get("text")
+        ):
             # A request heard again once it went on after a pause is printed again.
             self.heard[event.get("turn_id")] = event.get("text")
             self.say("you: " + (event.get("text") or "(nothing heard)"))
