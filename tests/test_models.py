@@ -3,6 +3,7 @@ and hashes, nothing replaced by a bad download, status and the recogniser manife
 
 import contextlib
 import hashlib
+import http.client
 import http.server
 import io
 import json
@@ -11,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import urllib.error
 
 from assistant_server import models
 from assistant_server.config import Config
@@ -100,8 +102,87 @@ class ModelsTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), data)
         self.assertEqual(asked, [None, "bytes=30000-"])
         self.assertIn("    resuming at 30.0 kB of 102.4 kB", lines)
-        self.assertIn("    100%  102.4 kB of 102.4 kB", lines)
+        self.assertTrue(any(line.startswith("    100%  102.4 kB of 102.4 kB, ") for line in lines), lines)
+        self.assertTrue(lines[-1].endswith(" MB/s"), lines)
         self.assertFalse(target.with_name("big.bin.part").exists())
+
+    def publisher(self, data, cut):
+        """A local publisher of `data` whose first `cut` answers stop early: the first after
+        30,000 bytes, the others at once."""
+        asked = []
+
+        class Publisher(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.headers.get("Range"))
+                start = int(self.headers["Range"][6:-1]) if self.headers.get("Range") else 0
+                body = data[start:]
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body if len(asked) > cut else body[: 30000 if len(asked) == 1 else 0])
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Publisher)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = "http://127.0.0.1:%d/big.bin" % server.server_port
+        return models.File("big.bin", url, len(data), hashlib.sha256(data).hexdigest()), asked
+
+    def test_a_dropped_download_goes_on_by_itself_a_few_times(self):
+        data = bytes(range(256)) * 400
+        file, asked = self.publisher(data, cut=1)
+        self.model = models.Model("toy", "toy", "asr_models", "toy", "MIT", "https://example.org", (file,))
+        lines = []
+        with (
+            mock.patch.dict(models.MODELS, {"toy": self.model}),
+            mock.patch.object(models, "RETRY_WAIT", 0),
+        ):
+            folder = models.download("toy", self.config, lines.append)
+        self.assertEqual((folder / "big.bin").read_bytes(), data)
+        self.assertEqual(asked, [None, "bytes=30000-"])
+        self.assertTrue(any("(attempt 2 of 5)" in line for line in lines), lines)
+        # A link that keeps dropping: the command stops after five attempts, keeping the part.
+        (folder / "big.bin").unlink()
+        file, asked = self.publisher(data, cut=99)
+        self.model = models.Model("toy", "toy", "asr_models", "toy", "MIT", "https://example.org", (file,))
+        with (
+            mock.patch.dict(models.MODELS, {"toy": self.model}),
+            mock.patch.object(models, "RETRY_WAIT", 0),
+        ):
+            with self.assertRaises(OSError):
+                models.download("toy", self.config, lines.append)
+            self.assertEqual(len(asked), 5)
+            self.assertEqual(models.state("toy", self.config), "partial (30.0 kB of 102.4 kB)")
+
+    def test_a_publisher_error_is_not_tried_again(self):
+        error = urllib.error.HTTPError("https://example.org", 404, "Not Found", {}, None)
+        self.assertFalse(models.dropped(error))
+        self.assertFalse(models.dropped(OSError(28, "No space left on device")))
+        self.assertTrue(models.dropped(TimeoutError("The read operation timed out")))
+        self.assertTrue(models.dropped(urllib.error.URLError(TimeoutError("timed out"))))
+        self.assertTrue(models.dropped(http.client.IncompleteRead(b"", 10)))
+
+    def test_status_names_a_partial_download_and_what_to_run(self):
+        folder = self.model.folder(self.config)
+        folder.mkdir(parents=True)
+        (folder / "a.json").write_bytes(b"{}")
+        (folder / "weights.bin.part").write_bytes(b"w" * 400)
+        self.assertEqual(models.state("toy", self.config), "partial (402 B of 1.0 kB)")
+        out = io.StringIO()
+        with (
+            mock.patch.dict("os.environ", {"ASSISTANT_SERVER_DATA": str(self.config.data)}),
+            mock.patch.object(models, "ten_vad_line", return_value="ten-vad: stand-in"),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(models.main(["status"]), 1)
+        self.assertIn("toy             partial (402 B of 1.0 kB) models/asr/toy", out.getvalue())
+        self.assertIn(
+            "to download (a partial download goes on where it stopped): python -m assistant_server.models download",
+            out.getvalue(),
+        )
 
     def test_a_missing_model_says_what_to_run(self):
         with self.assertRaises(models.MissingModel) as raised:

@@ -187,6 +187,8 @@ class BreezeEngine:
         self.instruction = voice["description"]
         self.reference = voice["reference"]
         self.tokenizer = AutoTokenizer.from_pretrained(folder, fix_mistral_regex=False, local_files_only=True)
+        # On the CPU the bfloat16 weights stay mapped from their files (no copy: measured, 1 MB
+        # more anonymous memory for 6.6 GiB of weights); each layer below is read as it moves.
         model = BreezeForConditionalGeneration.from_pretrained(
             folder,
             config=BreezeConfig.from_pretrained(folder),

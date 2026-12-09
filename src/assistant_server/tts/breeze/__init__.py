@@ -41,6 +41,22 @@ DEFAULT_VOICE = VOICES / "young-velvet"
 # Bounds of one worker answer and one PCM chunk (the worker's are smaller).
 MAX_LINE = 131072
 MAX_CHUNK = 65536
+# The first load's deadline: on a 16 GB desktop it took about 4 minutes (measured: 244 s).
+FIRST_LOAD_S = 600
+
+
+def work_folder(config):
+    """The worker's own folder in the data folder: its log and the compile caches (TorchInductor,
+    Triton) that make starts after the first shorter."""
+    return config.tts_models / "breeze-work"
+
+
+def loading_line(config):
+    """What a command prints while the voice loads (the times measured on a 16 GB desktop)."""
+    return (
+        "Loading the voice: about 4 minutes the first time, while it compiles parts of itself\n"
+        "(kept for later starts in %s), under 3 minutes after..." % work_folder(config)
+    )
 
 
 class _Cancellation:
@@ -60,7 +76,7 @@ class BreezeVoice:
     """The TTS protocol (assistant_server.tts) over Breeze TTS 2 in a worker process.
 
     voice: a voice folder (default: Young Velvet). resident: keep the weights on the GPU
-    between replies (measured: about 3.5 GB beside both recognisers on a 12 GB card); False
+    between replies (measured: 3,941 MiB of the card, 3,540 MiB of it PyTorch's); False
     moves what can move to the CPU while the recognisers work, and back before each reply
     (about 0.3 s more before the first sound)."""
 
@@ -98,7 +114,7 @@ class BreezeVoice:
     def worker(self):
         """(command, working folder, environment, log file) of the worker process."""
         folder = models.require("voice", self.config, hash_files=False)
-        work = self.config.tts_models / "breeze-work"
+        work = work_folder(self.config)
         command = [sys.executable, "-m", "assistant_server.tts.breeze.worker", "--model", str(folder)]
         command += ["--voice", str(self.voice)] + (["--resident"] if self.resident else [])
         environment = dict(
@@ -278,7 +294,8 @@ class BreezeVoice:
         self.gpu = recognisers
 
     def prepare(self):
-        """Load the model now (a minute or so the first time), not at the first reply."""
+        """Load the model now, not at the first reply: about 4 minutes the first time (it
+        compiles parts of itself into work_folder()), under 3 minutes after."""
         with self._lease(None, threading.Event()):
             pass
 
@@ -294,7 +311,7 @@ class BreezeVoice:
             yield
 
     def activate(self, cancel):
-        stats = self._rpc("activate", cancel, timeout=300 if not self.loaded else 30)
+        stats = self._rpc("activate", cancel, timeout=FIRST_LOAD_S if not self.loaded else 30)
         self.loaded = True
         self.log("tts.breeze.active", **stats)
         return stats

@@ -42,19 +42,24 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
 - Linux and Python 3.10 or newer.
 - An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
   weights, and Nemotron streaming 0.6B, 2.5 GB) and the voice (Breeze TTS 2, 7.7 GB of
-  weights, quantized on the GPU). Measured on a 12 GB card (RTX 4070 Ti) holding all three:
-  the voice's process reserved 3,540 MiB at its peak, and at least 2,323 MiB of the card
-  stayed free.
+  weights, quantized on the GPU). Measured on a 12 GB card (RTX 4070 Ti, 11,853 MiB) holding
+  all three: the assistant used 9,384 MiB of it at its peak (9,852 MiB with what the desktop
+  itself used), and the voice alone 3,941 MiB.
   The PyTorch that `pip` installs (2.11 from PyPI) is built for CUDA 13.0, which needs an
   NVIDIA driver of the 580 series or newer.
+- 16 GB of RAM. Measured with both recognisers and the voice loaded: the assistant and the
+  voice's process together peaked at 5.8 GiB resident (5,916 MiB; the voice alone 4.2 GiB),
+  and on a 16 GB desktop with other programs open the available memory fell to 2.2 GiB. The
+  voice's weights are read from their files as they move to the GPU, not copied into memory
+  first; its text-embedding tables (1.7 GB) stay in memory, where they run.
 - A Claude account, for the planner (see [One-time setup](#one-time-setup)).
 - Four system packages (Debian and Ubuntu:
   `apt install python3-venv bubblewrap libportaudio2 libc++1`): venv, for the package's own
   Python environment; bubblewrap, the sandbox the actions of skills built by voice run in;
   PortAudio, for this computer's microphone and speakers; libc++, for the speech detector
   (TEN VAD).
-- About 20 GB of disk: the Python environment takes about 5 GB (PyTorch and its CUDA
-  libraries), the models about 14.3 GB (13.3 GiB).
+- About 20 GB of disk: the Python environment takes about 5.8 GB (PyTorch and its CUDA
+  libraries), the models 14.3 GB (13.3 GiB), of which the voice 7.7 GB.
 
 The speech detector and the end-of-turn models run on the CPU.
 
@@ -69,7 +74,7 @@ pip install -e .
 
 The package installs into its own environment (`.venv`): recent Debian and Ubuntu refuse
 `pip install` into the system's Python. Activate it (`source .venv/bin/activate`) in each
-new shell before the commands below. It fills about 5 GB.
+new shell before the commands below. It fills about 5.8 GB.
 
 The computer example's wake word and echo canceller are the one optional install:
 `pip install -e ".[computer]"`.
@@ -110,9 +115,11 @@ The computer example's wake word and echo canceller are the one optional install
    python -m assistant_server.models status         # which files are there, at their sizes
    ```
 
-   A download that stops (a dropped connection) goes on where it stopped when you run the
-   same command again. `status` checks that every file is there at its pinned size
-   (`--verify` also checks its SHA-256) and that the speech detector loads; the models
+   Large files print a line every 5 % or every 30 s, with the rate. A timeout or a dropped
+   connection is tried again by itself, from where it stopped (five attempts in all); after
+   that, the same command goes on where it stopped. `status` checks that every file is there
+   at its pinned size (`--verify` also checks its SHA-256), shows a download that stopped
+   part of the way as `partial`, and checks that the speech detector loads; the models
    themselves load when the assistant starts.
 
 3. **Optional: teach it your voices.** Enrol each person from a few clips of their speech,
@@ -145,6 +152,11 @@ listens and thinks, the words it heard (`you: ...`) and its reply (`assistant: .
 python -m assistant_server                  # on speakers
 python -m assistant_server --headphones     # with headphones
 ```
+
+The first start took 5 minutes until "Press Enter" (300 s: the recognisers about one minute,
+then the voice about four, see [The voice](#the-voice)); later starts are shorter. It prints
+what it is loading meanwhile. Then, asked "What time is it?", its spoken answer (a rule's)
+began 2.3 s after the end of the speech; an answer from Claude takes a few seconds more.
 
 The same in your own code:
 
@@ -244,10 +256,16 @@ The voice performs the reply rather than reading it: Breeze TTS 2 on the GPU, sp
 Young Velvet, a voice designed from a description. The planner chooses how each reply is
 delivered (excited, cheeky, sarcastic, whisper, sad, serious, dramatic, or the usual voice)
 and may write a laugh or a sigh into it; asked to "say it sarcastically", it does.
-`Assistant.prepare()` loads it (about a minute the first time) and lets it take turns on the
-GPU with the recognisers; the command and the examples call it.
+`Assistant.prepare()` loads it and lets it take turns on the GPU with the recognisers; the
+command and the examples call it. It is the slow part of a start: it reads its 7.7 GB of
+weights, quantizes them on the GPU, compiles its depth decoder and captures CUDA graphs. The
+first time it took about 4 minutes on a 16 GB desktop with little memory free (the compile
+is then cached in the data folder, `models/tts/breeze-work/`); the second time 2.7 minutes
+on the same desktop, and 40 to 75 s on a desktop where it starts every day.
 
-To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)" --style cheeky`.
+To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)" --style cheeky`
+writes the reply to `speech.wav` in the current folder (`--out` names another file) and says
+where; it plays nothing, so open the file in any audio player (`aplay speech.wav`).
 How the voice is made, how to design your own from a description, and the styles:
 [`docs/voices.md`](docs/voices.md).
 
@@ -311,6 +329,7 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | recognisers | `models/asr/` |
 | CPU models (end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
 | the voice | `models/tts/` |
+| the voice's compile caches (TorchInductor, Triton), which make later starts shorter, and its process's log | `models/tts/breeze-work/` |
 | memories and preferences | `memory/` |
 | saved skills, and pictures in the gallery | `skills/default/skills/`, `skills/default/pictures/` |
 | people and their voice signatures (`enrol`) | `people/people.json` |

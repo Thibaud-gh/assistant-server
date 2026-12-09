@@ -36,16 +36,24 @@ def main(argv=None):
         print(sounddevice.query_devices())
         return 0
     from .assistant import Assistant
-    from .defaults import SetupError
+    from .defaults import SetupError, hide_harmless_warnings
     from .devices.local import EventPrinter, LocalDevice
     from .models import MissingModel
     from .services.music import PLAY_ACTION, play_on_this_computer
+    from .tts.breeze import loading_line
 
     device = lambda value: int(value) if value is not None and value.isdigit() else value  # noqa: E731
-    print("Loading the models and starting the planner...", flush=True)
+    hide_harmless_warnings()
+    assistant = Assistant()
     try:
+        # prepare()'s order, with a line before each long step: the planner (its sign-in is
+        # checked first), the recognisers, then the voice, the stores and the planner's start.
+        assistant.planner
+        print("Loading the speech recognisers...", flush=True)
+        assistant.asr
+        print(loading_line(assistant.config), flush=True)
         # prepare(): the models load before the first request, and a missing one says so now.
-        assistant = Assistant().prepare()
+        assistant.prepare()
     except (SetupError, MissingModel) as error:
         print(error, file=sys.stderr)
         return 1
