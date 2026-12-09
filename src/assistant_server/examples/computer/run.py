@@ -20,7 +20,7 @@ import sys
 import threading
 
 from . import wakeword
-from ...defaults import SetupError
+from ...defaults import SetupError, hide_harmless_warnings
 from ...models import MissingModel
 from .audio import AudioUnavailable, SoundDeviceMicrophone, SoundDeviceSpeaker, list_devices
 from .frontend import DeviceFrontEnd, make_canceller
@@ -112,6 +112,7 @@ def main(argv=None):
     parser.add_argument("--assistant", help="module:function returning your Assistant (default: Assistant())")
     add_arguments(parser)
     args = parser.parse_args(argv)
+    hide_harmless_warnings()
     try:
         if args.list_devices:
             print(list_devices())

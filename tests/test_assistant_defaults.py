@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import warnings
 
 from assistant_server import Assistant, defaults, models
 from assistant_server.config import Config
@@ -175,6 +176,19 @@ class SetupErrorTests(unittest.TestCase):
             # Nothing found: what to check.
             hint = defaults.driver_hint("13.0", driver, library="")
             self.assertIn("Check that `nvidia-smi` lists the GPU; after a driver update, reboot.", hint)
+
+    def test_the_commands_hide_only_the_known_harmless_warnings(self):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            defaults.hide_harmless_warnings()
+            warnings.warn("Can't initialize NVML", UserWarning)
+            warnings.warn(
+                "RNN module weights are not part of single contiguous chunk of memory. This means they need "
+                "to be compacted at every call",
+                UserWarning,
+            )
+            warnings.warn("Something else", UserWarning)
+        self.assertEqual([str(w.message) for w in seen], ["Something else"])
 
     def test_the_drivers_library_version_is_read_from_the_loaded_library(self):
         maps = Path(self.config.data) / "maps"

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import warnings
 
 from . import models
 from .config import current
@@ -19,6 +20,21 @@ from .config import current
 
 class SetupError(RuntimeError):
     """A default part cannot be built here; the message says what to do."""
+
+
+# Warnings PyTorch prints that change nothing here: NVML missing (PyTorch counts the GPUs
+# through CUDA instead), and the second hearing's recurrent layer, whose weights PyTorch
+# compacts on each call.
+HARMLESS_WARNINGS = (
+    "Can't initialize NVML",
+    "RNN module weights are not part of single contiguous chunk of memory",
+)
+
+
+def hide_harmless_warnings():
+    """For the commands' own output only (the library filters no warning): HARMLESS_WARNINGS."""
+    for message in HARMLESS_WARNINGS:
+        warnings.filterwarnings("ignore", message=re.escape(message), category=UserWarning)
 
 
 # The planner.

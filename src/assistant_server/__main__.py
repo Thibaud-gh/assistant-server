@@ -36,13 +36,14 @@ def main(argv=None):
         print(sounddevice.query_devices())
         return 0
     from .assistant import Assistant
-    from .defaults import SetupError
+    from .defaults import SetupError, hide_harmless_warnings
     from .devices.local import EventPrinter, LocalDevice
     from .models import MissingModel
     from .services.music import PLAY_ACTION, play_on_this_computer
     from .tts.breeze import loading_line
 
     device = lambda value: int(value) if value is not None and value.isdigit() else value  # noqa: E731
+    hide_harmless_warnings()
     assistant = Assistant()
     try:
         # prepare()'s order, with a line before each long step: the planner (its sign-in is
