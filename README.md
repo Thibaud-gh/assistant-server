@@ -249,7 +249,9 @@ and may write a laugh or a sigh into it; asked to "say it sarcastically", it doe
 `Assistant.prepare()` loads it (about a minute the first time) and lets it take turns on the
 GPU with the recognisers; the command and the examples call it.
 
-To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)" --style cheeky`.
+To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)" --style cheeky`
+writes the reply to `speech.wav` in the current folder (`--out` names another file) and says
+where; it plays nothing, so open the file in any audio player (`aplay speech.wav`).
 How the voice is made, how to design your own from a description, and the styles:
 [`docs/voices.md`](docs/voices.md).
 

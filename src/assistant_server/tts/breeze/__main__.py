@@ -3,8 +3,9 @@
     python -m assistant_server.tts.breeze say "Hello there. (laugh) How are you?" --style cheeky --out hello.wav
     python -m assistant_server.tts.breeze design NAME "A description of the voice."
 
-say: speaks one text with a voice (default Young Velvet) into a WAV file at 16 kHz and prints
-how long the model took to load and to make the first sound.
+say: speaks one text with a voice (default Young Velvet) into a WAV file at 16 kHz (speech.wav
+in the current folder unless --out names another; it plays nothing) and prints where it wrote
+it, and how long the model took to load and to make the first sound.
 
 design: makes a voice from a description, the way Young Velvet was made: the model speaks a
 fixed reference sentence from the description alone (seed 42, guidance 4), and that clip,
@@ -44,7 +45,9 @@ def say(args):
         begun = time.perf_counter()
         first = None
         pieces = []
-        for audio in voice.chunks(args.text, threading.Event(), style=args.style):
+        # normal is the voice as described: no style.
+        style = None if args.style == "normal" else args.style
+        for audio in voice.chunks(args.text, threading.Event(), style=style):
             if first is None:
                 first = time.perf_counter() - begun
             pieces.append(audio)
@@ -59,9 +62,10 @@ def say(args):
         out.writeframes(audio.astype("<i2").tobytes())
     seconds = len(audio) / 16000
     print(
-        "load %.1f s, first sound %.0f ms, %.2f s of audio in %.2f s (real-time factor %.2f): %s"
-        % (loaded, (first or 0) * 1000, seconds, took, took / seconds if seconds else 0, args.out)
+        "load %.1f s, first sound %.0f ms, %.2f s of audio in %.2f s (real-time factor %.2f)"
+        % (loaded, (first or 0) * 1000, seconds, took, took / seconds if seconds else 0)
     )
+    print("wrote %s: play it with any audio player (aplay %s)" % (args.out.resolve(), args.out))
     return 0
 
 
@@ -96,16 +100,24 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     speak = commands.add_parser("say", help="speak one text into a WAV file")
     speak.add_argument("text")
-    speak.add_argument("--style", choices=sorted(styles.STYLES))
+    speak.add_argument("--style", choices=styles.VOICES, help="how it is delivered (default: normal)")
     speak.add_argument("--voice", type=Path, help="a voice folder (default: Young Velvet)")
-    speak.add_argument("--out", type=Path, default=Path("speech.wav"))
+    speak.add_argument(
+        "--out", type=Path, default=Path("speech.wav"), help="the WAV file (default: speech.wav)"
+    )
     made = commands.add_parser("design", help="make a voice from a description")
     made.add_argument("name", help="the voice's folder name in the data folder's voices/")
     made.add_argument("description", help="who is speaking and how, in a few sentences")
     args = parser.parse_args(argv)
     if args.command == "design" and not args.name.replace("-", "").isalnum():
         parser.error("the name may hold letters, digits and hyphens only")
-    return say(args) if args.command == "say" else design(args)
+    from ...models import MissingModel
+
+    try:
+        return say(args) if args.command == "say" else design(args)
+    except MissingModel as error:
+        print(error, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

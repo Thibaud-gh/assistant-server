@@ -2,7 +2,8 @@
 protocol (a stand-in engine in a real worker process), the GPU handoff, what the planner is
 told, the download entry, and vocal events kept out of what is shown."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+import io
 import json
 from pathlib import Path
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import textwrap
 import threading
 import unittest
+from unittest import mock
 import wave
 
 import numpy as np
@@ -21,6 +23,7 @@ from assistant_server.planner import contract
 from assistant_server.planner.actions import CATALOG
 from assistant_server.tts import TTS, styles
 from assistant_server.tts.breeze import DEFAULT_VOICE, BreezeVoice
+from assistant_server.tts.breeze import __main__ as command
 
 # A stand-in engine, run by the real worker loop in a real process: 24 kHz audio whose
 # length says which style it was asked for.
@@ -211,6 +214,38 @@ class WorkerTests(unittest.TestCase):
             cancel.set()
         # The worker is still usable afterwards.
         self.assertEqual(len(np.concatenate(list(voice.chunks("Again.", threading.Event())))), 8000)
+
+
+class CommandTests(unittest.TestCase):
+    def test_a_missing_voice_says_what_to_run_without_a_traceback(self):
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.dict("os.environ", {"ASSISTANT_SERVER_DATA": data.name}),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            self.assertEqual(command.main(["say", "Hello."]), 1)
+        self.assertIn("python -m assistant_server.models download --only voice", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_say_writes_the_file_and_says_where_in_any_style_normal_included(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+
+        def voice(voice=None, resident=True):
+            made = StandInVoice(voice=voice, resident=resident)
+            made.work = work.name
+            return made
+
+        target = Path(work.name) / "hello.wav"
+        out = io.StringIO()
+        with mock.patch("assistant_server.tts.breeze.BreezeVoice", voice), redirect_stdout(out):
+            self.assertEqual(command.main(["say", "Hello.", "--style", "normal", "--out", str(target)]), 0)
+        with wave.open(str(target)) as written:
+            self.assertEqual((written.getframerate(), written.getnframes()), (16000, 8000))
+        self.assertIn("wrote %s: play it with any audio player" % target, out.getvalue())
 
 
 class DownloadTests(unittest.TestCase):
