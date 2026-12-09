@@ -42,9 +42,9 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
 - Linux and Python 3.10 or newer.
 - An NVIDIA GPU with CUDA for the two speech recognisers (Qwen3-ASR 1.7B, 4.1 GB of
   weights, and Nemotron streaming 0.6B, 2.5 GB) and the voice (Breeze TTS 2, 7.7 GB of
-  weights, quantized on the GPU). Measured on a 12 GB card (RTX 4070 Ti) holding all three:
-  the voice's process reserved 3,540 MiB at its peak, and at least 2,323 MiB of the card
-  stayed free.
+  weights, quantized on the GPU). Measured on a 12 GB card (RTX 4070 Ti, 11,853 MiB) holding
+  all three: the assistant used 9,384 MiB of it at its peak (9,852 MiB with what the desktop
+  itself used), and the voice alone 3,941 MiB.
   The PyTorch that `pip` installs (2.11 from PyPI) is built for CUDA 13.0, which needs an
   NVIDIA driver of the 580 series or newer.
 - 16 GB of RAM. Measured with both recognisers and the voice loaded: the assistant and the
@@ -58,8 +58,8 @@ How the end of speech, resumes and the Claude sessions work, with two figures: [
   Python environment; bubblewrap, the sandbox the actions of skills built by voice run in;
   PortAudio, for this computer's microphone and speakers; libc++, for the speech detector
   (TEN VAD).
-- About 20 GB of disk: the Python environment takes about 5 GB (PyTorch and its CUDA
-  libraries), the models about 14.3 GB (13.3 GiB).
+- About 20 GB of disk: the Python environment takes about 5.8 GB (PyTorch and its CUDA
+  libraries), the models 14.3 GB (13.3 GiB), of which the voice 7.7 GB.
 
 The speech detector and the end-of-turn models run on the CPU.
 
@@ -74,7 +74,7 @@ pip install -e .
 
 The package installs into its own environment (`.venv`): recent Debian and Ubuntu refuse
 `pip install` into the system's Python. Activate it (`source .venv/bin/activate`) in each
-new shell before the commands below. It fills about 5 GB.
+new shell before the commands below. It fills about 5.8 GB.
 
 The computer example's wake word and echo canceller are the one optional install:
 `pip install -e ".[computer]"`.
@@ -155,7 +155,8 @@ python -m assistant_server --headphones     # with headphones
 
 The first start took 5 minutes until "Press Enter" (300 s: the recognisers about one minute,
 then the voice about four, see [The voice](#the-voice)); later starts are shorter. It prints
-what it is loading meanwhile.
+what it is loading meanwhile. Then, asked "What time is it?", its spoken answer (a rule's)
+began 2.3 s after the end of the speech; an answer from Claude takes a few seconds more.
 
 The same in your own code:
 

@@ -76,7 +76,7 @@ class BreezeVoice:
     """The TTS protocol (assistant_server.tts) over Breeze TTS 2 in a worker process.
 
     voice: a voice folder (default: Young Velvet). resident: keep the weights on the GPU
-    between replies (measured: about 3.5 GB beside both recognisers on a 12 GB card); False
+    between replies (measured: 3,941 MiB of the card, 3,540 MiB of it PyTorch's); False
     moves what can move to the CPU while the recognisers work, and back before each reply
     (about 0.3 s more before the first sound)."""
 
