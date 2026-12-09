@@ -35,11 +35,12 @@ REFERENCE_TEXT = (
 def say(args):
     import numpy as np
 
-    from . import BreezeVoice
+    from . import BreezeVoice, loading_line
 
     voice = BreezeVoice(voice=args.voice, resident=True)
     try:
         started = time.perf_counter()
+        print(loading_line(voice.config), flush=True)
         voice.prepare()
         loaded = time.perf_counter() - started
         begun = time.perf_counter()

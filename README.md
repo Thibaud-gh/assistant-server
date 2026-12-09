@@ -153,6 +153,10 @@ python -m assistant_server                  # on speakers
 python -m assistant_server --headphones     # with headphones
 ```
 
+The first start took 5 minutes until "Press Enter" (300 s: the recognisers about one minute,
+then the voice about four, see [The voice](#the-voice)); later starts are shorter. It prints
+what it is loading meanwhile.
+
 The same in your own code:
 
 ```python
@@ -251,8 +255,12 @@ The voice performs the reply rather than reading it: Breeze TTS 2 on the GPU, sp
 Young Velvet, a voice designed from a description. The planner chooses how each reply is
 delivered (excited, cheeky, sarcastic, whisper, sad, serious, dramatic, or the usual voice)
 and may write a laugh or a sigh into it; asked to "say it sarcastically", it does.
-`Assistant.prepare()` loads it (about a minute the first time) and lets it take turns on the
-GPU with the recognisers; the command and the examples call it.
+`Assistant.prepare()` loads it and lets it take turns on the GPU with the recognisers; the
+command and the examples call it. It is the slow part of a start: it reads its 7.7 GB of
+weights, quantizes them on the GPU, compiles its depth decoder and captures CUDA graphs. The
+first time it took about 4 minutes on a 16 GB desktop with little memory free (the compile
+is then cached in the data folder, `models/tts/breeze-work/`); the second time 2.7 minutes
+on the same desktop, and 40 to 75 s on a desktop where it starts every day.
 
 To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)" --style cheeky`
 writes the reply to `speech.wav` in the current folder (`--out` names another file) and says
@@ -320,6 +328,7 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | recognisers | `models/asr/` |
 | CPU models (end of turn, speaker) | `models/turn/`, `models/streaming-turn/` |
 | the voice | `models/tts/` |
+| the voice's compile caches (TorchInductor, Triton), which make later starts shorter, and its process's log | `models/tts/breeze-work/` |
 | memories and preferences | `memory/` |
 | saved skills, and pictures in the gallery | `skills/default/skills/`, `skills/default/pictures/` |
 | people and their voice signatures (`enrol`) | `people/people.json` |

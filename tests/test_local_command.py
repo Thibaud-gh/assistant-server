@@ -3,10 +3,12 @@ echo cancellation, the default) or with headphones (--headphones)."""
 
 import contextlib
 import io
+from pathlib import Path
 import unittest
 from unittest import mock
 
 from assistant_server import __main__ as command
+from assistant_server.config import Config
 from assistant_server.defaults import SetupError
 from assistant_server.devices.local import EventPrinter
 from assistant_server.services import music
@@ -14,12 +16,22 @@ from assistant_server.services import music
 
 class LocalCommandTests(unittest.TestCase):
     def run_command(self, *argv):
+        out = io.StringIO()
         with (
             mock.patch("assistant_server.assistant.Assistant") as assistant,
             mock.patch("assistant_server.devices.local.LocalDevice") as device,
+            contextlib.redirect_stdout(out),
         ):
+            assistant.return_value.config = Config(Path("/data"))
             self.assertEqual(command.main(list(argv)), 0)
         assistant.return_value.prepare.assert_called_once_with()
+        # A line before each long step: the recognisers, then the voice (and how long it takes).
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "Loading the speech recognisers...")
+        self.assertTrue(lines[1].startswith("Loading the voice: about 4 minutes the first time"), lines)
+        self.assertEqual(
+            lines[2], "(kept for later starts in /data/models/tts/breeze-work), under 3 minutes after..."
+        )
         device.return_value.run.assert_called_once_with()
         self.assertIsInstance(device.call_args.kwargs.pop("on_event"), EventPrinter)
         # Music found by the planner opens in this computer's Spotify app.
@@ -45,6 +57,28 @@ class LocalCommandTests(unittest.TestCase):
             assistant.return_value.prepare.side_effect = SetupError("The `claude` command is not signed in.")
             self.assertEqual(command.main([]), 1)
         self.assertEqual(error.getvalue(), "The `claude` command is not signed in.\n")
+
+    def test_the_sign_in_is_checked_before_the_recognisers_load(self):
+        out, error = io.StringIO(), io.StringIO()
+
+        class Unsigned:
+            config = mock.MagicMock()
+
+            @property
+            def planner(self):
+                raise SetupError("The `claude` command is not signed in.")
+
+            @property
+            def asr(self):
+                raise AssertionError("the recognisers loaded before the sign-in was checked")
+
+        with (
+            mock.patch("assistant_server.assistant.Assistant", Unsigned),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(error),
+        ):
+            self.assertEqual(command.main([]), 1)
+        self.assertEqual((out.getvalue(), error.getvalue()), ("", "The `claude` command is not signed in.\n"))
 
 
 class EventPrinterTests(unittest.TestCase):
