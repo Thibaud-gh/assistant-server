@@ -23,6 +23,8 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 
 from .config import current
@@ -344,13 +346,25 @@ def file_state(model, file, config=None, hash_files=False, folder=None):
 
 def state(name, config=None, hash_files=False):
     """ "ok" when every file of the model is there (and hashes right with hash_files), or
-    the first problem found ("missing", "wrong size", "wrong hash")."""
+    the first problem found ("wrong size", "wrong hash"), else "missing", or "partial (X of
+    Y)" when a download stopped part of the way (finished files and `.part` files count)."""
     model = MODELS[name]
+    folder = model.folder(config)
+    have, missing = 0, False
     for file in model.files:
         found = file_state(model, file, config, hash_files)
-        if found != "ok":
+        if found == "ok":
+            have += file.bytes
+        elif found == "missing":
+            missing = True
+            partial = folder / (file.path + ".part")
+            if partial.is_file():
+                have += min(partial.stat().st_size, file.bytes)
+        else:
             return found
-    return "ok"
+    if not missing:
+        return "ok"
+    return "partial (%s of %s)" % (size_label(have), size_label(model.size)) if have else "missing"
 
 
 def installed(name, config=None):
@@ -372,9 +386,15 @@ def require(name, config=None, hash_files=True, folder=None):
     return folder
 
 
-# A file at least this large shows its progress, every PROGRESS_STEP of it.
+# A file at least this large shows its progress, every PROGRESS_STEP of it or every
+# PROGRESS_SECONDS, whichever comes first (a slow link still shows it moving).
 PROGRESS_FROM = 50_000_000
-PROGRESS_STEP = 0.1
+PROGRESS_STEP = 0.05
+PROGRESS_SECONDS = 30
+# A download that times out or loses its connection goes on where it stopped, this many
+# times in all, RETRY_WAIT seconds apart, before the command gives up.
+ATTEMPTS = 5
+RETRY_WAIT = 10
 
 
 def fetch(file, target, log=print):
@@ -383,7 +403,8 @@ def fetch(file, target, log=print):
     The bytes go to `<target>.part` first. A download cut short leaves that file, and the
     next one asks the publisher for the rest only (an HTTP Range request); a publisher that
     sends the whole file again starts it over. A file that fails its size or hash check is
-    deleted. Large files print a progress line every tenth."""
+    deleted. Large files print a progress line, with the rate, every PROGRESS_STEP of the file
+    or PROGRESS_SECONDS."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
     have = partial.stat().st_size if partial.is_file() else 0
@@ -406,20 +427,27 @@ def fetch(file, target, log=print):
                         for chunk in iter(lambda: kept.read(4 * 1024 * 1024), b""):
                             result.update(chunk)
                 total, shown = have, int(have / file.bytes / PROGRESS_STEP)
+                since, counted = time.monotonic(), total
                 with partial.open("ab" if have else "wb") as output:
-                    while chunk := response.read(4 * 1024 * 1024):
+                    while chunk := response.read(1024 * 1024):
                         total += len(chunk)
                         if total > file.bytes:
                             raise ValueError("%s is larger than its pinned size" % file.path)
                         result.update(chunk)
                         output.write(chunk)
                         step = int(total / file.bytes / PROGRESS_STEP)
-                        if file.bytes >= PROGRESS_FROM and step > shown:
-                            shown = step
+                        took = time.monotonic() - since
+                        if file.bytes >= PROGRESS_FROM and (step > shown or took >= PROGRESS_SECONDS):
                             log(
-                                "    %3d%%  %s of %s"
-                                % (100 * total // file.bytes, size_label(total), size_label(file.bytes))
+                                "    %3d%%  %s of %s, %.1f MB/s"
+                                % (
+                                    100 * total // file.bytes,
+                                    size_label(total),
+                                    size_label(file.bytes),
+                                    (total - counted) / max(took, 1e-3) / 1e6,
+                                )
                             )
+                            shown, since, counted = step, time.monotonic(), total
         else:
             with partial.open("rb") as kept:
                 for chunk in iter(lambda: kept.read(4 * 1024 * 1024), b""):
@@ -448,7 +476,17 @@ def download(name, config=None, log=print):
         if target.is_file() and target.stat().st_size == file.bytes and digest(target) == file.sha256:
             continue
         log("  %s (%s)" % (file.path, size_label(file.bytes)))
-        fetch(file, target, log)
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                fetch(file, target, log)
+                break
+            except (OSError, http.client.HTTPException) as error:
+                if attempt == ATTEMPTS or not dropped(error):
+                    raise
+                log(
+                    "    %s; going on in %d s (attempt %d of %d)" % (error, RETRY_WAIT, attempt + 1, ATTEMPTS)
+                )
+                time.sleep(RETRY_WAIT)
     if model.repository:
         manifest = {
             "model": model.repository,
@@ -457,6 +495,16 @@ def download(name, config=None, log=print):
         }
         (folder / "download-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return folder
+
+
+def dropped(error):
+    """A timeout or a lost connection, which the next attempt resumes; not an answer from
+    the publisher (an HTTP error) or a local problem (a full disk)."""
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead))
 
 
 def size_label(count):
@@ -513,6 +561,9 @@ def main(argv=None):
     fetch_parser.add_argument("--only", nargs="+", choices=sorted(MODELS), help="these models only")
     commands.add_parser("list", help="every model, its licence and source")
     args = parser.parse_args(argv)
+    # Each line shows at once, also when the output goes to a file or a pipe.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     config = current()
     print("data folder: %s" % config.data)
     if args.command == "list":
@@ -521,15 +572,17 @@ def main(argv=None):
         print(ten_vad_line())
         return 0
     if args.command == "status":
-        missing = []
+        missing, partial = [], False
         for model in MODELS.values():
             found = state(model.name, config, args.verify)
             if found != "ok":
                 missing.append(model.name)
+                partial = partial or found.startswith("partial")
             print("%-15s %-11s %-22s %s" % (model.name, found, place(model, config), model.what))
         print(ten_vad_line().split("\n")[0])
         if missing:
-            print("to download: python -m assistant_server.models download")
+            resume = " (a partial download goes on where it stopped)" if partial else ""
+            print("to download%s: python -m assistant_server.models download" % resume)
         return 1 if missing else 0
     names = args.only or list(MODELS)
     need = sum(MODELS[name].size for name in names if not installed(name, config))
