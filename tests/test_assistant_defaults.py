@@ -1,6 +1,7 @@
 """Assistant(): every part optional, built from the data folder on first use, and the
 errors a missing default gives."""
 
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -147,13 +148,44 @@ class SetupErrorTests(unittest.TestCase):
                 defaults.recogniser(self.config)
         self.assertIn("Assistant(asr=...)", str(raised.exception))
 
-    def test_a_loaded_driver_pytorch_cannot_use_is_named(self):
+    def test_a_driver_too_old_for_this_pytorch_is_named(self):
         driver = Path(self.config.data) / "version"
         driver.write_text("NVRM version: NVIDIA UNIX x86_64 Kernel Module  570.10  Mon Jan 1 2026\n")
-        hint = defaults.driver_hint("13.0", driver)
-        self.assertIn("(570.10)", hint)
-        self.assertIn("CUDA 13.0 (CUDA 13 needs driver 580 or newer)", hint)
+        hint = defaults.driver_hint("13.0", driver, library="570.10")
+        self.assertIn("The NVIDIA driver (570.10) is too old for this PyTorch, built for CUDA 13.0", hint)
+        self.assertIn("driver 580 or newer", hint)
         self.assertEqual(defaults.driver_hint("13.0", Path(self.config.data) / "none"), "")
+
+    def test_a_driver_new_enough_is_not_blamed(self):
+        driver = Path(self.config.data) / "version"
+        driver.write_text("NVRM version: NVIDIA UNIX x86_64 Kernel Module  595.84  Wed Jun 10 2026\n")
+        with mock.patch.dict("os.environ", {"CUDA_VISIBLE_DEVICES": ""}):
+            hint = defaults.driver_hint("13.0", driver, library="595.84.00")
+        self.assertNotIn("too old", hint)
+        self.assertIn("An NVIDIA driver is loaded (595.84); this PyTorch is built for CUDA 13.0.", hint)
+        self.assertIn("CUDA_VISIBLE_DEVICES is set (''): it chooses which GPUs PyTorch sees", hint)
+        self.assertNotIn("reboot", hint)
+        with mock.patch.dict("os.environ"):
+            os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+            # The library updated, the kernel module still the old one: a reboot.
+            hint = defaults.driver_hint("13.0", driver, library="595.112.07")
+            self.assertIn("libcuda 595.112.07) is not the version of its loaded kernel module", hint)
+            self.assertIn("reboot.", hint)
+            self.assertNotIn("CUDA_VISIBLE_DEVICES", hint)
+            # Nothing found: what to check.
+            hint = defaults.driver_hint("13.0", driver, library="")
+            self.assertIn("Check that `nvidia-smi` lists the GPU; after a driver update, reboot.", hint)
+
+    def test_the_drivers_library_version_is_read_from_the_loaded_library(self):
+        maps = Path(self.config.data) / "maps"
+        maps.write_text(
+            "7f00-7f10 r-xp 00000000 08:12 1 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
+            "7f20-7f30 r-xp 00000000 08:12 2 /usr/lib/x86_64-linux-gnu/libcuda.so.595.112.07\n"
+        )
+        with mock.patch.object(defaults.ctypes, "CDLL"):
+            self.assertEqual(defaults.cuda_library_version(maps), "595.112.07")
+        with mock.patch.object(defaults.ctypes, "CDLL", side_effect=OSError("not found")):
+            self.assertEqual(defaults.cuda_library_version(maps), "")
 
     def test_the_voice_model_not_downloaded(self):
         voice = defaults.voice(self.config)
