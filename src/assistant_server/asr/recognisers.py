@@ -42,6 +42,20 @@ class AudioTurn:
         # so an unsure hearing is caught before the plan is accepted.
         self.hypotheses_target = None
         self.hypotheses_cache = None
+        # The wake word's audio, heard in front of the request by the main recogniser
+        # (lead_in), None until it has come.
+        self.lead = None
+
+    def lead_in(self, pcm):
+        """The wake word's audio (16 kHz int16 mono, ending where this audio begins): the
+        main recogniser's hearings computed from now on have it in front. Positions stay
+        those of this audio; the second recogniser never hears it."""
+        values = np.asarray(pcm, dtype=np.int16).reshape(-1).astype(np.float32) / 32768
+        with self.condition:
+            if self.cancelled.is_set() or not len(values):
+                return False
+            self.lead = values
+            return True
 
     def feed(self, pcm):
         values = np.asarray(pcm, dtype=np.int16).reshape(-1).astype(np.float32) / 32768
@@ -328,8 +342,16 @@ class Recognisers:
 
     @staticmethod
     def _periodic(turn, model, publish, name, primary="qwen"):
+        """The main recogniser (`primary`) hears the wake word's audio in front of the
+        request once it has come (AudioTurn.lead_in): what it writes for the wake word is
+        removed (text_norm.strip_lead_in) before anyone reads the text, and the positions
+        it reports (audio_samples) are the request's own. Its confidence and alternatives
+        are still those of the request's own audio."""
+        from ..text_norm import strip_lead_in
+
         previous = ""
-        # What each update heard, and in how much audio.
+        # What each update heard (with the wake word's audio in front or not), and in
+        # how much of the request's audio.
         heard = []
         index = 0
         minimum = RATE
@@ -342,27 +364,44 @@ class Recognisers:
                 return None
             if not len(audio):
                 return ""
+            lead = turn.lead if name == primary else None
+            if lead is not None and len(lead) + len(audio) > MAX_SAMPLES:
+                lead = None
+            hearing = audio if lead is None else np.concatenate((lead, audio))
             if name == "qwen":
                 # The text an update starts from must have been heard in audio this
                 # update has too. A snapshot cut at the end-of-speech proposal used to
                 # start from the text of the longer audio heard since, so words said
                 # after the end of a request came back as part of it and the plan was
                 # made again each time (a two-word request once grew by 20 s of other
-                # talk, 13 plans, never answered).
-                previous = next((text for extent, text in reversed(heard) if extent <= len(audio)), "")
-                result = model.transcribe_prefix(audio, previous, index, turn.cancelled)
+                # talk, 13 plans, never answered). With the wake word's audio in front,
+                # only a text heard that way too.
+                previous = next(
+                    (
+                        text
+                        for extent, text, led in reversed(heard)
+                        if extent <= len(audio) and led == (lead is not None)
+                    ),
+                    "",
+                )
+                result = model.transcribe_prefix(hearing, previous, index, turn.cancelled)
             else:
-                result = model.transcribe(audio)
+                result = model.transcribe(hearing)
             if turn.cancelled.is_set():
                 return None
-            previous = result["text"]
-            heard.append((len(audio), previous))
+            heard.append((len(audio), result["text"], lead is not None))
+            previous = result["text"] if lead is None else strip_lead_in(result["text"])
             index += 1
             if final:
                 if name == primary:
                     turn.final_extra = Recognisers._hypotheses(turn, model, audio, previous)
+                    if lead is not None:
+                        turn.final_extra.update(lead_in_samples=len(lead), lead_in_text=result["text"])
                 return previous
             metrics = {"compute_ms": result["total_ms"]} if "total_ms" in result else {}
+            if lead is not None:
+                # What was heard with the wake word in front, for a review.
+                metrics.update(lead_in_samples=len(lead), lead_in_text=result["text"])
             if name == primary:
                 if turn.wants_hypotheses(count):
                     metrics.update(Recognisers._hypotheses(turn, model, audio, previous))

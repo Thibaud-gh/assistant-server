@@ -3,6 +3,7 @@ hold the wake word, so a device may send it beside the turn. Its speech counts a
 request's first speech for the speaker's name, so a one-word request ("no") can be named."""
 
 import os
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -232,7 +233,7 @@ class Taker(Endpoint):
 
 
 class EngineTests(unittest.TestCase):
-    def make(self, listen_ms=3000, **environ):
+    def make(self, listen_ms=3000, asr=None, **environ):
         Endpoint.made = []
         self.assistant = ScriptedAssistant(listen_ms, 10)
         self.logged = []
@@ -240,7 +241,7 @@ class EngineTests(unittest.TestCase):
             self.session = DeviceSession(
                 self.assistant,
                 play=lambda pcm: None,
-                asr=Recogniser(["No.", "And tomorrow?"]),
+                asr=asr or Recogniser(["No.", "And tomorrow?"]),
                 endpoint=(Taker, Rules),
                 log=lambda event, **fields: self.logged.append((event, fields)),
                 output_latency_s=0.05,
@@ -304,6 +305,161 @@ class EngineTests(unittest.TestCase):
         self.session.idle()
         self.assertEqual(Endpoint.made[-1].wake, [])
         self.assertEqual(self.lines("wake_audio.given")[-1]["uses"], [])
+
+
+from assistant_server import text_norm
+from assistant_server.asr.recognisers import AudioTurn, Recognisers
+from assistant_server.testing import AsrTurn
+
+
+class Named(unittest.TestCase):
+    """With "computer" as the assistant's spoken name."""
+
+    def setUp(self):
+        before = text_norm.WAKE_WORDS
+        text_norm.set_wake_words(("computer",))
+        self.addCleanup(text_norm.set_wake_words, before)
+
+
+class LeadInTextTests(Named):
+    def test_the_wake_word_and_what_is_before_it_are_removed(self):
+        strip = text_norm.strip_lead_in
+        self.assertEqual(strip("Computer, no."), "No.")
+        self.assertEqual(strip("computer no"), "No")
+        self.assertEqual(strip("So, computer, what time is it?"), "What time is it?")
+        self.assertEqual(strip("Hey computer. Stop."), "Stop.")
+        self.assertEqual(strip("Computer, tell me about the computer."), "Tell me about the computer.")
+
+    def test_a_request_that_is_only_the_wake_word_is_empty(self):
+        for text in ("Computer.", "computer", "Computer!", ""):
+            self.assertEqual(text_norm.strip_lead_in(text), "")
+
+    def test_a_hearing_without_the_wake_word_in_front_is_unchanged(self):
+        strip = text_norm.strip_lead_in
+        self.assertEqual(strip("No."), "No.")
+        self.assertEqual(strip("Computers, no."), "Computers, no.")
+        self.assertEqual(strip("Turn off the computer."), "Turn off the computer.")
+        text_norm.set_wake_words(())
+        self.assertEqual(strip("Computer, no."), "Computer, no.")
+
+
+class Hearer:
+    """A main recogniser that writes the wake word when it hears audio before the request."""
+
+    def __init__(self, stream, said="Computer, no.", own="No."):
+        self.stream, self.said, self.own = stream, said, own
+        self.heard, self.asked = [], []
+
+    def transcribe(self, audio):
+        self.heard.append(len(audio))
+        return {"text": self.said if len(audio) > self.stream else self.own, "total_ms": 1.0}
+
+    def transcribe_prefix(self, audio, previous, index, cancel):
+        return self.transcribe(audio)
+
+    def hypotheses(self, audio, text):
+        self.asked.append((len(audio), text))
+        return {"asr_confidence": 0.9}
+
+
+class RecognitionTests(Named):
+    def hear(self, model, lead=None, name="qwen"):
+        turn = AudioTurn("t")
+        turn.feed(np.zeros(2 * RATE, dtype=np.int16))
+        if lead is not None:
+            turn.lead_in(lead)
+        turn.finish()
+        text = Recognisers._periodic(turn, model, lambda text, **kw: None, name, "qwen")
+        return text, turn
+
+    def test_the_main_recogniser_hears_the_wake_word_in_front_and_the_text_loses_it(self):
+        model = Hearer(2 * RATE)
+        text, turn = self.hear(model, wake_clip(ANN))
+        self.assertEqual(text, "No.")
+        self.assertEqual(model.heard, [2 * RATE + 12800])
+        self.assertEqual(turn.final_extra["lead_in_text"], "Computer, no.")
+        self.assertEqual(turn.final_extra["lead_in_samples"], 12800)
+        # Its confidence is still that of the request's own audio and text.
+        self.assertEqual(model.asked, [(2 * RATE, "No.")])
+
+    def test_a_request_that_is_only_the_wake_word_stays_empty(self):
+        text, turn = self.hear(Hearer(2 * RATE, said="Computer.", own=""), wake_clip(ANN))
+        self.assertEqual(text, "")
+
+    def test_the_second_recogniser_never_hears_it(self):
+        model = Hearer(2 * RATE)
+        text, turn = self.hear(model, wake_clip(ANN), name="nemotron")
+        self.assertEqual((text, model.heard), ("No.", [2 * RATE]))
+
+    def test_positions_stay_the_request_s_own_and_a_hearing_before_it_came_is_without_it(self):
+        model = Hearer(2 * RATE)
+        turn = AudioTurn("t")
+        turn.feed(np.zeros(2 * RATE, dtype=np.int16))
+        rows = []
+        worker = threading.Thread(
+            target=Recognisers._periodic,
+            args=(turn, model, lambda text, **kw: rows.append((text, kw)), "qwen", "qwen"),
+        )
+        worker.start()
+        self.assertTrue(wait(lambda: len(rows) == 1))
+        turn.lead_in(wake_clip(ANN))
+        turn.feed(np.zeros(RATE, dtype=np.int16))
+        self.assertTrue(wait(lambda: len(rows) == 2))
+        turn.finish()
+        worker.join(5)
+        self.assertEqual(
+            rows[0], ("No.", {"compute_ms": 1.0, "endpoint_revision": 0, "audio_samples": 2 * RATE})
+        )
+        text, extra = rows[1]
+        self.assertEqual(text, "No.")
+        self.assertEqual(extra["audio_samples"], 3 * RATE)
+        self.assertEqual((extra["lead_in_samples"], extra["lead_in_text"]), (12800, "Computer, no."))
+        self.assertEqual(model.heard[:2], [2 * RATE, 3 * RATE + 12800])
+
+    def test_without_it_nothing_changes(self):
+        model = Hearer(2 * RATE)
+        text, turn = self.hear(model)
+        self.assertEqual((text, model.heard), ("No.", [2 * RATE]))
+        self.assertNotIn("lead_in_text", turn.final_extra)
+
+
+class LeadTaker(AsrTurn):
+    def lead_in(self, pcm):
+        self.lead = len(pcm)
+        return True
+
+
+class LeadRecogniser(Recogniser):
+    def begin(self, owner, publish, complete):
+        text = self.texts.pop(0) if self.texts else ""
+        turn = self.turns[owner] = LeadTaker(owner, publish, complete, text)
+        return turn
+
+
+class EngineRecognitionTests(unittest.TestCase):
+    make, lines = EngineTests.make, EngineTests.lines
+
+    def given(self, **environ):
+        self.asr = LeadRecogniser(["No."])
+        self.make(asr=self.asr, **environ)
+        turn = self.session.start_turn("wake_word")
+        self.session.wake_audio(turn, wake_clip(ANN))
+        self.session.idle()
+        return self.asr.turns[turn]
+
+    def test_the_main_recogniser_is_given_it(self):
+        self.assertEqual(self.given().lead, 12800)
+        self.assertEqual(self.lines("wake_audio.given")[-1]["uses"], ["naming", "recognition"])
+
+    def test_with_recognition_off_it_is_not(self):
+        self.assertFalse(hasattr(self.given(ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION="0"), "lead"))
+        self.assertEqual(self.lines("wake_audio.given")[-1]["uses"], ["naming"])
+        self.assertEqual(Endpoint.made[-1].wake, [12800])
+
+    def test_with_both_off_nothing_takes_it(self):
+        turn = self.given(ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION="0", ASSISTANT_SERVER_WAKE_AUDIO_NAMING="0")
+        self.assertFalse(hasattr(turn, "lead"))
+        self.assertEqual(Endpoint.made[-1].wake, [])
 
 
 if __name__ == "__main__":

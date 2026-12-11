@@ -251,9 +251,11 @@ class TurnEngine:
         self.stream_base = 0
         # The turn whose capture its wake word opened (start_turn, not a handoff), and what
         # the wake word's own audio is used for (wake_audio), read once:
-        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0 turns its use for the speaker's name off.
+        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0 turns its use for the speaker's name off,
+        # ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=0 its use by the recogniser.
         self.wake_capture = None
         self.wake_naming = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_NAMING", "1") != "0"
+        self.wake_recognition = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION", "1") != "0"
 
     @property
     def adapter(self):
@@ -1440,7 +1442,10 @@ class TurnEngine:
         where the turn's own audio begins (a device whose stream starts before the wake word
         has ended passes the clip cut there, so nothing is heard twice), starting a moment
         before the word. It may come at any time while the turn's capture is open; its
-        speech then counts as the request's first for its name (SpeechEndpoint.wake_audio).
+        speech then counts as the request's first for its name (SpeechEndpoint.wake_audio),
+        and the main recogniser's later hearings have it in front (the recogniser's
+        `lead_in(pcm)`, when it has one: asr.recognisers.AudioTurn.lead_in), the wake word
+        it writes removed from the text and every position still the turn's own audio's.
         Only the capture the wake word opened takes it: never a handoff (a follow-up or a
         barge-in) or a capture that inherited another's speech. Returns the uses it was
         given to; a turn unknown or over drops it."""
@@ -1463,6 +1468,10 @@ class TurnEngine:
             if self.wake_naming and callable(getattr(endpoint, "wake_audio", None)):
                 endpoint.wake_audio(pcm)
                 uses.append("naming")
+            asr_turn = self.asr_turn
+            if self.wake_recognition and callable(getattr(asr_turn, "lead_in", None)):
+                if asr_turn.lead_in(pcm):
+                    uses.append("recognition")
             self.log("wake_audio.given", session=turn, samples=len(pcm), uses=uses)
             return uses
 
