@@ -165,6 +165,8 @@ class SpeechEndpoint:
         self.reference_samples = REFERENCE_SAMPLES if reference_samples is None else reference_samples
         self.reference_lock = threading.Lock()
         self.initial_voice = []
+        # The first words when they were too short for a reference (_reference).
+        self.first_words = None
         self.waiting = monitor
         self.monitoring = monitor
         self.end_sample = 0 if monitor else None
@@ -337,7 +339,8 @@ class SpeechEndpoint:
         """The wake word's audio (wake_audio). Its speech is chosen as the request's own is
         (_speech): the CPU detector's, or chunks clearly louder than the clip's own quiet
         (the clip starts a moment before the word). When a name was already asked without
-        it, it is asked again now: no later proposal may come."""
+        it, it is asked again now: no later proposal may come. So is the in-turn reference
+        when the first words alone were too short for one (_reference)."""
         if self.inherited or self.wake_voice is not None:
             self._record("wake_audio_ignored", wake_audio_samples=len(pcm), inherited=self.inherited)
             return
@@ -354,6 +357,8 @@ class SpeechEndpoint:
         if self.named_samples is not None:
             self._name_speaker()
             self._announce_speaker()
+        if self.reference is None and self.first_words is not None:
+            self._reference(self.first_words)
 
     @staticmethod
     def _speech(voiced, chunk, levels):
@@ -467,16 +472,7 @@ class SpeechEndpoint:
         # Start planning before CPU semantic inference; it is not a fixed hold.
         self.callback("endpoint", {"stream_samples": samples, "source": source})
         if self.reference is None:
-            pieces = [a for end, a in self.initial_voice if end <= samples]
-            voiced = np.concatenate(pieces)[-REFERENCE_SAMPLES:] if pieces else np.empty(0, dtype=np.int16)
-            if len(voiced) >= 4000:
-                vector, elapsed = self.models.speaker(voiced)
-                with self.reference_lock:
-                    self.reference = vector
-                    self.reference_samples = len(voiced)
-                self._record("speaker_reference", voice_samples=len(voiced), compute_ms=elapsed)
-            else:
-                self._record("speaker_reference_unknown", voice_samples=len(voiced))
+            self._reference([a for end, a in self.initial_voice if end <= samples])
         self.initial_voice = []
         if self.onsets is not None:
             self.onsets.ended(samples)
@@ -493,6 +489,28 @@ class SpeechEndpoint:
             rule="fused_end_of_speech",
             end_evidence=evidence,
         )
+
+    def _reference(self, pieces):
+        """The in-turn reference from the request's first words (`pieces`), the wake word's
+        speech in front of them when it has come (wake_audio). Under 4000 samples there is
+        none, and the first words are kept for a wake word that comes later."""
+        wake = self.wake_voice or []
+        voiced = (
+            np.concatenate(wake + pieces)[-REFERENCE_SAMPLES:] if wake or pieces else np.empty(0, np.int16)
+        )
+        wake_samples = min(sum(len(piece) for piece in wake), len(voiced))
+        self.first_words = None
+        if len(voiced) >= 4000:
+            vector, elapsed = self.models.speaker(voiced)
+            with self.reference_lock:
+                self.reference = vector
+                self.reference_samples = len(voiced)
+            self._record(
+                "speaker_reference", voice_samples=len(voiced), wake_samples=wake_samples, compute_ms=elapsed
+            )
+        else:
+            self.first_words = pieces
+            self._record("speaker_reference_unknown", voice_samples=len(voiced), wake_samples=wake_samples)
 
     def _end_check(self, at, device_sample=None):
         """The end-of-speech rule (EndRules) at sample `at`; proposes the end

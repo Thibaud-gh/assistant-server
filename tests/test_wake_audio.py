@@ -173,6 +173,52 @@ class NamingTests(unittest.TestCase):
         self.assertEqual(rows[-1]["wake_samples"], 15 * 512)
 
 
+class ReferenceTests(unittest.TestCase):
+    """The in-turn reference (the first words' voice, for the resume voice check)."""
+
+    def endpoint(self):
+        models, rows = Models(), []
+        endpoint = SpeechEndpoint(models, lambda kind, data: None, trace=rows.append, detector=ScoreStream())
+        self.addCleanup(endpoint.close)
+        return endpoint, models, rows
+
+    def first_words(self, endpoint, pieces):
+        endpoint.initial_voice = [(512 * (i + 1), piece) for i, piece in enumerate(pieces)]
+
+    def test_a_one_word_request_has_a_reference_with_the_wake_word_in_front(self):
+        endpoint, models, rows = self.endpoint()
+        self.first_words(endpoint, voice(ANN, 0.2))
+        endpoint._endpoint(RATE, "desktop")
+        self.assertIsNone(endpoint.speaker_reference())
+        self.assertIn("speaker_reference_unknown", [row["kind"] for row in rows])
+        endpoint, models, rows = self.endpoint()
+        endpoint._wake(wake_clip(ANN))
+        self.first_words(endpoint, voice(ANN, 0.2))
+        endpoint._endpoint(RATE, "desktop")
+        self.assertIsNotNone(endpoint.speaker_reference())
+        made = [row for row in rows if row["kind"] == "speaker_reference"]
+        self.assertEqual(made[0]["voice_samples"], 15 * 512 + 6 * 512)
+        self.assertEqual(made[0]["wake_samples"], 15 * 512)
+        self.assertEqual(endpoint.reference_samples, 21 * 512)
+
+    def test_a_wake_word_that_comes_after_the_first_proposal_still_makes_one(self):
+        endpoint, models, rows = self.endpoint()
+        self.first_words(endpoint, voice(ANN, 0.2))
+        endpoint._endpoint(RATE, "desktop")
+        self.assertIsNone(endpoint.speaker_reference())
+        endpoint._wake(wake_clip(ANN))
+        self.assertIsNotNone(endpoint.speaker_reference())
+        self.assertEqual(endpoint.reference_samples, 21 * 512)
+
+    def test_a_reference_already_made_is_kept(self):
+        endpoint, models, rows = self.endpoint()
+        self.first_words(endpoint, voice(BEA, 1.0))
+        endpoint._endpoint(RATE, "desktop")
+        endpoint._wake(wake_clip(ANN))
+        self.assertEqual(models.embedded, [31 * 512])
+        self.assertEqual(endpoint.reference_samples, 31 * 512)
+
+
 class Taker(Endpoint):
     """The testing endpoint, keeping the wake audio it is given."""
 
@@ -211,7 +257,9 @@ class EngineTests(unittest.TestCase):
         self.session.wake_audio(turn, wake_clip(ANN))
         self.session.idle()
         self.assertEqual(Endpoint.made[-1].wake, [len(wake_clip(ANN))])
-        self.assertEqual(self.lines("wake_audio.given"), [{"session": turn, "samples": 12800, "uses": ["naming"]}])
+        self.assertEqual(
+            self.lines("wake_audio.given"), [{"session": turn, "samples": 12800, "uses": ["naming"]}]
+        )
 
     def test_an_unknown_or_ended_turn_drops_it(self):
         self.make(listen_ms=0)
