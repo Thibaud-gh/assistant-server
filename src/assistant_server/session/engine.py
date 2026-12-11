@@ -1445,7 +1445,7 @@ class TurnEngine:
         speech then counts as the request's first for its name (SpeechEndpoint.wake_audio),
         and the main recogniser's later hearings have it in front (the recogniser's
         `lead_in(pcm)`, when it has one: asr.recognisers.AudioTurn.lead_in), the wake word
-        it writes removed from the text and every position still the turn's own audio's.
+        it writes first removed from the text and every position still the turn's own audio's.
         Only the capture the wake word opened takes it: never a handoff (a follow-up or a
         barge-in) or a capture that inherited another's speech. Returns the uses it was
         given to; a turn unknown or over drops it. `speech_from`: the sample of `pcm` where

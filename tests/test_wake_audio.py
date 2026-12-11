@@ -360,13 +360,20 @@ class Named(unittest.TestCase):
 
 
 class LeadInTextTests(Named):
-    def test_the_wake_word_and_what_is_before_it_are_removed(self):
+    def test_a_wake_word_first_is_removed(self):
         strip = text_norm.strip_lead_in
         self.assertEqual(strip("Computer, no."), "No.")
         self.assertEqual(strip("computer no"), "No")
-        self.assertEqual(strip("So, computer, what time is it?"), "What time is it?")
-        self.assertEqual(strip("Hey computer. Stop."), "Stop.")
+        self.assertEqual(strip(" Computer! Stop."), "Stop.")
         self.assertEqual(strip("Computer, tell me about the computer."), "Tell me about the computer.")
+
+    def test_nothing_of_the_request_is_ever_lost(self):
+        strip = text_norm.strip_lead_in
+        # A hearing that starts otherwise is left whole; the rules ignore the wake word.
+        self.assertEqual(strip("So, computer, what time is it?"), "So, computer, what time is it?")
+        self.assertEqual(strip("Hey computer. Stop."), "Hey computer. Stop.")
+        # The wake word heard without its first word: still all there.
+        self.assertEqual(strip("What can computer do?"), "What can computer do?")
 
     def test_a_request_that_is_only_the_wake_word_is_empty(self):
         for text in ("Computer.", "computer", "Computer!", ""):

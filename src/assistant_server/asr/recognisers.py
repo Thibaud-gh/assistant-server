@@ -343,8 +343,9 @@ class Recognisers:
     @staticmethod
     def _periodic(turn, model, publish, name, primary="qwen"):
         """The main recogniser (`primary`) hears the wake word's audio in front of the
-        request once it has come (AudioTurn.lead_in): what it writes for the wake word is
-        removed (text_norm.strip_lead_in) before anyone reads the text, and the positions
+        request once it has come (AudioTurn.lead_in): the wake word it writes as the
+        hearing's first word is removed (text_norm.strip_lead_in) before anyone reads the
+        text, and the positions
         it reports (audio_samples) are the request's own. Its confidence and alternatives
         are still those of the request's own audio."""
         from ..text_norm import strip_lead_in

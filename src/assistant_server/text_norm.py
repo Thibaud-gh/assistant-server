@@ -33,25 +33,17 @@ def strip_polite(text):
     return POLITE_PREFIX.sub("", text)
 
 
-# A request heard with the wake word's audio in front (lead-in audio) begins with the wake
-# word, and at most a moment before it: up to two short words, so the wake word is among its
-# first LEAD_IN_WORDS words when the recogniser wrote it.
-LEAD_IN_WORDS = 3
-
-
 def strip_lead_in(text):
-    """The request in a hearing that had the wake word's audio in front of it: the text after
-    the first wake word among its first LEAD_IN_WORDS words, without the punctuation after
-    it ("<wake word>, no." -> "No.", "<wake word>." -> ""). Unchanged when there is none
-    there (the recogniser wrote the wake word otherwise, or not at all)."""
+    """The request in a hearing that had the wake word's audio in front of it: without its
+    first word when that is a wake word, nor the punctuation after it ("<wake word>, no." ->
+    "No.", "<wake word>." -> ""). Otherwise unchanged, so nothing of the request is ever
+    lost: a wake word elsewhere is left to the rules, which ignore it (FILLERS)."""
     text = str(text)
-    for index, word in enumerate(re.finditer(r"\S+", text)):
-        if index >= LEAD_IN_WORDS:
-            break
-        if re.sub(r"[^\w']", "", word.group().lower()) in WAKE_WORDS:
-            rest = re.sub(r"^[\s\W_]+", "", text[word.end() :])
-            return rest[:1].upper() + rest[1:]
-    return text
+    first = re.match(r"\s*(\S+)", text)
+    if not first or re.sub(r"[^\w']", "", first.group(1).lower()) not in WAKE_WORDS:
+        return text
+    rest = re.sub(r"^[\s\W_]+", "", text[first.end() :])
+    return rest[:1].upper() + rest[1:]
 
 
 def hearing_key(text):
