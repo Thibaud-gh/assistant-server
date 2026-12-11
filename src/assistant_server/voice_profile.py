@@ -61,6 +61,9 @@ def adjusted_pair(score, samples_a, samples_b):
 # profile (the margin is the same on raw and adjusted scores); otherwise the speaker
 # is unknown and everything behaves as with one household voice.
 PEOPLE_LIMIT = 3
+# Replaces 0.45 on raw scores. Not a conversion of it: the floor at which public read
+# speech named 0.5 % of strangers, households of three, pooled over 0.8 to 3 s (the same
+# as raw 0.3879 at 0.8 s, 0.4318 at 1.5 s, 0.4803 at 3 s).
 IDENTIFY_FLOOR = 0.4318
 IDENTIFY_MARGIN = 0.10
 
@@ -292,7 +295,8 @@ def identify(vector, people, voiced_samples):
 # request whose named windows change person twice or more is a conversation
 # between people, not a request.
 WINDOW = RATE
-WINDOW_FLOOR = 0.3783  # 0.35 on raw scores: windows are all one second
+# Raw 0.35 converted exactly: every window is one second (0.35 - SCORE_SLOPE ln(1 / 1.5)).
+WINDOW_FLOOR = 0.3783
 WINDOW_MARGIN = 0.10
 CROSS_TALK_SWITCHES = 2
 
@@ -323,6 +327,8 @@ def switches(names):
 # keeps the name of the request just before when that person is clearly its
 # closest profile (adjusted score, and IDENTIFY_MARGIN over the next profile).
 CARRY_TURN = int(0.4 * RATE)
+# Replaces raw 0.25 (adjusted 0.3424 at 0.4 s, 0.2939 at 0.8 s): the value that lets
+# strangers through as often as raw 0.25 did, pooled over 0.4 to 0.8 s of read speech.
 CARRY_FLOOR = 0.3264
 # Cross-talk: twice a change of person, or once in a long stretch of speech.
 CROSS_TALK_LONG = 6 * RATE

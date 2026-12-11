@@ -34,9 +34,10 @@ from .config import Config, current
 from .defaults import prepare
 
 RATE = 16000
-# Speech embedded per clip for the signature: a profile from 4 s names its person more
-# often than one from 3 s, while a request is named from at most its first 3 s
-# (voice_profile.NAMING_SAMPLES).
+# Speech embedded per clip for the signature. 4 s, though a request is named from at
+# most its first 3 s (voice_profile.NAMING_SAMPLES): a profile is the mean of several
+# clips, and one made from 4 s per clip named its person more often on read speech than
+# one from 3 s, while past 3 s a request's own score would name strangers more often.
 SECONDS = 4
 MIN_SPEECH = RATE // 2
 MIN_CLIPS = 3

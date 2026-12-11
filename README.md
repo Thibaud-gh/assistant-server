@@ -130,7 +130,10 @@ The computer example's wake word and echo canceller are the one optional install
    python -m assistant_server.enrol "Sam" --record 6
    ```
 
-   At least three clips of one person speaking, half a second of speech each. Then:
+   At least three clips of one person speaking, half a second of speech each. The first
+   4 s of each clip's speech go into the voice signature, though a request is named from
+   at most its first 3 s: a signature from longer clips recognises its person more often,
+   while a longer stretch of a request would let strangers pass more often. Then:
 
    - the assistant names who spoke each request, and tells the planner;
    - memories and preferences can belong to one person: the planner reads the household's
