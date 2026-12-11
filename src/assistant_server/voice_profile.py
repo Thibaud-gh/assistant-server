@@ -50,10 +50,43 @@ def loud(level, levels):
     return level >= LOUD_MINIMUM and level >= LOUD_FACTOR * quiet
 
 
+# A detector row is logged when audio is fed (320-sample steps, not its 512-sample
+# chunks), less than one step past the end of the chunk it scored.
+FEED_LAG = 320
+
+
+def chunk_ends(rows):
+    """Where each detector row's 512-sample chunk ends in the recording.
+
+    Live, the speaker model gets the detector's own chunks, contiguous: audio[model_samples
+    - 512 : model_samples] on the endpoint's count. A row's `samples` is the recording's
+    feed count when it was logged, up to 256 samples past that chunk. The endpoint's count
+    starts again when the detector restarts inside a recording (model_samples falls), and
+    each such run starts at `endpoint_origin_samples` in the recording, unless that noted
+    origin is left over from an earlier start: then the run's offset is the least
+    `samples - model_samples` over the run, exact once a row was logged with no lag (the
+    lag cycles 0, 64, ... 256). Traces without model_samples keep the feed count."""
+    if not rows or any("model_samples" not in row for row in rows):
+        return [row["samples"] for row in rows]
+    runs = []
+    for row in rows:
+        if not runs or row["model_samples"] <= runs[-1][-1]["model_samples"]:
+            runs.append([])
+        runs[-1].append(row)
+    ends = []
+    for run in runs:
+        offset = run[0].get("endpoint_origin_samples") or 0
+        if not all(0 <= row["samples"] - offset - row["model_samples"] < FEED_LAG for row in run):
+            offset = min(row["samples"] - row["model_samples"] for row in run)
+        ends += [offset + row["model_samples"] for row in run]
+    return ends
+
+
 def voiced_before_endpoint(folder, whole=False):
     """The voiced audio of one recorded turn up to its end-of-speech proposal (with
     `whole`, all of the request as committed): chunks the CPU detector called speech,
-    or louder than the request's quiet (loud)."""
+    or louder than the request's quiet (loud), cut where the detector scored them
+    (chunk_ends), so they are contiguous as live."""
     import wave
 
     with wave.open(str(Path(folder) / "audio.wav")) as source:
@@ -63,15 +96,19 @@ def voiced_before_endpoint(folder, whole=False):
         row = json.loads(line)
         if row["kind"] == "end" and end is None:
             end = row["endpoint_samples"]
-        elif row["kind"] == "cpu_vad" and 512 <= row["samples"] <= len(pcm):
+        elif row["kind"] == "cpu_vad":
             rows.append(row)
     if whole:
         end = json.loads((Path(folder) / "session.json").read_text()).get("recorded_samples")
-    rows = [row for row in rows if end is None or row["samples"] <= end]
-    levels = [chunk_level(pcm[row["samples"] - 512 : row["samples"]]) for row in rows]
+    chunks = [
+        (stop, row)
+        for stop, row in zip(chunk_ends(rows), rows)
+        if 512 <= stop <= len(pcm) and (end is None or stop <= end)
+    ]
+    levels = [chunk_level(pcm[stop - 512 : stop]) for stop, _ in chunks]
     pieces = [
-        pcm[row["samples"] - 512 : row["samples"]]
-        for row, level in zip(rows, levels)
+        pcm[stop - 512 : stop]
+        for (stop, row), level in zip(chunks, levels)
         if row["probability"] >= 0.6 or loud(level, levels)
     ]
     return np.concatenate(pieces) if pieces else np.empty(0, dtype=np.int16)
