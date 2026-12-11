@@ -235,6 +235,7 @@ What the assistant takes from the device:
 | --- | --- | --- |
 | a turn starts | `session.start_turn("wake_word")` or `("button")` | on its wake word or a button press; a reply playing is cut |
 | microphone audio | `session.feed(pcm)` | int16 mono at 16 kHz, any length, streamed all the time (after its echo canceller) |
+| the wake word's audio (optional) | `session.wake_audio(turn, pcm)` | `turn`: what `start_turn` returned; int16 mono at 16 kHz, from a moment before the word up to where the turn's audio begins: it helps name and hear a one-word request |
 | its end-of-speech score (optional) | `session.device_score(sample, p)` | `sample`: samples fed since the session began; `p` near 1 finished, near 0 speaking |
 | taps on its screen | `session.tap(name, data)`, `session.close_screen()` | `name`: the page shown; `data`: what the page posted through its bridge (`AssistantBridge.post`, `skills/pages.py`; docs/devices.md) |
 | its state | `state()` | a dict, read when a turn needs it |
