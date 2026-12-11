@@ -48,6 +48,7 @@ assistant's turns read `progress_speech` (the device plays interim speech) and
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -248,6 +249,11 @@ class TurnEngine:
         # current capture stream began on that clock (for device_score positions).
         self.fed = 0
         self.stream_base = 0
+        # The turn whose capture its wake word opened (start_turn, not a handoff), and what
+        # the wake word's own audio is used for (wake_audio), read once:
+        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0 turns its use for the speaker's name off.
+        self.wake_capture = None
+        self.wake_naming = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_NAMING", "1") != "0"
 
     @property
     def adapter(self):
@@ -1298,6 +1304,7 @@ class TurnEngine:
         )
         self.endpoint_generation = -1
         self.capture_source = source
+        self.wake_capture = None if continuous else turn
         if self.brain_turn and not (barge is not None and self.brain_turn is barge.turn):
             self.brain_turn.cancel("new_wake")
         if self.recording:
@@ -1427,6 +1434,37 @@ class TurnEngine:
             ):
                 self.log("endpoint.end_carried", session=turn, end_samples=ended - origin)
                 self.carried_end(self.turn_endpoint, ended - origin)
+
+    def wake_audio(self, turn, pcm):
+        """The audio of the wake word that started `turn`: 16 kHz int16 mono, ending exactly
+        where the turn's own audio begins (a device whose stream starts before the wake word
+        has ended passes the clip cut there, so nothing is heard twice), starting a moment
+        before the word. It may come at any time while the turn's capture is open; its
+        speech then counts as the request's first for its name (SpeechEndpoint.wake_audio).
+        Only the capture the wake word opened takes it: never a handoff (a follow-up or a
+        barge-in) or a capture that inherited another's speech. Returns the uses it was
+        given to; a turn unknown or over drops it."""
+        pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
+        with self.packet_lock:
+            endpoint = self.turn_endpoint
+            reason = None
+            if turn != self.session:
+                reason = "turn_over" if turn == self.asr_owner else "unknown_turn"
+            elif turn != self.wake_capture:
+                reason = "handoff"
+            elif not len(pcm):
+                reason = "empty"
+            elif endpoint is not None and getattr(endpoint, "inherited", False):
+                reason = "inherited"
+            if reason:
+                self.log("wake_audio.dropped", session=turn, reason=reason, samples=len(pcm))
+                return []
+            uses = []
+            if self.wake_naming and callable(getattr(endpoint, "wake_audio", None)):
+                endpoint.wake_audio(pcm)
+                uses.append("naming")
+            self.log("wake_audio.given", session=turn, samples=len(pcm), uses=uses)
+            return uses
 
     def carried_end(self, endpoint, sample):
         """The device's own end of speech, heard before this turn began, given to its

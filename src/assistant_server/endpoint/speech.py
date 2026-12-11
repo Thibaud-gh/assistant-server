@@ -9,8 +9,8 @@ the audio's sample clock.
 
 Inputs: `feed(pcm)` (16 kHz int16 mono), optionally `device_score(sample, p)` or
 `device_event(item)` (device.py), `words(sample, count)` from a second (streaming)
-recogniser, `playback(playing)` while the assistant's reply is played, and `committed()`
-when the answer is committed. Decisions go to `callback(kind, data)`: "endpoint",
+recogniser, `playback(playing)` while the assistant's reply is played, `committed()`
+when the answer is committed, and `wake_audio(pcm)`: the wake word that opened the capture. Decisions go to `callback(kind, data)`: "endpoint",
 "resume", "resume_evidence", "speaker" and "error".
 """
 
@@ -132,9 +132,12 @@ class SpeechEndpoint:
         # seconds), with what the same voice said just before in the conversation
         # (`heard`), handed on to the turn that follows (heard()).
         self.request_voice = list(heard or [])
-        # How much of this capture's own speech the speaker was last named from
-        # (_name_speaker): naming uses its first voice_profile.NAMING_SAMPLES only.
+        # How much speech the speaker was last named from, and how much of it was the wake
+        # word's (_name_speaker): naming uses its first voice_profile.NAMING_SAMPLES only.
         self.named_samples = None
+        # The speech of the wake word that opened this capture (wake_audio), None until
+        # it has come: the first speech of the request, for its name.
+        self.wake_voice = None
         # The person named in the request just before (a minute at most): a request
         # too short to name by itself ("Who am I?") may take that name when its
         # voice agrees.
@@ -252,6 +255,12 @@ class SpeechEndpoint:
     def committed(self):
         self._put("committed", None)
 
+    def wake_audio(self, pcm):
+        """The audio of the wake word that opened this capture (16 kHz int16 mono), which the
+        capture itself does not hold. Its speech counts as the request's first speech for
+        its name. Ignored by a capture that follows another one's speech (`inherited`)."""
+        return self._put("wake", np.asarray(pcm, dtype=np.int16).reshape(-1).copy())
+
     def talking(self):
         """Whether the reply can be heard right now: being played, or just ended."""
         return self.playing or self.count <= self.playing_until
@@ -271,20 +280,25 @@ class SpeechEndpoint:
 
     def _name_speaker(self):
         """Name the speaker at an end-of-speech proposal, from the first
-        voice_profile.NAMING_SAMPLES of this capture's own speech: past that length a
-        score names no better (voice_profile.adjusted). Until that much has been heard the
-        name is asked again from all of it; after, the answer cannot change and nothing
-        is embedded again. Within one request a name is only ever gained here. A capture
-        that follows another (a follow-up or a barge-in, `inherited`) may be someone else:
-        it is named from its own voice only (_name_follow_up)."""
+        voice_profile.NAMING_SAMPLES of this capture's own speech, the wake word's speech
+        first when it has come (wake_audio): past that length a score names no better
+        (voice_profile.adjusted). Until that much has been heard the name is asked again
+        from all of it; after, the answer cannot change and nothing is embedded again.
+        Within one request a name is only ever gained here. A capture that follows another
+        (a follow-up or a barge-in, `inherited`) may be someone else: it is named from its
+        own voice only (_name_follow_up)."""
         if not self.people or not self.request_voice:
             return
         from .. import voice_profile
 
-        voiced = np.concatenate(self.own_voice or [np.empty(0, np.int16)])[: voice_profile.NAMING_SAMPLES]
-        if len(voiced) == self.named_samples:
+        wake = [] if self.inherited else self.wake_voice or []
+        voiced = np.concatenate(wake + self.own_voice or [np.empty(0, np.int16)])[
+            : voice_profile.NAMING_SAMPLES
+        ]
+        wake_samples = min(sum(len(piece) for piece in wake), len(voiced))
+        if (len(voiced), wake_samples) == self.named_samples:
             return
-        self.named_samples = len(voiced)
+        self.named_samples = (len(voiced), wake_samples)
         if self.inherited:
             return self._name_follow_up(voice_profile, voiced)
         # Under MINIMUM_TURN a request is named by identify from NAMING_TURN on, and when
@@ -315,8 +329,41 @@ class SpeechEndpoint:
             person_next=second,
             person_adjusted=voice_profile.adjusted(best, len(voiced)),
             carried=short,
+            wake_samples=wake_samples,
             compute_ms=elapsed,
         )
+
+    def _wake(self, pcm):
+        """The wake word's audio (wake_audio). Its speech is chosen as the request's own is
+        (_speech): the CPU detector's, or chunks clearly louder than the clip's own quiet
+        (the clip starts a moment before the word). When a name was already asked without
+        it, it is asked again now: no later proposal may come."""
+        if self.inherited or self.wake_voice is not None:
+            self._record("wake_audio_ignored", wake_audio_samples=len(pcm), inherited=self.inherited)
+            return
+        vad, levels, voice = self.models.vad_stream(), [], []
+        for samples, probability in vad.feed(pcm):
+            chunk = pcm[max(0, samples - 512) : samples]
+            speech, levels = self._speech(probability >= self.rules.cpu_speech, chunk, levels)
+            if speech:
+                voice.append(chunk.copy())
+        self.wake_voice = voice
+        self._record(
+            "wake_audio", wake_audio_samples=len(pcm), wake_samples=sum(len(piece) for piece in voice)
+        )
+        if self.named_samples is not None:
+            self._name_speaker()
+            self._announce_speaker()
+
+    @staticmethod
+    def _speech(voiced, chunk, levels):
+        """Whether a detector chunk is speech for naming the voice: the CPU detector's
+        (`voiced`), or clearly louder than the quiet of the chunks before it (`levels`; the
+        detector misses some voices entirely). Returns it and the levels with this chunk."""
+        from .. import voice_profile
+
+        level = voice_profile.chunk_level(chunk)
+        return voiced or voice_profile.loud(level, levels), [*levels, level][-250:]
 
     def _name_follow_up(self, voice_profile, own):
         """A capture that inherited the speech and name of the turn before. The earlier
@@ -837,16 +884,11 @@ class SpeechEndpoint:
             onsets = self.onsets
             if onsets is not None:
                 onsets.block(probability, self.audio[max(0, samples - 512) : samples])
-            from .. import voice_profile
-
-            # Speech for naming the voice: the detector's, or clearly louder than
-            # this request's quiet (it misses some voices entirely).
-            level = voice_profile.chunk_level(self.audio[max(0, samples - 512) : samples])
-            loud = voice_profile.loud(level, self.levels)
-            self.levels = [*self.levels, level][-250:]
+            # Speech for naming the voice (_speech); `loud` alone is speech the detector missed.
+            chunk = self.audio[max(0, samples - 512) : samples]
+            loud, self.levels = self._speech(False, chunk, self.levels)
             if self.end_sample is None:
-                speech = voiced or loud
-                if speech:
+                if voiced or loud:
                     self.initial_voice.append((samples, self.audio[max(0, samples - 512) : samples].copy()))
                     self.initial_voice = self.initial_voice[-125:]
                     self.request_voice = [*self.request_voice, self.initial_voice[-1][1]][-250:]
@@ -907,6 +949,8 @@ class SpeechEndpoint:
                 elif kind == "committed":
                     self.monitoring = True
                     self.waiting = True
+                elif kind == "wake":
+                    self._wake(data)
         except Exception as error:
             self.closed.set()
             self.callback("error", {"reason": "desktop_endpoint_model_error", "error": type(error).__name__})

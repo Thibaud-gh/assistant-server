@@ -62,8 +62,8 @@ class DeviceSession:
     `log(event, **fields)` for the engine's log lines) and `tuning=` (a dict of the
     engine's tuned settings, see engine.TurnEngine).
 
-    Calls in: `start_turn()`, `feed(pcm)`, `device_score(sample, p)`, `tap(name, data)`,
-    `close_screen()`, `cancel()`, `close()`. Your callables are called from the session's
+    Calls in: `start_turn()`, `feed(pcm)`, `wake_audio(turn, pcm)`, `device_score(sample, p)`,
+    `tap(name, data)`, `close_screen()`, `cancel()`, `close()`. Your callables are called from the session's
     own threads; `perform` and `state` from the assistant's, and must return quickly.
     """
 
@@ -249,6 +249,13 @@ class DeviceSession:
     def feed(self, pcm):
         """Microphone audio: int16 mono at 16 kHz, any length, all the time."""
         self._queue(self.engine.feed, np.array(pcm, dtype=np.int16).reshape(-1))
+
+    def wake_audio(self, turn, pcm):
+        """Optional: the audio of the wake word that started `turn` (start_turn's id), 16 kHz
+        mono int16, from a moment before the word up to where the turn's audio begins (what
+        you fed just before start_turn). It helps name a short request's speaker
+        (engine.TurnEngine.wake_audio)."""
+        self._queue(self.engine.wake_audio, turn, np.array(pcm, dtype=np.int16).reshape(-1))
 
     def device_score(self, sample, probability):
         """The device's own estimate at `sample` (samples fed since the session began) that
