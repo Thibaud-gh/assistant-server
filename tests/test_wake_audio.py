@@ -166,6 +166,34 @@ class NamingTests(unittest.TestCase):
         endpoint._wake(wake_clip(BEA, 2.0))
         self.assertEqual(sum(len(piece) for piece in endpoint.wake_voice), 15 * 512)
 
+    def test_where_the_device_located_the_word_the_whole_word_is_its_speech(self):
+        class Blind(Models):
+            streams = 0
+
+            def vad_stream(self):
+                Blind.streams += 1
+                return super().vad_stream()
+
+        # "No." (about 0.25 s) after a 0.6 s wake word the device located at 0.3 s.
+        endpoint, models, rows = self.endpoint(Blind())
+        endpoint._wake(wake_clip(ANN, 0.6), 4800)
+        self.assertEqual(sum(len(piece) for piece in endpoint.wake_voice), 9600)
+        self.assertEqual((rows[-1]["speech_from"], rows[-1]["wake_samples"]), (4800, 9600))
+        self.assertEqual(Blind.streams, 1, "only the endpoint's own detector: no detection of the clip")
+        self.say(endpoint, voice(ANN, 0.25))
+        self.assertEqual(endpoint.speaker()["id"], "a")
+        self.assertEqual(self.named(rows)[-1]["voice_samples"], 9600 + 7 * 512)
+        self.assertEqual(self.named(rows)[-1]["wake_samples"], 9600)
+
+    def test_a_location_outside_the_clip_counts_as_none(self):
+        for wrong in (-1, 14400, 99999, "4800", 4800.0, True):
+            endpoint, models, rows = self.endpoint()
+            endpoint._wake(wake_clip(ANN, 0.6), wrong)
+            self.assertEqual(rows[-1]["speech_from"], None)
+            self.assertEqual(rows[-1]["speech_from_given"], wrong)
+            # The detector's selection, as without a location.
+            self.assertEqual(rows[-1]["wake_samples"], 18 * 512)
+
     def test_it_reaches_the_endpoint_through_its_queue(self):
         endpoint, models, rows = self.endpoint()
         endpoint.wake_audio(wake_clip(ANN))
@@ -228,8 +256,9 @@ class Taker(Endpoint):
         self.inherited = bool(options.get("heard")) or options.get("who") is not None
         self.wake = []
 
-    def wake_audio(self, pcm):
+    def wake_audio(self, pcm, speech_from=None):
         self.wake.append(len(pcm))
+        self.speech_from = speech_from
 
 
 class EngineTests(unittest.TestCase):
@@ -259,7 +288,8 @@ class EngineTests(unittest.TestCase):
         self.session.idle()
         self.assertEqual(Endpoint.made[-1].wake, [len(wake_clip(ANN))])
         self.assertEqual(
-            self.lines("wake_audio.given"), [{"session": turn, "samples": 12800, "uses": ["naming"]}]
+            self.lines("wake_audio.given"),
+            [{"session": turn, "samples": 12800, "speech_from": None, "uses": ["naming"]}],
         )
 
     def test_an_unknown_or_ended_turn_drops_it(self):
@@ -297,6 +327,14 @@ class EngineTests(unittest.TestCase):
         self.session.idle()
         self.assertEqual([e.wake for e in Endpoint.made], [[], [], []])
         self.assertEqual(self.lines("wake_audio.dropped")[-1]["reason"], "handoff")
+
+    def test_the_device_s_location_of_the_word_is_passed_on(self):
+        self.make()
+        turn = self.session.start_turn("wake_word")
+        self.session.wake_audio(turn, wake_clip(ANN), 4800)
+        self.session.idle()
+        self.assertEqual(Endpoint.made[-1].speech_from, 4800)
+        self.assertEqual(self.lines("wake_audio.given")[-1]["speech_from"], 4800)
 
     def test_with_naming_off_the_endpoint_is_not_given_it(self):
         self.make(ASSISTANT_SERVER_WAKE_AUDIO_NAMING="0")

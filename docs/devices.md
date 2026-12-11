@@ -59,7 +59,7 @@ Without echo cancellation the microphone reaches nothing while a reply may be au
 voice; a new `start_turn` still interrupts a reply. `echo_cancelled` may change during a
 session: the computer example sets it once its canceller has settled on the room.
 
-The calls in are `start_turn()`, `feed(pcm)`, `wake_audio(turn, pcm)`, `device_score(sample, p)`,
+The calls in are `start_turn()`, `feed(pcm)`, `wake_audio(turn, pcm, speech_from=None)`, `device_score(sample, p)`,
 `tap(name, data)`, `close_screen()`, `cancel()` and `close()`. Each is queued and done in order on the
 session's own thread; your callables are never called with the engine's lock held, and
 `play` runs on a thread of its own.

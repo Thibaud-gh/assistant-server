@@ -250,12 +250,13 @@ class DeviceSession:
         """Microphone audio: int16 mono at 16 kHz, any length, all the time."""
         self._queue(self.engine.feed, np.array(pcm, dtype=np.int16).reshape(-1))
 
-    def wake_audio(self, turn, pcm):
+    def wake_audio(self, turn, pcm, speech_from=None):
         """Optional: the audio of the wake word that started `turn` (start_turn's id), 16 kHz
         mono int16, from a moment before the word up to where the turn's audio begins (what
         you fed just before start_turn). It helps name a short request's speaker and hear a
-        short request (engine.TurnEngine.wake_audio)."""
-        self._queue(self.engine.wake_audio, turn, np.array(pcm, dtype=np.int16).reshape(-1))
+        short request (engine.TurnEngine.wake_audio). `speech_from`: the sample of `pcm`
+        where your wake word detector located the word, when it knows."""
+        self._queue(self.engine.wake_audio, turn, np.array(pcm, dtype=np.int16).reshape(-1), speech_from)
 
     def device_score(self, sample, probability):
         """The device's own estimate at `sample` (samples fed since the session began) that

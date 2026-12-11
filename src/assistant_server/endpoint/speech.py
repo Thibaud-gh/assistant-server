@@ -257,11 +257,12 @@ class SpeechEndpoint:
     def committed(self):
         self._put("committed", None)
 
-    def wake_audio(self, pcm):
+    def wake_audio(self, pcm, speech_from=None):
         """The audio of the wake word that opened this capture (16 kHz int16 mono), which the
         capture itself does not hold. Its speech counts as the request's first speech for
-        its name. Ignored by a capture that follows another one's speech (`inherited`)."""
-        return self._put("wake", np.asarray(pcm, dtype=np.int16).reshape(-1).copy())
+        its name. Ignored by a capture that follows another one's speech (`inherited`).
+        `speech_from`: the sample of `pcm` where the device's own detector located the word."""
+        return self._put("wake", (np.asarray(pcm, dtype=np.int16).reshape(-1).copy(), speech_from))
 
     def talking(self):
         """Whether the reply can be heard right now: being played, or just ended."""
@@ -335,24 +336,34 @@ class SpeechEndpoint:
             compute_ms=elapsed,
         )
 
-    def _wake(self, pcm):
-        """The wake word's audio (wake_audio). Its speech is chosen as the request's own is
-        (_speech): the CPU detector's, or chunks clearly louder than the clip's own quiet
-        (the clip starts a moment before the word). When a name was already asked without
+    def _wake(self, pcm, speech_from=None):
+        """The wake word's audio (wake_audio). Where the device located the word
+        (`speech_from`, a sample of `pcm`), the audio from there is its speech. Otherwise
+        its speech is chosen as the request's own is (_speech): the CPU detector's, or chunks
+        clearly louder than the clip's own quiet (the clip starts a moment before the
+        word). A `speech_from` outside the clip counts as none. When a name was already asked without
         it, it is asked again now: no later proposal may come. So is the in-turn reference
         when the first words alone were too short for one (_reference)."""
         if self.inherited or self.wake_voice is not None:
             self._record("wake_audio_ignored", wake_audio_samples=len(pcm), inherited=self.inherited)
             return
-        vad, levels, voice = self.models.vad_stream(), [], []
-        for samples, probability in vad.feed(pcm):
-            chunk = pcm[max(0, samples - 512) : samples]
-            speech, levels = self._speech(probability >= self.rules.cpu_speech, chunk, levels)
-            if speech:
-                voice.append(chunk.copy())
+        located = type(speech_from) is int and 0 <= speech_from < len(pcm)
+        if located:
+            voice = [pcm[speech_from:].copy()]
+        else:
+            vad, levels, voice = self.models.vad_stream(), [], []
+            for samples, probability in vad.feed(pcm):
+                chunk = pcm[max(0, samples - 512) : samples]
+                speech, levels = self._speech(probability >= self.rules.cpu_speech, chunk, levels)
+                if speech:
+                    voice.append(chunk.copy())
         self.wake_voice = voice
         self._record(
-            "wake_audio", wake_audio_samples=len(pcm), wake_samples=sum(len(piece) for piece in voice)
+            "wake_audio",
+            wake_audio_samples=len(pcm),
+            speech_from=speech_from if located else None,
+            speech_from_given=speech_from,
+            wake_samples=sum(len(piece) for piece in voice),
         )
         if self.named_samples is not None:
             self._name_speaker()
@@ -968,7 +979,7 @@ class SpeechEndpoint:
                     self.monitoring = True
                     self.waiting = True
                 elif kind == "wake":
-                    self._wake(data)
+                    self._wake(*data)
         except Exception as error:
             self.closed.set()
             self.callback("error", {"reason": "desktop_endpoint_model_error", "error": type(error).__name__})

@@ -1437,7 +1437,7 @@ class TurnEngine:
                 self.log("endpoint.end_carried", session=turn, end_samples=ended - origin)
                 self.carried_end(self.turn_endpoint, ended - origin)
 
-    def wake_audio(self, turn, pcm):
+    def wake_audio(self, turn, pcm, speech_from=None):
         """The audio of the wake word that started `turn`: 16 kHz int16 mono, ending exactly
         where the turn's own audio begins (a device whose stream starts before the wake word
         has ended passes the clip cut there, so nothing is heard twice), starting a moment
@@ -1448,7 +1448,9 @@ class TurnEngine:
         it writes removed from the text and every position still the turn's own audio's.
         Only the capture the wake word opened takes it: never a handoff (a follow-up or a
         barge-in) or a capture that inherited another's speech. Returns the uses it was
-        given to; a turn unknown or over drops it."""
+        given to; a turn unknown or over drops it. `speech_from`: the sample of `pcm` where
+        the device's own wake word detector located the word, when it knows (the name and
+        the reference then take `pcm[speech_from:]` as its speech)."""
         pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
         with self.packet_lock:
             endpoint = self.turn_endpoint
@@ -1466,13 +1468,13 @@ class TurnEngine:
                 return []
             uses = []
             if self.wake_naming and callable(getattr(endpoint, "wake_audio", None)):
-                endpoint.wake_audio(pcm)
+                endpoint.wake_audio(pcm, speech_from)
                 uses.append("naming")
             asr_turn = self.asr_turn
             if self.wake_recognition and callable(getattr(asr_turn, "lead_in", None)):
                 if asr_turn.lead_in(pcm):
                     uses.append("recognition")
-            self.log("wake_audio.given", session=turn, samples=len(pcm), uses=uses)
+            self.log("wake_audio.given", session=turn, samples=len(pcm), speech_from=speech_from, uses=uses)
             return uses
 
     def carried_end(self, endpoint, sample):
