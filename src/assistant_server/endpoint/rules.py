@@ -21,11 +21,15 @@ class ResumeRules:
     """Whether new speech after a proposed end of speech continues the request.
 
     Every signal but the voice check is merged into one evidence score in [0, 1]; a
-    resume needs that score and the voice score both above their thresholds.
+    resume needs that score and the voice score both above their thresholds. Voice scores
+    and their thresholds here are adjusted for the length of speech they were made from
+    (voice_profile.adjusted): the same floor for one word and for a sentence.
     """
 
     cpu_speech: float = 0.6  # CPU voice detector probability that counts as speech
-    speaker: float = 0.55  # voice floor while the assistant may be speaking
+    # Voice floor while the assistant may be speaking. Converted from 0.55 on raw scores
+    # with the shift measured at 0.40 raw (0.42 adjusted).
+    speaker: float = 0.57
     minimum_voice_samples: int = 6144  # 384 ms of CPU-confirmed speech before the voice check
     # A device's evidence counts within this distance of the candidate's start.
     agreement_samples: int = RATE
@@ -66,16 +70,17 @@ class ResumeRules:
     # person clearly better than the others is accepted: at least relative_floor,
     # relative_lead ahead of the next, and that person is the named speaker when there
     # is one (0 disables).
-    relative_floor: float = 0.25
+    relative_floor: float = 0.273
     relative_lead: float = 0.15
     # Voice floor before the commit, where nothing is playing; `speaker` stays the floor
-    # during playback, when the assistant's own voice reaches the microphones.
-    speaker_precommit: float = 0.3
+    # during playback, when the assistant's own voice reaches the microphones. 0.33 matched
+    # the old raw 0.30 on read speech; one more labelled false reopening needed 0.34.
+    speaker_precommit: float = 0.34
     # Who may carry on an unknown speaker's request: when the first words resemble an
     # enrolled voice at least this much, only that voice and the first words count, so
     # someone else talking in the background is not taken for a continuation; when they
     # resemble none, any enrolled voice counts.
-    first_words_floor: float = 0.25
+    first_words_floor: float = 0.27
     # Less sensitive the longer the pause has lasted. For the first `patience_s` seconds
     # after the end-of-speech proposal the rule is as above; then the evidence needed
     # rises by `patience_rate` per second (up to `patience_max` more) and the voice floor
