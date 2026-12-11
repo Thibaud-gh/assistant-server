@@ -17,13 +17,51 @@ import numpy as np
 RATE = 16000
 MINIMUM_TURN = int(0.8 * RATE)  # voiced audio a turn needs to contribute
 MODEL = "wespeaker-resnet34"
+
+# Speaker scores depend on how much speech they were made from: the same voice scores
+# lower on half a second than on three, and so does a stranger. So every decision
+# compares an adjusted score with its threshold: the raw cosine minus
+# slope * ln(seconds / SCORE_REFERENCE_S), the seconds (of audio given to the speaker
+# model) clipped to [SCORE_SHORTEST_S, SCORE_LONGEST_S]. At SCORE_REFERENCE_S nothing
+# changes; shorter speech gains, longer speech loses. Fitted on public read speech so
+# that strangers pass a threshold equally often at every length.
+SCORE_SLOPE = 0.0699  # speech against a profile
+PAIR_SLOPE = 0.0494  # speech against speech: the shorter side decides
+SCORE_REFERENCE_S = 1.5
+SCORE_SHORTEST_S = 0.4  # nothing shorter was measured
+SCORE_LONGEST_S = 3.0  # past it scores rise less
+# A speaker is named from the first seconds of speech only: past SCORE_LONGEST_S the
+# correction stops, so longer speech would name strangers more often.
+NAMING_SAMPLES = int(SCORE_LONGEST_S * RATE)
+
+
+def _log_length(voiced_samples):
+    seconds = min(max(voiced_samples / RATE, SCORE_SHORTEST_S), SCORE_LONGEST_S)
+    return math.log(seconds / SCORE_REFERENCE_S)
+
+
+def adjusted(score, voiced_samples):
+    """A speech-against-profile score (a profile is many requests' mean), made comparable
+    across lengths of speech. None stays None."""
+    return None if score is None else score - SCORE_SLOPE * _log_length(voiced_samples)
+
+
+def adjusted_pair(score, samples_a, samples_b):
+    """A speech-against-speech score (both sides short), made comparable across lengths:
+    how far strangers reach depends on the shorter side. None stays None."""
+    if score is None:
+        return None
+    return score - PAIR_SLOPE * _log_length(min(samples_a, samples_b))
+
+
 # Named voices: up to three people of the household, each a
 # profile built from requests a human or the nightly review assigned to them.
-# A request is given a name only when it is long enough, close
-# enough to one profile and clearly closer to it than to the next; otherwise the
-# speaker is unknown and everything behaves as with one household voice.
+# A request is given a name only when it is long enough and its adjusted score
+# against the closest profile reaches the floor, with a margin over the next
+# profile (the margin is the same on raw and adjusted scores); otherwise the speaker
+# is unknown and everything behaves as with one household voice.
 PEOPLE_LIMIT = 3
-IDENTIFY_FLOOR = 0.45
+IDENTIFY_FLOOR = 0.4318
 IDENTIFY_MARGIN = 0.10
 
 
@@ -214,14 +252,9 @@ def save_people(path, people):
     temporary.replace(path)
 
 
-def identify(vector, people, voiced_samples=None):
-    """(person or None, best score, next best score) for one request's voice.
-
-    None means unknown: too little speech, no profile close enough, or two
-    profiles too close to call. A wrong name has visible effects (someone else's
-    preferences), an unknown has none, so the rule errs towards unknown.
-    """
-    scored = sorted(
+def ranked(vector, people):
+    """[(raw score, person)] for every person with a voice, closest first."""
+    return sorted(
         (
             (float(np.dot(person["vector"], vector)), person)
             for person in people
@@ -229,13 +262,24 @@ def identify(vector, people, voiced_samples=None):
         ),
         key=lambda row: -row[0],
     )
+
+
+def identify(vector, people, voiced_samples):
+    """(person or None, best raw score, next best raw score) for one request's voice,
+    made from `voiced_samples` of speech.
+
+    None means unknown: too little speech, no profile close enough, or two
+    profiles too close to call. A wrong name has visible effects (someone else's
+    preferences), an unknown has none, so the rule errs towards unknown.
+    """
+    scored = ranked(vector, people)
     if not scored:
         return None, None, None
     best, person = scored[0]
     second = scored[1][0] if len(scored) > 1 else None
     known = (
-        (voiced_samples is None or voiced_samples >= MINIMUM_TURN)
-        and best >= IDENTIFY_FLOOR
+        voiced_samples >= MINIMUM_TURN
+        and adjusted(best, voiced_samples) >= IDENTIFY_FLOOR
         and (second is None or best - second >= IDENTIFY_MARGIN)
     )
     return (person if known else None), best, second
@@ -243,31 +287,29 @@ def identify(vector, people, voiced_samples=None):
 
 # Cross-talk (two people talking to each other in the window after a reply must
 # not be answered). The speech of a request is cut into windows, each
-# named like a request but with a lower bar (a second of speech scores lower);
-# a request whose named windows change person twice or more is a conversation
+# named like a request (adjusted score) but with a lower bar and a margin over
+# the next profile, as a wrong window name makes a request into cross-talk; a
+# request whose named windows change person twice or more is a conversation
 # between people, not a request.
 WINDOW = RATE
-WINDOW_FLOOR = 0.35
+WINDOW_FLOOR = 0.3783  # 0.35 on raw scores: windows are all one second
 WINDOW_MARGIN = 0.10
 CROSS_TALK_SWITCHES = 2
 
 
 def window_names(vectors, people):
-    """The person id each window's voice is, or None when no profile is clear."""
+    """The person id each window's voice (WINDOW of speech each) is, or None when no
+    profile is clear."""
     names = []
     for vector in vectors:
-        scored = sorted(
-            ((float(np.dot(p["vector"], vector)), p["id"]) for p in people if p["vector"] is not None),
-            reverse=True,
-        )
+        scored = ranked(vector, people)
         if not scored:
             names.append(None)
             continue
-        best, who = scored[0]
+        best, person = scored[0]
         second = scored[1][0] if len(scored) > 1 else None
-        names.append(
-            who if best >= WINDOW_FLOOR and (second is None or best - second >= WINDOW_MARGIN) else None
-        )
+        clear = adjusted(best, WINDOW) >= WINDOW_FLOOR and (second is None or best - second >= WINDOW_MARGIN)
+        names.append(person["id"] if clear else None)
     return names
 
 
@@ -279,28 +321,26 @@ def switches(names):
 
 # A request too short to name (under MINIMUM_TURN of speech, at least CARRY_TURN)
 # keeps the name of the request just before when that person is clearly its
-# closest profile.
+# closest profile (adjusted score, and IDENTIFY_MARGIN over the next profile).
 CARRY_TURN = int(0.4 * RATE)
-CARRY_FLOOR = 0.25
+CARRY_FLOOR = 0.3264
 # Cross-talk: twice a change of person, or once in a long stretch of speech.
 CROSS_TALK_LONG = 6 * RATE
 
 
-def carry(vector, people, recent):
-    """(recent person or None, its score, the next best) for a short request."""
+def carry(vector, people, recent, voiced_samples):
+    """(recent person or None, best raw score, next best raw score) for a short request
+    made from `voiced_samples` of speech."""
     if recent is None:
         return None, None, None
-    scored = sorted(
-        ((float(np.dot(p["vector"], vector)), p) for p in people if p["vector"] is not None),
-        key=lambda row: -row[0],
-    )
+    scored = ranked(vector, people)
     if not scored:
         return None, None, None
     best, person = scored[0]
     second = scored[1][0] if len(scored) > 1 else None
     known = (
         person["id"] == recent["id"]
-        and best >= CARRY_FLOOR
+        and adjusted(best, voiced_samples) >= CARRY_FLOOR
         and (second is None or best - second >= IDENTIFY_MARGIN)
     )
     return (person if known else None), best, second

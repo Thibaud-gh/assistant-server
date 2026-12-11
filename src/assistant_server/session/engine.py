@@ -421,7 +421,15 @@ class TurnEngine:
         return endpoint.speaker() if endpoint else None
 
     def new_endpoint(
-        self, owner, reference=None, recording=None, monitor=False, quiet=False, who=None, heard=None
+        self,
+        owner,
+        reference=None,
+        recording=None,
+        monitor=False,
+        quiet=False,
+        who=None,
+        heard=None,
+        reference_samples=None,
     ):
         Endpoint, ResumeRules = self.endpoint_classes()
         options = self.endpoint_options(Endpoint)
@@ -460,6 +468,8 @@ class TurnEngine:
             callback,
             trace=trace,
             reference=reference,
+            # How much speech that voice sample was made from (its scores are adjusted).
+            reference_samples=reference_samples,
             rules=rules,
             monitor=monitor,
             # Stand-in voices (a demo) are checked against themselves, not the people's.
@@ -596,12 +606,22 @@ class TurnEngine:
             return False
         who = self.turn_endpoint.who if self.turn_endpoint else None
         heard = self.turn_endpoint.heard() if self.turn_endpoint else None
+        samples = getattr(self.turn_endpoint, "reference_samples", None)
         self.note_speaker()
         if self.turn_endpoint:
             self.turn_endpoint.close()
         self.endpoint_offset = self.capture_continuity.count
         # The reply is over: nothing is playing while this monitor listens.
-        self.new_endpoint(owner, reference, self.recording, monitor=True, quiet=True, who=who, heard=heard)
+        self.new_endpoint(
+            owner,
+            reference,
+            self.recording,
+            monitor=True,
+            quiet=True,
+            who=who,
+            heard=heard,
+            reference_samples=samples,
+        )
         self.monitor_owner = owner
         self.interactive_waiting = True
         self.wait_activity = activity
@@ -671,7 +691,7 @@ class TurnEngine:
             elif self.session == owner and self.brain_turn:
                 # The voice check's word on this sound goes to the judge of resumes as a hint.
                 needed = getattr(getattr(self.turn_endpoint, "rules", None), "speaker_precommit", None)
-                self.brain_turn.resume(voice=self.voice_hint(data.get("speaker_similarity"), needed))
+                self.brain_turn.resume(voice=self.voice_hint(data.get("speaker_adjusted"), needed))
                 with self.asr_feed_lock:
                     self.endpoint_boundary = None
                     pending, self.asr_buffer = self.asr_buffer, []
@@ -713,6 +733,7 @@ class TurnEngine:
             reference,
             self.turn_endpoint.who if self.turn_endpoint else None,
             self.turn_endpoint.heard() if self.turn_endpoint else None,
+            getattr(self.turn_endpoint, "reference_samples", None),
         )
         onset = data["start_samples"] + self.endpoint_offset
         # The reply paused instead of cut, while a judge decides (new_barge).
@@ -826,7 +847,7 @@ class TurnEngine:
                 self.barge_settled,
                 self.log,
                 judge=warm[1] if warm else None,
-                voice=self.voice_hint(data.get("speaker_similarity"), getattr(rules, "speaker", None)),
+                voice=self.voice_hint(data.get("speaker_adjusted"), getattr(rules, "speaker", None)),
                 spoken_s=spoken,
                 request=request,
             )
@@ -836,6 +857,7 @@ class TurnEngine:
                 reference,
                 endpoint.who if endpoint else None,
                 endpoint.heard() if endpoint else None,
+                getattr(endpoint, "reference_samples", None),
             )
             self.barge = barge
         barge.start()
@@ -846,6 +868,7 @@ class TurnEngine:
             reply_words=len(reply.split()),
             warm_judge=warm is not None,
             speaker_similarity=data.get("speaker_similarity"),
+            speaker_adjusted=data.get("speaker_adjusted"),
         )
         self.barge_mark(turn, "barge.paused", spoken_ms=None if spoken is None else round(spoken * 1000))
         return True
@@ -929,8 +952,10 @@ class TurnEngine:
             self.endpoint_offset = carrier.count
         if self.session_endpointing:
             # Listening over the reply again, as over any reply being played.
-            reference, who, heard = getattr(barge, "sample", (None, None, None))
-            self.new_endpoint(old, reference, None, monitor=True, who=who, heard=heard)
+            reference, who, heard, samples = getattr(barge, "sample", (None, None, None, None))
+            self.new_endpoint(
+                old, reference, None, monitor=True, who=who, heard=heard, reference_samples=samples
+            )
             self.endpoint_playback(self.turn_endpoint, True)
         try:
             resumed = self._tell(None, "asr", self.adapter.resume_reply, old, new)
@@ -1253,9 +1278,9 @@ class TurnEngine:
             if source == "replay" and override in {"buffered", "continuous"}
             else getattr(self.config, "resume_asr", "buffered")
         )
-        reference = inherited_who = inherited_heard = None
+        reference = inherited_who = inherited_heard = inherited_samples = None
         if self.inherited_reference and interrupted == self.inherited_reference[0]:
-            reference, inherited_who, inherited_heard = self.inherited_reference[1:4]
+            reference, inherited_who, inherited_heard, inherited_samples = self.inherited_reference[1:5]
         self.inherited_reference = None
         self.note_speaker()
         if self.turn_endpoint:
@@ -1360,7 +1385,14 @@ class TurnEngine:
 
         self.asr_turn = self.recognisers.begin(turn, publish, complete)
         if self.session_endpointing:
-            rules = self.new_endpoint(turn, reference, recording, who=inherited_who, heard=inherited_heard)
+            rules = self.new_endpoint(
+                turn,
+                reference,
+                recording,
+                who=inherited_who,
+                heard=inherited_heard,
+                reference_samples=inherited_samples,
+            )
             if recording:
                 recording.data["desktop_endpointing"] = True
                 recording.data["resume_asr"] = self.resume_asr

@@ -13,7 +13,7 @@ when it names a speaker (voice_profile): the 32 ms chunks the speech detector ca
 or clearly louder than the clip's quiet. Recording folders use the pipeline's own decisions.
 
 The signature is the unit mean of the clips' speaker vectors (WeSpeaker ResNet34, the
-pipeline's speaker model, from the first seconds of each clip's speech). It is saved with
+pipeline's speaker model, from the first SECONDS of each clip's speech). It is saved with
 the person's name in the data folder's people file (Config.people), the file the pipeline
 reads to name speakers (voice_profile.load_people, voice_profile.identify). Enrolling the
 same person again replaces their signature. At most voice_profile.PEOPLE_LIMIT people.
@@ -34,7 +34,10 @@ from .config import Config, current
 from .defaults import prepare
 
 RATE = 16000
-SECONDS = 3  # speech embedded per clip
+# Speech embedded per clip for the signature: a profile from 4 s names its person more
+# often than one from 3 s, while a request is named from at most its first 3 s
+# (voice_profile.NAMING_SAMPLES).
+SECONDS = 4
 MIN_SPEECH = RATE // 2
 MIN_CLIPS = 3
 CHUNK = 512  # the speech detector's block (32 ms)
@@ -176,7 +179,8 @@ def check(clips, speaker, people):
     for pcm in clips:
         if len(pcm) < MIN_SPEECH:
             continue
-        who, _, _ = voice_profile.identify(np.asarray(speaker(pcm[: SECONDS * RATE])), people, len(pcm))
+        speech = pcm[: voice_profile.NAMING_SAMPLES]  # as a request is named
+        who, _, _ = voice_profile.identify(np.asarray(speaker(speech)), people, len(speech))
         key = who["name"] if who else None
         named[key] = named.get(key, 0) + 1
     return named

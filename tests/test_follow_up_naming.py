@@ -72,7 +72,7 @@ class FollowUpNamingTests(unittest.TestCase):
     def test_an_inherited_capture_without_a_name_may_carry_the_recent_speaker(self):
         self.assertEqual(self.endpoint(voice(A, 0.5), heard=voice(A, 3.0), recent=A)["id"], "a")
 
-    def test_a_first_request_is_named_from_all_its_speech_as_before(self):
+    def test_a_first_request_is_named_from_its_own_speech(self):
         self.assertEqual(self.endpoint(voice(B, 1.0))["id"], "b")
         # Too short by itself, and no one spoke before: unknown.
         self.assertIsNone(self.endpoint(voice(B, 0.5)))

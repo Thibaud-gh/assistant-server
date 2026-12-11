@@ -26,11 +26,16 @@ from .free import LEARNED, OnsetTracker, ResumeEvidence, SpeechEnd
 from .rules import EndRules, ResumeRules
 
 RATE = 16000
+# The in-turn reference: a speaker vector of the request's first words, from at most this
+# much of its speech.
+REFERENCE_SAMPLES = 4 * RATE
 
 # While the assistant may be speaking, and in the window after its reply, speech this
 # close to its own voice (speaker-model cosine against the reply voice) is its reply
 # coming back, whichever enrolled voice it also resembles. Measured: its echo scores 0.31
-# to 0.38 against its voice, people's follow-ups at most 0.21.
+# to 0.38 against its voice, people's follow-ups at most 0.21. This check and
+# ASSISTANT_HEARD compare raw scores (not voice_profile.adjusted): they were measured
+# raw, on the stretches the voice check sees.
 ASSISTANT_VOICE = 0.25
 # The assistant's voice as the device's microphones hear it (a speaker vector built from
 # replies the device recorded), only while its reply can be heard, so a person who
@@ -81,6 +86,7 @@ class SpeechEndpoint:
         detector=None,
         turn_stream=None,
         learned=None,
+        reference_samples=None,
     ):
         self.models, self.callback, self.trace = models, callback, trace
         self.detector = detector
@@ -124,10 +130,11 @@ class SpeechEndpoint:
         self.inherited_who = who
         # All the speech of this request so far (voiced chunks, at most eight
         # seconds), with what the same voice said just before in the conversation
-        # (`heard`). The speaker is named again from all of it at every
-        # end-of-speech proposal: there is time until the request goes to the
-        # planner, and more speech gives a surer name.
+        # (`heard`), handed on to the turn that follows (heard()).
         self.request_voice = list(heard or [])
+        # How much of this capture's own speech the speaker was last named from
+        # (_name_speaker): naming uses its first voice_profile.NAMING_SAMPLES only.
+        self.named_samples = None
         # The person named in the request just before (a minute at most): a request
         # too short to name by itself ("Who am I?") may take that name when its
         # voice agrees.
@@ -149,6 +156,10 @@ class SpeechEndpoint:
         self.count = 0
         self.vad = models.vad_stream()
         self.reference = None if reference is None else np.asarray(reference).copy()
+        # How much speech the reference was made from: its scores are adjusted for it
+        # (voice_profile.adjusted_pair). A reference handed on from the turn before
+        # comes with its own length; without one, as much as a reference holds.
+        self.reference_samples = REFERENCE_SAMPLES if reference_samples is None else reference_samples
         self.reference_lock = threading.Lock()
         self.initial_voice = []
         self.waiting = monitor
@@ -259,22 +270,29 @@ class SpeechEndpoint:
         return list(self.request_voice)
 
     def _name_speaker(self):
-        """Name the speaker from all the speech heard so far. Within one request a name is
-        only ever gained here. A capture that follows another (a follow-up or a barge-in,
-        `inherited`) may be someone else: it is named from its own voice only."""
+        """Name the speaker at an end-of-speech proposal, from the first
+        voice_profile.NAMING_SAMPLES of this capture's own speech: past that length a
+        score names no better (voice_profile.adjusted). Until that much has been heard the
+        name is asked again from all of it; after, the answer cannot change and nothing
+        is embedded again. Within one request a name is only ever gained here. A capture
+        that follows another (a follow-up or a barge-in, `inherited`) may be someone else:
+        it is named from its own voice only (_name_follow_up)."""
         if not self.people or not self.request_voice:
             return
         from .. import voice_profile
 
+        voiced = np.concatenate(self.own_voice or [np.empty(0, np.int16)])[: voice_profile.NAMING_SAMPLES]
+        if len(voiced) == self.named_samples:
+            return
+        self.named_samples = len(voiced)
         if self.inherited:
-            return self._name_follow_up(voice_profile)
-        voiced = np.concatenate(self.request_voice)[-RATE * 8 :]
+            return self._name_follow_up(voice_profile, voiced)
         short = len(voiced) < voice_profile.MINIMUM_TURN
         if short and (self.recent is None or self.who is not None or len(voiced) < voice_profile.CARRY_TURN):
             return
         vector, elapsed = self.models.speaker(voiced)
         if short:
-            who, best, second = voice_profile.carry(vector, self.people, self.recent)
+            who, best, second = voice_profile.carry(vector, self.people, self.recent, len(voiced))
         else:
             who, best, second = voice_profile.identify(vector, self.people, len(voiced))
         if who is not None:
@@ -286,17 +304,18 @@ class SpeechEndpoint:
             person=who["id"] if who else None,
             person_score=best,
             person_next=second,
+            person_adjusted=voice_profile.adjusted(best, len(voiced)),
             carried=short,
             compute_ms=elapsed,
         )
 
-    def _name_follow_up(self, voice_profile):
-        """A capture that inherited the speech and name of the turn before (a follow-up said
-        by someone else took the earlier speaker's name, because the last 8 s of speech were mostly the earlier request's). With at least
-        MINIMUM_TURN of its own voice it is named from that voice alone (identify; unknown
-        when it names nobody). Shorter, it keeps the earlier name only when its own voice
-        matches it (carry); otherwise, or with too little voice to check, it is unnamed."""
-        own = np.concatenate(self.own_voice)[-RATE * 8 :] if self.own_voice else np.empty(0, np.int16)
+    def _name_follow_up(self, voice_profile, own):
+        """A capture that inherited the speech and name of the turn before. The earlier
+        speech never counts towards its name (a follow-up said by someone else took the
+        earlier speaker's name that way): with at least MINIMUM_TURN of its own voice
+        (`own`) it is named from that voice alone (identify; unknown when it names
+        nobody). Shorter, it keeps the earlier name only when its own voice matches it
+        (carry); otherwise, or with too little voice to check, it is unnamed."""
         earlier = self.inherited_who or self.recent
         if len(own) >= voice_profile.MINIMUM_TURN:
             vector, elapsed = self.models.speaker(own)
@@ -304,7 +323,7 @@ class SpeechEndpoint:
             carried = False
         elif earlier is not None and len(own) >= voice_profile.CARRY_TURN:
             vector, elapsed = self.models.speaker(own)
-            who, best, second = voice_profile.carry(vector, self.people, earlier)
+            who, best, second = voice_profile.carry(vector, self.people, earlier, len(own))
             carried = True
         else:
             who = best = second = elapsed = None
@@ -317,6 +336,7 @@ class SpeechEndpoint:
             person=who["id"] if who else None,
             person_score=best,
             person_next=second,
+            person_adjusted=voice_profile.adjusted(best, len(own)),
             carried=carried,
             inherited=self.inherited_who["id"] if self.inherited_who else None,
             compute_ms=elapsed,
@@ -392,12 +412,12 @@ class SpeechEndpoint:
         self.callback("endpoint", {"stream_samples": samples, "source": source})
         if self.reference is None:
             pieces = [a for end, a in self.initial_voice if end <= samples]
-            voiced = np.concatenate(pieces)[-RATE * 4 :] if pieces else np.empty(0, dtype=np.int16)
+            voiced = np.concatenate(pieces)[-REFERENCE_SAMPLES:] if pieces else np.empty(0, dtype=np.int16)
             if len(voiced) >= 4000:
                 vector, elapsed = self.models.speaker(voiced)
                 with self.reference_lock:
                     self.reference = vector
-                self.reference_samples = len(voiced)
+                    self.reference_samples = len(voiced)
                 self._record("speaker_reference", voice_samples=len(voiced), compute_ms=elapsed)
             else:
                 self._record("speaker_reference_unknown", voice_samples=len(voiced))
@@ -544,9 +564,15 @@ class SpeechEndpoint:
         return max(0, after - before)
 
     def _similarity(self, voice):
-        """(best voice score, in-turn score, profile score, compute ms) for candidate audio."""
-        reference = self.speaker_reference()
+        """(best voice score, in-turn score, profile score, compute ms) for candidate audio,
+        each adjusted for how much speech it was made from (voice_profile.adjusted), so the
+        rule's thresholds hold for a one-word continuation as for a sentence. The raw
+        scores are kept for the trace (`voice_raw`, `people_scores`)."""
+        from .. import voice_profile
+
         with self.reference_lock:
+            reference = None if self.reference is None else self.reference.copy()
+            reference_samples = self.reference_samples
             who = self.who
         everyone = [p["vector"] for p in self.people if p["vector"] is not None]
         if self.profile is not None:
@@ -562,11 +588,13 @@ class SpeechEndpoint:
             # counts, so someone else enrolled cannot carry on this person's
             # request; when they resemble none, any profile (see first_words_floor).
             score, closest = max(((float(np.dot(p, reference)), p) for p in everyone), key=lambda r: r[0])
-            profiles = [closest] if score >= self.rules.first_words_floor else everyone
+            close = voice_profile.adjusted(score, reference_samples) >= self.rules.first_words_floor
+            profiles = [closest] if close else everyone
         else:
             profiles = everyone
         if reference is None and not profiles:
             return None, None, None, None
+        heard = len(voice)
         vector, elapsed = self.models.speaker(voice)
         self.assistant_score = (
             None if self.assistant is None else round(float(np.dot(self.assistant, vector)), 4)
@@ -574,11 +602,15 @@ class SpeechEndpoint:
         self.assistant_heard_score = (
             None if self.assistant_heard is None else round(float(np.dot(self.assistant_heard, vector)), 4)
         )
-        # Every named voice's score too, for offline studies of the voice rule (trace only).
+        # Every named voice's score too: raw for offline studies of the voice rule (trace),
+        # adjusted for the rule (relative_voice).
         self.people_scores = {
             p["id"]: round(float(np.dot(p["vector"], vector)), 4)
             for p in self.people
             if p["vector"] is not None
+        }
+        self.people_adjusted = {
+            key: round(voice_profile.adjusted(value, heard), 4) for key, value in self.people_scores.items()
         }
         # How the first words score against each named voice (trace only).
         self.reference_people = (
@@ -592,6 +624,11 @@ class SpeechEndpoint:
         )
         in_turn = None if reference is None else float(np.dot(reference, vector))
         profile = max(float(np.dot(p, vector)) for p in profiles) if profiles else None
+        self.voice_raw = (max(v for v in (in_turn, profile) if v is not None), in_turn, profile)
+        self.voice_samples_scored = heard
+        # The first words against the new speech: both sides are short.
+        in_turn = voice_profile.adjusted_pair(in_turn, reference_samples, heard)
+        profile = voice_profile.adjusted(profile, heard)
         return max(v for v in (in_turn, profile) if v is not None), in_turn, profile, elapsed
 
     # New words that count with no detector hearing speech since the pause (_evaluate).
@@ -669,7 +706,7 @@ class SpeechEndpoint:
             monitoring=strict,
             parts=parts,
             since_end_s=since_end,
-            people=getattr(self, "people_scores", None) if elapsed is not None else None,
+            people=self.people_adjusted if elapsed is not None else None,
             named=self.who["id"] if self.who else None,
             profile=profile,
         )
@@ -690,6 +727,11 @@ class SpeechEndpoint:
         ):
             accepted, reason = False, "assistant_voice_heard"
         changed = reason != self.last_reason
+        # The raw scores keep their names in the trace and the callbacks, so old and new
+        # records compare; the adjusted ones (what the rule used) are noted beside them.
+        raw_similarity, raw_in_turn, raw_profile = (
+            self.voice_raw if elapsed is not None else (None, None, None)
+        )
         # Keep every measured similarity for later threshold experiments. The
         # UI only needs a state transition, not each 160ms re-evaluation.
         if changed or accepted or elapsed is not None:
@@ -704,18 +746,24 @@ class SpeechEndpoint:
                 voice_samples=self.voice_samples,
                 cpu_probability=self.cpu_probability,
                 **device.details,
-                speaker_similarity=similarity,
+                speaker_similarity=raw_similarity,
+                speaker_adjusted=similarity,
+                # The voice floor, on the adjusted score.
                 speaker_threshold=self.rules.speaker_needed(strict, since_end),
                 compute_ms=elapsed,
                 evidence=round(evidence, 4),
                 evidence_parts={k: round(v, 3) for k, v in parts.items()},
                 new_words=words,
-                speaker_in_turn=in_turn,
-                speaker_profile=profile,
+                speaker_in_turn=raw_in_turn,
+                speaker_profile=raw_profile,
+                speaker_in_turn_adjusted=in_turn,
+                speaker_profile_adjusted=profile,
                 **(
                     {
-                        "speaker_people": getattr(self, "people_scores", None),
-                        "reference_samples": getattr(self, "reference_samples", None),
+                        "speaker_samples": self.voice_samples_scored,
+                        "speaker_people": self.people_scores,
+                        "speaker_people_adjusted": self.people_adjusted,
+                        "reference_samples": None if self.reference is None else self.reference_samples,
                         "reference_people": getattr(self, "reference_people", None),
                         "named": self.who["id"] if self.who else None,
                         "assistant_voice": self.assistant_score,
@@ -732,7 +780,8 @@ class SpeechEndpoint:
                     {
                         "accepted": accepted,
                         "reason": reason,
-                        "speaker_similarity": similarity,
+                        "speaker_similarity": raw_similarity,
+                        "speaker_adjusted": similarity,
                         "compute_ms": elapsed,
                     },
                 )
@@ -751,7 +800,8 @@ class SpeechEndpoint:
                     "start_samples": start,
                     "stream_samples": self.count,
                     "reason": reason,
-                    "speaker_similarity": similarity,
+                    "speaker_similarity": raw_similarity,
+                    "speaker_adjusted": similarity,
                     "confirmation_ms": (self.count - start) / 16,
                 },
             )
