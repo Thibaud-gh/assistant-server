@@ -84,6 +84,13 @@ class OneThresholdTests(unittest.TestCase):
 
     def test_too_little_speech_is_never_named(self):
         self.assertIsNone(self.named(0.99, vp.MINIMUM_TURN - 1))
+        self.assertIsNone(vp.identify(toward(0.99), [ANN], vp.NAMING_TURN - 1, shortest=vp.NAMING_TURN)[0])
+
+    def test_a_request_as_it_is_heard_is_named_from_half_a_second_on_the_same_floor(self):
+        samples = vp.NAMING_TURN
+        raw = raw_floor(vp.IDENTIFY_FLOOR, samples)
+        self.assertEqual(vp.identify(toward(raw + 0.002), [ANN], samples, shortest=samples)[0]["id"], "a")
+        self.assertIsNone(vp.identify(toward(raw - 0.002), [ANN], samples, shortest=samples)[0])
 
     def test_identify_returns_the_raw_scores(self):
         _, best, second = vp.identify(toward(0.8), [ANN, BEA], RATE)
@@ -153,6 +160,24 @@ class FirstSecondsTests(unittest.TestCase):
         self.speak(endpoint, voice(ANN, 1.0))
         self.assertEqual(len(models.embedded), 2)
         self.assertEqual(models.embedded[-1], vp.NAMING_SAMPLES)
+
+    def test_a_short_request_is_named_from_its_own_voice_before_any_carry(self):
+        endpoint, models = self.endpoint()
+        self.speak(endpoint, voice(BEA, 0.6))
+        self.assertEqual(endpoint.speaker()["id"], "b")
+        endpoint, models = self.endpoint()
+        endpoint.recent = ANN
+        self.speak(endpoint, voice(BEA, 0.6))
+        self.assertEqual(endpoint.speaker()["id"], "b")
+        # Under half a second only carry can name it.
+        endpoint, models = self.endpoint()
+        endpoint.recent = ANN
+        self.speak(endpoint, voice(ANN, 0.45))
+        self.assertEqual(endpoint.speaker()["id"], "a")
+        endpoint, models = self.endpoint()
+        self.speak(endpoint, voice(ANN, 0.45))
+        self.assertIsNone(endpoint.speaker())
+        self.assertEqual(models.embedded, [])
 
     def test_the_same_speech_is_not_embedded_twice(self):
         endpoint, models = self.endpoint()

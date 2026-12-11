@@ -287,14 +287,23 @@ class SpeechEndpoint:
         self.named_samples = len(voiced)
         if self.inherited:
             return self._name_follow_up(voice_profile, voiced)
-        short = len(voiced) < voice_profile.MINIMUM_TURN
-        if short and (self.recent is None or self.who is not None or len(voiced) < voice_profile.CARRY_TURN):
+        # Under MINIMUM_TURN a request is named by identify from NAMING_TURN on, and when
+        # that names nobody it may keep the name of the request before (carry).
+        can_carry = (
+            len(voiced) < voice_profile.MINIMUM_TURN
+            and self.recent is not None
+            and self.who is None
+            and len(voiced) >= voice_profile.CARRY_TURN
+        )
+        if len(voiced) < voice_profile.NAMING_TURN and not can_carry:
             return
         vector, elapsed = self.models.speaker(voiced)
+        who, best, second = voice_profile.identify(
+            vector, self.people, len(voiced), shortest=voice_profile.NAMING_TURN
+        )
+        short = who is None and can_carry
         if short:
             who, best, second = voice_profile.carry(vector, self.people, self.recent, len(voiced))
-        else:
-            who, best, second = voice_profile.identify(vector, self.people, len(voiced))
         if who is not None:
             with self.reference_lock:
                 self.who = who
@@ -312,22 +321,22 @@ class SpeechEndpoint:
     def _name_follow_up(self, voice_profile, own):
         """A capture that inherited the speech and name of the turn before. The earlier
         speech never counts towards its name (a follow-up said by someone else took the
-        earlier speaker's name that way): with at least MINIMUM_TURN of its own voice
-        (`own`) it is named from that voice alone (identify; unknown when it names
-        nobody). Shorter, it keeps the earlier name only when its own voice matches it
+        earlier speaker's name that way): from NAMING_TURN of its own voice (`own`) it is
+        named from that voice alone (identify). When that names nobody and it has under
+        MINIMUM_TURN, it keeps the earlier name only when its own voice matches it
         (carry); otherwise, or with too little voice to check, it is unnamed."""
         earlier = self.inherited_who or self.recent
-        if len(own) >= voice_profile.MINIMUM_TURN:
+        can_carry = earlier is not None and voice_profile.CARRY_TURN <= len(own) < voice_profile.MINIMUM_TURN
+        who = best = second = elapsed = None
+        carried = len(own) < voice_profile.NAMING_TURN
+        if len(own) >= voice_profile.NAMING_TURN or can_carry:
             vector, elapsed = self.models.speaker(own)
-            who, best, second = voice_profile.identify(vector, self.people, len(own))
-            carried = False
-        elif earlier is not None and len(own) >= voice_profile.CARRY_TURN:
-            vector, elapsed = self.models.speaker(own)
-            who, best, second = voice_profile.carry(vector, self.people, earlier, len(own))
-            carried = True
-        else:
-            who = best = second = elapsed = None
-            carried = True
+            who, best, second = voice_profile.identify(
+                vector, self.people, len(own), shortest=voice_profile.NAMING_TURN
+            )
+            if who is None and can_carry:
+                who, best, second = voice_profile.carry(vector, self.people, earlier, len(own))
+                carried = True
         with self.reference_lock:
             self.who = who
         self._record(

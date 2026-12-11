@@ -66,6 +66,12 @@ PEOPLE_LIMIT = 3
 # as raw 0.3879 at 0.8 s, 0.4318 at 1.5 s, 0.4803 at 3 s).
 IDENTIFY_FLOOR = 0.4318
 IDENTIFY_MARGIN = 0.10
+# The shortest speech a request is named from as it is heard (identify's `shortest`).
+# Down to half a second the same floor and margin hold: on public read speech the
+# first 0.5 s named strangers 0.67 % of the time and a member as another member
+# 0.14 %, as 0.8 s did (0.65 % and 0.10 %). What feeds a profile still needs
+# MINIMUM_TURN.
+NAMING_TURN = int(0.5 * RATE)
 
 
 # Speech for telling voices apart: what the CPU speech detector calls speech, and
@@ -267,9 +273,9 @@ def ranked(vector, people):
     )
 
 
-def identify(vector, people, voiced_samples):
+def identify(vector, people, voiced_samples, shortest=MINIMUM_TURN):
     """(person or None, best raw score, next best raw score) for one request's voice,
-    made from `voiced_samples` of speech.
+    made from `voiced_samples` of speech (unknown under `shortest`).
 
     None means unknown: too little speech, no profile close enough, or two
     profiles too close to call. A wrong name has visible effects (someone else's
@@ -281,7 +287,7 @@ def identify(vector, people, voiced_samples):
     best, person = scored[0]
     second = scored[1][0] if len(scored) > 1 else None
     known = (
-        voiced_samples >= MINIMUM_TURN
+        voiced_samples >= shortest
         and adjusted(best, voiced_samples) >= IDENTIFY_FLOOR
         and (second is None or best - second >= IDENTIFY_MARGIN)
     )
@@ -323,8 +329,8 @@ def switches(names):
     return sum(1 for a, b in zip(named, named[1:]) if a != b)
 
 
-# A request too short to name (under MINIMUM_TURN of speech, at least CARRY_TURN)
-# keeps the name of the request just before when that person is clearly its
+# A request under MINIMUM_TURN of speech (at least CARRY_TURN) that identify leaves
+# unnamed keeps the name of the request just before when that person is clearly its
 # closest profile (adjusted score, and IDENTIFY_MARGIN over the next profile).
 CARRY_TURN = int(0.4 * RATE)
 # Replaces raw 0.25 (adjusted 0.3424 at 0.4 s, 0.2939 at 0.8 s): the value that lets

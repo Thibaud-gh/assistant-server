@@ -74,8 +74,13 @@ class FollowUpNamingTests(unittest.TestCase):
 
     def test_a_first_request_is_named_from_its_own_speech(self):
         self.assertEqual(self.endpoint(voice(B, 1.0))["id"], "b")
+        self.assertEqual(self.endpoint(voice(B, 0.6))["id"], "b")
         # Too short by itself, and no one spoke before: unknown.
-        self.assertIsNone(self.endpoint(voice(B, 0.5)))
+        self.assertIsNone(self.endpoint(voice(B, 0.45)))
+
+    def test_a_short_follow_up_is_named_from_its_own_voice_before_any_carry(self):
+        self.assertEqual(self.endpoint(voice(B, 0.6), heard=voice(A, 3.0), who=A)["id"], "b")
+        self.assertEqual(self.endpoint(voice(B, 0.6), recent=A)["id"], "b")
 
 
 if __name__ == "__main__":
