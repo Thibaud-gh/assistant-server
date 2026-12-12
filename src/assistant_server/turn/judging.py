@@ -7,6 +7,8 @@ is asked whether the new sound adds to the request: at the next end of speech, o
 judge_rules.AFTER_S of sound with no end (up to judge_rules.ROUNDS times). "ignore" takes
 the first plan back as the answer (`keep_first`); "continue" lets the longer request be
 planned. A plan that becomes ready while the judge decides waits for the verdict (`wait`).
+Once the primary recogniser's final has come, no more sound is judged: what is still judged
+is settled on the final words (`final`), so that no plan waits for a question never asked.
 
 The judging belongs to one SpeculativeTurn and works under the turn's lock: the methods
 said to be "called with the lock held" expect it, the others take it. It reads and
@@ -15,7 +17,8 @@ changes the turn's attempts (active, candidate_text, invalidations) as the turn 
 State: `base` is the plan set aside and what was asked about it (None while nothing is
 judged); `kept_first` whether a verdict went back to it; `judge_ready` a judge process
 started with the first plan, so that the first question finds it warm; `judged_key` the
-words the last verdict was about.
+words the last verdict was about. In `base`, "asked" is the question whose verdict is on its
+way (None once that verdict is used) and "ignored" the words its last verdict said to ignore.
 """
 
 import threading
@@ -145,7 +148,8 @@ class ResumeJudging:
         """The plan the judge went back to is ready, and words heard since its last verdict
         were never judged: they are judged now, on what is heard so far, instead of waiting
         for an end of speech or the 3 s timer. The plan waits for that verdict
-        only; returns whether a question was asked."""
+        only; returns whether a question was asked. After the final no word is new: what it
+        said was settled then (`final`)."""
         turn = self.turn
         with turn.lock:
             heard = turn.latest_text or ""
@@ -155,6 +159,7 @@ class ResumeJudging:
                 or child.commit.is_set()
                 or turn.cancelled.is_set()
                 or turn.accepted is not None
+                or turn.final_received
                 or not heard.strip()
                 or transcript_key(heard) in (transcript_key(turn.candidate_text), self.judged_key)
                 or not self.set_aside(None)
@@ -284,6 +289,8 @@ class ResumeJudging:
             if stale:
                 return
             self.judged_key = transcript_key(text)
+            base["asked"] = None
+            base["ignored"] = transcript_key(text) if verdict == "ignore" else None
             if awaited:
                 turn.mark("judge.verdict", verdict=verdict, took_ms=took, ended=ended, awaited=True)
                 turn.metrics.setdefault("resume_judge", []).append(
@@ -312,9 +319,7 @@ class ResumeJudging:
         "ignore": it goes. Then what is heard now is looked at. Called with the lock held."""
         turn = self.turn
         base["pending"] = None
-        dropped = None
         if verdict == "ignore":
-            dropped = pending["text"]
             pending["child"].cancel("first_plan_kept")
             turn.invalidations += 1
         else:
@@ -324,22 +329,46 @@ class ResumeJudging:
                 old.cancel("judge_continued")
                 turn.invalidations += 1
             turn.mark("judge.rebased", text=pending["text"][:200])
-        same = lambda heard: transcript_key(heard) == transcript_key(base["text"])  # noqa: E731
-        repeat = lambda heard: dropped is not None and transcript_key(heard) == transcript_key(
-            dropped
-        )  # noqa: E731
-        if turn.active is not None and not turn.active.commit.is_set():
-            if same(turn.candidate_text) or repeat(turn.candidate_text):
-                self.keep_first("same_words" if same(turn.candidate_text) else "judge")
+        if turn.final_received:
+            # The final came while this verdict was on its way: its words are settled now.
+            self.final(turn.candidate_text)
+        elif turn.active is not None and not turn.active.commit.is_set():
+            if self.known(turn.candidate_text):
+                self.keep_first(self.known(turn.candidate_text))
             else:
                 self.ask(turn.candidate_text, ended=True)
         elif turn.waiting and turn.latest_text:
-            if same(turn.latest_text) or repeat(turn.latest_text):
-                self.keep_first("same_words" if same(turn.latest_text) else "judge")
+            if self.known(turn.latest_text):
+                self.keep_first(self.known(turn.latest_text))
             else:
                 turn._start(turn.latest_text)
         else:
+            # Before the final (it settles the words then: `final`), or while the sound goes on.
             self.timer(turn.assistant.judge_rules.AFTER_S)
+
+    def known(self, text):
+        """Why `text` needs no judge: it is the first plan's words ("same_words"), or the words
+        the last verdict said to ignore ("judge"). None when it must be asked about."""
+        if self.is_first(text):
+            return "same_words"
+        if transcript_key(text) == self.base.get("ignored"):
+            return "judge"
+        return None
+
+    def final(self, text):
+        """The primary recogniser's first final committed a plan for `text`, and no more sound
+        comes: no timer or end of speech will ask again, so a plan still set aside is settled
+        on these words now. Code takes the first plan back when it knows the answer (`known`);
+        otherwise the committed plan gets its own verdict, asked as at an end of speech. A
+        verdict already awaited for a kept plan is let come (`_settle_awaited` calls this
+        again). Called with the lock held."""
+        if self.base is None:
+            return
+        why = self.known(text)
+        if why:
+            self.keep_first(why)
+        elif self.base.get("pending") is None:
+            self.attempt(self.turn.active, text, first=False)
 
     def end(self, reason="superseded"):
         """No more judging in this turn: its timer, its spare process and a plan still
@@ -414,9 +443,9 @@ class ResumeJudging:
         )
 
     def attempt(self, child, text, first):
-        """A new attempt (not a committed one) starts on `text`: on the first, a judge process
-        starts warming; while a plan is set aside, the new words are judged. Called with the
-        turn's lock held."""
+        """A new attempt (not a committed one; the final's plan comes through `final`) starts
+        on `text`: on the first, a judge process starts warming; while a plan is set aside,
+        the new words are judged. Called with the turn's lock held."""
         if self.base is None and first:
             self.start_early()
         if self.base is not None and self.base.get("pending") is None:

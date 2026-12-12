@@ -482,6 +482,9 @@ class SpeculativeTurn(AssistantTurn):
             self._start(text, committed=True, alternatives=alternatives)
             if self.accepted is not None:
                 self.accepted = self.active
+        # A plan still set aside by more sound is settled on these words now: nothing heard
+        # later can ask the judge, and the committed plan would wait for it.
+        self.judging.final(text)
 
     def same_command(self, child, alternatives):
         """Every other plausible hearing leads to the command the early answer carried out."""
