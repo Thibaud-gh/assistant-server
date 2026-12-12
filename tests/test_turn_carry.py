@@ -41,7 +41,7 @@ class Turn:
         self.assistant, self.owner, self.carry, self.marks = Assistant(), "t1", carry, []
         self.cancelled, self.finished = threading.Event(), threading.Event()
         self.accepted, self.audio_end, self.active, self.carried = None, None, None, False
-        self.waiting, self.revision = False, 1
+        self.waiting, self.revision, self.taken_back = False, 1, False
         self.latest_text, self.candidate_text, self.second_text, self.second_tail = "", "", "", ""
         self.carrying = Carry(self)
 
@@ -76,6 +76,33 @@ class DropTests(unittest.TestCase):
             turn = Turn(dict(carry))
             turn.carrying.drop_on_stop({"text": "Stop.", "final": True})
             self.assertIsNotNone(turn.carry, carry)
+
+    def test_the_wake_word_and_a_lone_no_take_the_request_back(self):
+        for said in ("No.", "No. No.", "no no"):
+            turn = Turn({"text": "What do you do for lunch?", "reason": "new_wake", "done": []})
+            turn.carrying.drop_on_stop({"text": said, "final": True})
+            self.assertIsNone(turn.carry, said)
+            self.assertEqual((turn.taken_back, turn.latest_text, turn.marks), (True, "", ["carry.dropped"]))
+
+    def test_a_no_with_more_words_or_not_at_an_end_continues_the_sentence(self):
+        for data in (
+            {"text": "No, make it ten minutes.", "final": True},
+            {"text": "No.", "final": False},  # still listening: more words may follow
+        ):
+            turn = Turn({"text": "Set a timer", "reason": "new_wake", "done": []})
+            turn.carrying.drop_on_stop(data)
+            self.assertIsNotNone(turn.carry, data)
+            self.assertFalse(turn.taken_back)
+
+    def test_a_no_after_more_speech_or_after_an_action_continues_the_sentence(self):
+        for carry in (
+            {"text": "What do you do for lunch?", "reason": "speech_barge_in", "done": []},
+            {"text": "Set a timer", "reason": "new_wake", "done": [TIMER]},
+        ):
+            turn = Turn(dict(carry))
+            turn.carrying.drop_on_stop({"text": "No. No.", "final": True})
+            self.assertIsNotNone(turn.carry, carry)
+            self.assertFalse(turn.taken_back)
 
     def test_harmless_actions_do_not_keep_it(self):
         turn = Turn({"text": "Pause", "reason": "new_wake", "done": [PAUSE]})

@@ -4,7 +4,8 @@ When more speech, or the wake word said again, cuts a request short (its answer 
 settled or not yet spoken), what was heard is handed to the turn that follows (`keep`,
 through Assistant.keep_unfinished, with the actions already begun for it). That turn
 joins what it hears to the first part (`join`, `join_second`) so that both are planned
-as one sentence, unless the wake word and a lone "stop" start afresh (`drop_on_stop`).
+as one sentence, unless the wake word and a lone "stop" start afresh, or a lone "no"
+takes the request back (`drop_on_stop`).
 An interruption of a reply being spoken is a new request, not a continuation
 (`unfinished` says which).
 
@@ -15,7 +16,7 @@ Carry belongs to one SpeculativeTurn; the first part itself is the turn's `carry
 import time
 
 from . import limits
-from .text import join_request
+from .text import join_request, only_no
 
 
 class Carry:
@@ -46,19 +47,28 @@ class Carry:
         """The wake word said again and then a lone "stop" ends the unfinished request
         instead of continuing it: the first part is dropped and "stop" is the whole
         request (a speaker who says the wake word and "stop" wants to start afresh, not
-        to have "stop" joined to what came before). Not when the first part already
-        created something (a timer): the planner is told and corrects it, as for any
-        continuation."""
+        to have "stop" joined to what came before). A lone "no" ("No. No.") takes the
+        request back: the first part is dropped and the turn ends in silence, as after a
+        "stop" with nothing to stop (`taken_back`, Router.route). Not when the first part
+        already created something (a timer): the planner is told and corrects it, as for
+        any continuation."""
         turn = self.turn
         proposed = turn.waiting and data.get("endpoint_revision") == turn.revision
+        text = data.get("full_text", data["text"])
         if (
             turn.carry.get("reason") != "new_wake"
             or not (proposed or data["final"])
-            or not turn.assistant.only_stop(data.get("full_text", data["text"]))
             or any(a["action"] not in turn.assistant.immediate_actions for a in turn.carry.get("done", []))
         ):
             return
-        turn.mark("carry.dropped", reason="lone_stop", first_part=turn.carry["text"][:200])
+        if turn.assistant.only_stop(text):
+            reason = "lone_stop"
+        elif only_no(text):
+            reason = "lone_no"
+            turn.taken_back = True
+        else:
+            return
+        turn.mark("carry.dropped", reason=reason, first_part=turn.carry["text"][:200])
         turn.carry = None
         turn.latest_text = ""
         turn.second_text = turn.second_tail

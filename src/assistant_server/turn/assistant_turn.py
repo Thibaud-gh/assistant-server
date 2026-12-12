@@ -44,6 +44,9 @@ class AssistantTurn:
         self.settled = threading.Event()
         self.carry = None
         self.carried = False
+        # The wake word again and a lone "no" took back the request this turn continued
+        # (Carry.drop_on_stop): it ends in silence.
+        self.taken_back = False
         self.cloud_pending = False
         self.second_sent = None
         self.speech_over = threading.Event()

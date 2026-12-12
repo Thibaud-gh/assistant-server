@@ -49,9 +49,11 @@ def state(skill=None, playing=False, ringing=False, custom=False):
     return found
 
 
-def route(text, found=None, lane=None, custom=False, alternatives=(), carry=None):
+def route(text, found=None, lane=None, custom=False, alternatives=(), carry=None, taken_back=False):
     found = found or state()
-    got = Router(Rules()).route(text, found, lane or Lane(), custom, alternatives=alternatives, carry=carry)
+    got = Router(Rules()).route(
+        text, found, lane or Lane(), custom, alternatives=alternatives, carry=carry, taken_back=taken_back
+    )
     return got.decision.actions, got.decision.reason, got.stop
 
 
@@ -121,6 +123,17 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(
                     route("Set a timer.", carry={"text": "Wait", "done": done}), (actions, reason, None)
                 )
+
+    def test_a_lone_no_that_took_a_request_back(self):
+        # Silence, as after a stop with nothing to stop, whatever plays or claims the request.
+        for text in ("No.", "No. No."):
+            with self.subTest(text=text):
+                self.assertEqual(route(text, taken_back=True), ([], "taken_back", []))
+        got = Router(Rules()).route("No.", state(playing=True), Lane(reason="cooking"), True, taken_back=True)
+        self.assertEqual((got.stop, got.lane, got.custom), ([], Lane(), False))
+        # More words are a request; a lone "no" that took nothing back is one too.
+        self.assertEqual(route("No, make it ten minutes.", taken_back=True), ([], "no_command", None))
+        self.assertEqual(route("No."), ([], "no_command", None))
 
     def test_the_rules_time_is_kept(self):
         got = Router(Rules()).route("Set a timer.", state(), Lane(), False, alternatives=["Set a time."])

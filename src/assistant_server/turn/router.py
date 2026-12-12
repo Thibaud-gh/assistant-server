@@ -7,7 +7,8 @@ settings (`lone_stop_actions`, `classify`, `commands_beside_skills`, `immediate_
 nothing is sent, said or recorded, so the same request in the same state always goes
 the same way.
 
-In order: a lone "stop" is a rule everywhere; a request for a saved skill, or one an
+In order: a lone "no" that took back the request it continued ends the turn in silence; a
+lone "stop" is a rule everywhere; a request for a saved skill, or one an
 integration claims, goes to the planner, except a device command said in full beside an
 open skill; an unsure hearing keeps a rule only when every other hearing leads to the
 same command; and the second part of a sentence whose first part already created
@@ -19,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..rules import Decision
+from .text import only_no
 
 
 @dataclass
@@ -59,10 +61,14 @@ class Router:
     def __init__(self, assistant):
         self.assistant = assistant
 
-    def route(self, text, state, lane, custom, alternatives=(), carry=None):
+    def route(self, text, state, lane, custom, alternatives=(), carry=None, taken_back=False):
         """Where `text` goes. alternatives: other plausible hearings of it; carry: the
-        first part of the sentence when the request continues one (its `done` actions)."""
+        first part of the sentence when the request continues one (its `done` actions);
+        taken_back: the wake word and a lone "no" dropped that first part (Carry.drop_on_stop)."""
         assistant = self.assistant
+        if taken_back and only_no(text):
+            # Nothing is done or said, as after a "stop" with nothing to stop.
+            return Route(Decision(reason="taken_back", duration_ms=0), [], Lane(), False)
         # A lone "stop" is a rule everywhere, a skill's screen included.
         stop = self.lone_stop(text, state) if lane.stop else None
         reason = "custom_skill" if custom else lane.reason

@@ -4,7 +4,8 @@ In order: the device's state is read (AssistantTurn.read_context) and the reques
 notes added for the planner (other hearings, the first part of a continued sentence, how
 the capture began); the request is routed (`Router`); the plan is made by the first of
 - the integration's own plan (Lane.plan), or "close" said to an open saved skill;
-- a lone "stop" in the builder (silence), or the assistant's own reply heard back;
+- a lone "stop" in the builder or a lone "no" taking a request back (silence), or the
+  assistant's own reply heard back;
 - a rule's actions with its short confirmation;
 - the planner (Assistant.ask), or one of its fixed tools (clock, weather, thanks,
   repeat), with an effort chosen for it and the second recogniser's hearing when it
@@ -105,7 +106,13 @@ class Planning:
             state="active",
         )
         routing = Router(assistant).route(
-            text, state, lane, custom, alternatives=turn.asr_alternatives, carry=turn.carry
+            text,
+            state,
+            lane,
+            custom,
+            alternatives=turn.asr_alternatives,
+            carry=turn.carry,
+            taken_back=turn.taken_back,
         )
         decision = routing.decision
         turn.stopping = routing.stop is not None
@@ -142,7 +149,8 @@ class Planning:
             turn.metrics["planner"] = "custom_skill.close"
             return plan
         if stop is not None and not stop:
-            # "Stop" while a skill is being built: the assistant stops talking, nothing else.
+            # "Stop" while a skill is being built, or a lone "no" that took a request back
+            # (Router.route): the assistant stops talking, nothing else.
             turn.route = "fast"
             turn.mark("rule.match", actions=[])
             turn.rule_check = ([], state)

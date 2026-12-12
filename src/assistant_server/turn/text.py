@@ -73,6 +73,12 @@ def transcript_key(text):
     return " ".join("".join(c.lower() if c.isalnum() else " " for c in text).split())
 
 
+def only_no(text):
+    """Whether the words are nothing but "no", once or more ("No.", "No. No.")."""
+    words = transcript_key(text).split()
+    return bool(words) and set(words) == {"no"}
+
+
 def ends_unfinished(text):
     """Whether a transcript stops on a word no request ends with (UNFINISHED_WORDS)."""
     text = (text or "").rstrip()
