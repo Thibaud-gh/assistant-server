@@ -54,7 +54,7 @@ class VoicedChunkTests(unittest.TestCase):
 
     def voiced(self, rows):
         recording(self.folder.name, self.pcm, rows)
-        return voice_profile.voiced_before_endpoint(self.folder.name)
+        return voice_profile.voiced_before_endpoint(self.folder.name, joined=True)
 
     def test_chunks_are_contiguous_at_the_detector_position(self):
         np.testing.assert_array_equal(self.voiced(run(10, 0)), self.pcm[: 10 * 512])

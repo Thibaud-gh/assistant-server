@@ -13,6 +13,7 @@ from assistant_server import voice_profile as vp
 from assistant_server.endpoint import SpeechEndpoint
 from assistant_server.endpoint.device import ScoreStream
 from assistant_server.session import DeviceSession
+from placed_speech import heard as handed_on, place
 from assistant_server.testing import QUIET, Endpoint, Recogniser, Rules, ScriptedAssistant, speech, wait
 
 RATE = 16000
@@ -86,9 +87,10 @@ class NamingTests(unittest.TestCase):
         self.addCleanup(endpoint.close)
         return endpoint, models, rows
 
-    def say(self, endpoint, pieces):
-        endpoint.request_voice += pieces
-        endpoint.own_voice += pieces
+    def say(self, endpoint, pieces, gap=0):
+        placed = place(endpoint, pieces, gap)
+        endpoint.request_voice += placed
+        endpoint.own_voice += placed
         endpoint._name_speaker()
 
     def named(self, rows):
@@ -124,11 +126,11 @@ class NamingTests(unittest.TestCase):
         # A voice the CPU detector misses is still speech when clearly louder than the quiet.
         endpoint, models, rows = self.endpoint(Models(hears=False))
         endpoint._wake(wake_clip(ANN))
-        self.assertEqual(sum(len(piece) for piece in endpoint.wake_voice), 15 * 512)
+        self.assertEqual(len(endpoint.wake_voice), 15 * 512)
         # A clip with no speech in it adds nothing.
         endpoint, models, rows = self.endpoint()
         endpoint._wake(np.zeros(RATE, dtype=np.int16))
-        self.assertEqual(endpoint.wake_voice, [])
+        self.assertEqual(len(endpoint.wake_voice), 0)
         self.say(endpoint, voice(ANN, 0.3))
         self.assertIsNone(endpoint.speaker())
 
@@ -152,11 +154,11 @@ class NamingTests(unittest.TestCase):
         self.assertIsNone(endpoint.speaker())
 
     def test_a_capture_that_inherited_speech_ignores_it(self):
-        endpoint, models, rows = self.endpoint(heard=voice(BEA, 2.0), who=BEA)
+        endpoint, models, rows = self.endpoint(heard=handed_on(voice(BEA, 2.0)), who=BEA)
         endpoint._wake(wake_clip(ANN))
         self.assertIsNone(endpoint.wake_voice)
         self.assertEqual(rows[-1]["kind"], "wake_audio_ignored")
-        endpoint.own_voice = voice(ANN, 0.3)
+        endpoint.own_voice = place(endpoint, voice(ANN, 0.3))
         endpoint._name_speaker()
         self.assertEqual(models.embedded, [])
 
@@ -164,7 +166,7 @@ class NamingTests(unittest.TestCase):
         endpoint, models, rows = self.endpoint()
         endpoint._wake(wake_clip(ANN))
         endpoint._wake(wake_clip(BEA, 2.0))
-        self.assertEqual(sum(len(piece) for piece in endpoint.wake_voice), 15 * 512)
+        self.assertEqual(len(endpoint.wake_voice), 15 * 512)
 
     def test_where_the_device_located_the_word_the_whole_word_is_its_speech(self):
         class Blind(Models):
@@ -177,7 +179,7 @@ class NamingTests(unittest.TestCase):
         # "No." (about 0.25 s) after a 0.6 s wake word the device located at 0.3 s.
         endpoint, models, rows = self.endpoint(Blind())
         endpoint._wake(wake_clip(ANN, 0.6), 4800)
-        self.assertEqual(sum(len(piece) for piece in endpoint.wake_voice), 9600)
+        self.assertEqual(len(endpoint.wake_voice), 9600)
         self.assertEqual((rows[-1]["speech_from"], rows[-1]["wake_samples"]), (4800, 9600))
         self.assertEqual(Blind.streams, 1, "only the endpoint's own detector: no detection of the clip")
         self.say(endpoint, voice(ANN, 0.25))
@@ -211,8 +213,8 @@ class ReferenceTests(unittest.TestCase):
         self.addCleanup(endpoint.close)
         return endpoint, models, rows
 
-    def first_words(self, endpoint, pieces):
-        endpoint.initial_voice = [(512 * (i + 1), piece) for i, piece in enumerate(pieces)]
+    def first_words(self, endpoint, pieces, gap=0):
+        endpoint.initial_voice = place(endpoint, pieces, gap)
 
     def test_a_one_word_request_has_a_reference_with_the_wake_word_in_front(self):
         endpoint, models, rows = self.endpoint()

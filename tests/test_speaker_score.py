@@ -13,6 +13,7 @@ import numpy as np
 from assistant_server import voice_profile as vp
 from assistant_server.endpoint import SpeechEndpoint
 from assistant_server.endpoint.device import ScoreStream
+from placed_speech import place
 
 RATE = vp.RATE
 REFERENCE = int(vp.SCORE_REFERENCE_S * RATE)
@@ -142,8 +143,9 @@ class FirstSecondsTests(unittest.TestCase):
         return endpoint, models
 
     def speak(self, endpoint, pieces):
-        endpoint.request_voice += pieces
-        endpoint.own_voice += pieces
+        placed = place(endpoint, pieces)
+        endpoint.request_voice += placed
+        endpoint.own_voice += placed
         endpoint._name_speaker()
 
     def test_a_request_is_named_from_its_first_seconds_of_speech(self):
@@ -200,7 +202,7 @@ class ResumeVoiceCheckTests(unittest.TestCase):
             detector=ScoreStream(),
         )
         self.addCleanup(endpoint.close)
-        candidate = np.concatenate(voice(ANN, 0.5))
+        candidate = vp.Speech.whole(np.concatenate(voice(ANN, 0.5)))
         best, in_turn, profile, _ = endpoint._similarity(candidate)
         # The candidate is Ann's voice: raw 0 against the reference, 1 against Ann.
         self.assertAlmostEqual(in_turn, vp.adjusted_pair(0.0, samples, len(candidate)), places=5)

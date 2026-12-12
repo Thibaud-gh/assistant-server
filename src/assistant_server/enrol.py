@@ -10,7 +10,9 @@
 Each clip should hold one person speaking, a few seconds long; at least three clips with
 half a second of speech each are needed. A clip's speech is kept as the pipeline keeps it
 when it names a speaker (voice_profile): the 32 ms chunks the speech detector calls speech,
-or clearly louder than the clip's quiet. Recording folders use the pipeline's own decisions.
+or clearly louder than the clip's quiet, chosen as the pipeline chooses them, and the speaker
+model is given the audio from the first chosen chunk to the last, pauses included
+(voice_profile.speech_span). Recording folders use the pipeline's own decisions.
 
 The signature is the unit mean of the clips' speaker vectors (WeSpeaker ResNet34, the
 pipeline's speaker model, from the first SECONDS of each clip's speech). It is saved with
@@ -70,30 +72,43 @@ def read_wav(path):
     return np.clip(np.round(audio * 32767), -32768, 32767).astype(np.int16)
 
 
-def voiced(pcm, vad=None):
-    """The speech of one clip: its 32 ms blocks that the speech detector (a fresh stream
-    from `vad`, with feed(pcm) -> [(samples, probability)]) calls speech, or that are
-    clearly louder than the clip's quiet (voice_profile.loud)."""
+def speech(pcm, vad=None):
+    """The speech of one clip (voice_profile.Speech): its 32 ms blocks that the speech
+    detector (a fresh stream from `vad`, with feed(pcm) -> [(samples, probability)]) calls
+    speech, or that are clearly louder than the clip's quiet (voice_profile.loud)."""
     pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
-    blocks = [pcm[i : i + CHUNK] for i in range(0, len(pcm) - CHUNK + 1, CHUNK)]
+    starts = range(0, len(pcm) - CHUNK + 1, CHUNK)
     probabilities = [p for _, p in vad().feed(pcm)] if vad else []
-    probabilities += [0.0] * (len(blocks) - len(probabilities))
-    levels = [voice_profile.chunk_level(block) for block in blocks]
-    kept = [
-        block
-        for block, probability, level in zip(blocks, probabilities, levels)
-        if probability >= SPEECH or voice_profile.loud(level, levels)
-    ]
-    return np.concatenate(kept) if kept else np.empty(0, dtype=np.int16)
+    probabilities += [0.0] * (len(starts) - len(probabilities))
+    levels = [voice_profile.chunk_level(pcm[i : i + CHUNK]) for i in starts]
+    return voice_profile.Speech(
+        pcm,
+        [
+            (i, i + CHUNK, 0)
+            for i, probability, level in zip(starts, probabilities, levels)
+            if probability >= SPEECH or voice_profile.loud(level, levels)
+        ],
+    )
+
+
+def voiced(pcm, vad=None):
+    """The audio of one clip's speech (speech) the speaker model is given: from its first
+    block of speech to its last, pauses included (voice_profile.speech_span)."""
+    return speech(pcm, vad).span()
 
 
 def read_clip(path, vad=None):
-    """The speech of a WAV file (voiced) or of a recording folder of the pipeline (its
-    voiced audio before the end of speech)."""
+    """The speech (voice_profile.Speech) of a WAV file (speech) or of a recording folder of
+    the pipeline (its speech before the end of speech, voice_profile.turn_speech)."""
     path = Path(path)
     if path.is_dir():
-        return voice_profile.voiced_before_endpoint(path)
-    return voiced(read_wav(path), vad)
+        return voice_profile.turn_speech(path)
+    return speech(read_wav(path), vad)
+
+
+def as_speech(clip):
+    """A clip as voice_profile.Speech: one already, or int16 PCM that is all speech."""
+    return clip if isinstance(clip, voice_profile.Speech) else voice_profile.Speech.whole(clip)
 
 
 def record(count, say=print):
@@ -115,17 +130,19 @@ def record(count, say=print):
 
 
 def vectors(clips, speaker):
-    """The speaker vectors of the clips with enough speech. speaker: int16 PCM -> vector."""
+    """The speaker vectors of the clips with enough speech, each from the span of its first
+    SECONDS of speech. clips: voice_profile.Speech or int16 PCM that is all speech
+    (as_speech). speaker: int16 PCM -> vector."""
     found = []
-    for pcm in clips:
-        pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
-        if len(pcm) >= MIN_SPEECH:
-            found.append(np.asarray(speaker(pcm[: SECONDS * RATE]), dtype=np.float32))
+    for clip in map(as_speech, clips):
+        if len(clip) >= MIN_SPEECH:
+            found.append(np.asarray(speaker(clip[: SECONDS * RATE].span()), dtype=np.float32))
     return found
 
 
 def profile(clips, speaker):
-    """(unit mean vector, clips used). speaker: int16 PCM -> speaker vector."""
+    """(unit mean vector, clips used). clips: as for vectors. speaker: int16 PCM -> speaker
+    vector."""
     found = vectors(clips, speaker)
     if len(found) < MIN_CLIPS:
         raise ValueError(
@@ -177,11 +194,11 @@ def check(clips, speaker, people):
     """How many clips the pipeline's naming rule gives each name (None: unknown), as a
     check that the signature is usable: {name: count}."""
     named = {}
-    for pcm in clips:
-        if len(pcm) < MIN_SPEECH:
+    for clip in map(as_speech, clips):
+        if len(clip) < MIN_SPEECH:
             continue
-        speech = pcm[: voice_profile.NAMING_SAMPLES]  # as a request is named
-        who, _, _ = voice_profile.identify(np.asarray(speaker(speech)), people, len(speech))
+        first = clip[: voice_profile.NAMING_SAMPLES]  # as a request is named
+        who, _, _ = voice_profile.identify(np.asarray(speaker(first.span())), people, len(first))
         key = who["name"] if who else None
         named[key] = named.get(key, 0) + 1
     return named
@@ -209,7 +226,7 @@ def main(argv=None):
     config = Config(args.data) if args.data else current()
     models = Models(args.models or config.turn_models)
     if args.record:
-        clips = [voiced(pcm, models.vad) for pcm in record(min(args.record, len(PROMPTS)))]
+        clips = [speech(pcm, models.vad) for pcm in record(min(args.record, len(PROMPTS)))]
     else:
         clips = [read_clip(path, models.vad) for path in args.clips]
     try:

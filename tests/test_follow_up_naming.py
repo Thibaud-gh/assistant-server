@@ -12,6 +12,7 @@ import numpy as np
 
 from assistant_server.endpoint import SpeechEndpoint
 from assistant_server.endpoint.device import ScoreStream
+from placed_speech import heard as handed_on, place
 
 RATE = 16000
 A = {"id": "a", "name": "Ann", "vector": np.array([1.0, 0.0], dtype=np.float32)}
@@ -48,14 +49,13 @@ class FollowUpNamingTests(unittest.TestCase):
             Models(),
             lambda kind, data: None,
             people=[A, B],
-            heard=heard,
+            heard=handed_on(heard),
             who=who,
             recent=recent,
             detector=ScoreStream(),
         )
         self.addCleanup(endpoint.close)
-        endpoint.request_voice = list(heard or []) + own
-        endpoint.own_voice = list(own)
+        endpoint.request_voice = endpoint.own_voice = place(endpoint, own)
         endpoint._name_speaker()
         return endpoint.speaker()
 

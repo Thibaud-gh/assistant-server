@@ -129,11 +129,131 @@ def chunk_ends(rows):
     return ends
 
 
-def voiced_before_endpoint(folder, whole=False):
-    """The voiced audio of one recorded turn up to its end-of-speech proposal (with
-    `whole`, all of the request as committed): chunks the CPU detector called speech,
-    or louder than the request's quiet (loud), cut where the detector scored them
-    (chunk_ends), so they are contiguous as live."""
+# What the speaker model is given. Which chunks count as speech, and how many, is chosen
+# on voiced samples (the first 3 s of a request's speech, the last 2 s of a candidate's,
+# each second for cross-talk ...), and every decision of when a check may run counts voiced
+# samples too. The audio scored is the recording from the start of the first chosen chunk
+# to the end of the last one, pauses inside included (speech_span): a voice was told apart
+# better from its speech with the pauses between its words kept than from the same speech
+# with its pauses cut out. A gap longer than LONGEST_GAP samples (None: no limit) is not
+# kept: with GAP_PARTS "join" the parts on either side are joined, each whole; with "most"
+# only the part with the most speech is kept.
+LONGEST_GAP = None
+GAP_PARTS = "join"
+
+
+def speech_span(audio, chunks, joined=False, longest_gap=None, gap_parts=None):
+    """The audio the speaker model is given for chosen chunks of a recording.
+
+    `audio`: the recording (1-D int16). `chunks`: [(start, stop, stretch)], the sample
+    positions in `audio` of the chosen chunks, in time order (a chunk may be cut short
+    where the choice ended inside it). The chunks of one stretch are kept whole: the audio
+    from the first one's start to the last one's stop, pauses included, nothing before or
+    after. Consecutive chunks of different stretches (speech that is not contiguous by
+    nature, such as a request and its continuation after an accepted pause) are kept each
+    whole and joined, without the audio between them. `joined`: the chunks alone, joined
+    (the cut used before 12 Dec 2026, for comparisons). `longest_gap`, `gap_parts`: see
+    LONGEST_GAP (None: the module's values)."""
+    audio = np.asarray(audio)
+    if not len(chunks):
+        return np.empty(0, dtype=audio.dtype)
+    if joined:
+        return np.concatenate([audio[start:stop] for start, stop, _ in chunks])
+    longest_gap = LONGEST_GAP if longest_gap is None else longest_gap
+    gap_parts = GAP_PARTS if gap_parts is None else gap_parts
+    if gap_parts not in ("join", "most"):
+        raise ValueError("gap_parts is 'join' or 'most'")
+    parts = [[chunks[0]]]
+    for chunk in chunks[1:]:
+        reach = max(stop for _, stop, _ in parts[-1])
+        if chunk[2] != parts[-1][-1][2] or (longest_gap is not None and chunk[0] - reach > longest_gap):
+            parts.append([chunk])
+        else:
+            parts[-1].append(chunk)
+    if gap_parts == "most" and len(parts) > 1:
+        parts = [max(parts, key=lambda part: sum(stop - start for start, stop, _ in part))]
+    return np.concatenate([audio[part[0][0] : max(stop for _, stop, _ in part)] for part in parts])
+
+
+class Speech:
+    """Chosen speech of one recording: the positions of its chunks in `audio` (speech_span's
+    `chunks`). len() is its voiced samples; [a:b] chooses by voiced samples, as slicing the
+    joined chunks did (a chunk is cut short where the choice ends inside it); span() is the
+    audio for the speaker model (speech_span). `audio` is held by reference, not copied."""
+
+    def __init__(self, audio, chunks=()):
+        self.audio = audio
+        self.chunks = [(int(start), int(stop), stretch) for start, stop, stretch in chunks]
+
+    @classmethod
+    def whole(cls, pcm):
+        """All of `pcm` as speech, one stretch."""
+        pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
+        return cls(pcm, [(0, len(pcm), 0)] if len(pcm) else [])
+
+    def __len__(self):
+        return sum(stop - start for start, stop, _ in self.chunks)
+
+    def __getitem__(self, key):
+        if not isinstance(key, slice) or key.step not in (None, 1):
+            raise TypeError("Speech is chosen with a slice of voiced samples")
+        low, high, _ = key.indices(len(self))
+        chosen, at = [], 0
+        for start, stop, stretch in self.chunks:
+            if at >= high:
+                break
+            a, b = max(low - at, 0), min(high - at, stop - start)
+            if a < b:
+                chosen.append((start + a, start + b, stretch))
+            at += stop - start
+        return Speech(self.audio, chosen)
+
+    def span(self, **options):
+        """The audio for the speaker model (speech_span; joined=True: the chunks joined)."""
+        return speech_span(self.audio, self.chunks, **options)
+
+    def compact(self, tag, to_end=False, from_start=False):
+        """The same speech in an audio of its own, so spans are unchanged: each stretch from
+        its first chunk's start to its last chunk's stop (the last one to the end of `audio`
+        with `to_end`, the first one from its start with `from_start`); stretches renamed
+        (tag, n)."""
+        groups = []
+        for chunk in self.chunks:
+            if groups and groups[-1][-1][2] == chunk[2]:
+                groups[-1].append(chunk)
+            else:
+                groups.append([chunk])
+        pieces, chunks, offset = [], [], 0
+        for number, group in enumerate(groups):
+            low = 0 if from_start and number == 0 else group[0][0]
+            high = len(self.audio) if to_end and number == len(groups) - 1 else max(b for _, b, _ in group)
+            pieces.append(np.asarray(self.audio[low:high]).copy())
+            chunks += [(offset + a - low, offset + b - low, (tag, number)) for a, b, _ in group]
+            offset += high - low
+        return Speech(np.concatenate(pieces) if pieces else np.empty(0, dtype=np.int16), chunks)
+
+    def then(self, other, contiguous=False):
+        """This speech, then `other`'s (from another recording), in an audio of their own.
+        `contiguous`: `other`'s recording starts where this one's ends (a wake word's clip,
+        then the capture it opened), so the audio from this speech's last chunk to `other`'s
+        first one is kept, as a pause; otherwise they are separate stretches."""
+        first = self.compact("a", to_end=contiguous)
+        second = other.compact("b", from_start=contiguous)
+        if contiguous and first.chunks and second.chunks:
+            joint, opening = first.chunks[-1][2], second.chunks[0][2]
+            second.chunks = [(a, b, joint if s == opening else s) for a, b, s in second.chunks]
+        shift = len(first.audio)
+        return Speech(
+            np.concatenate([np.asarray(first.audio), np.asarray(second.audio)]),
+            first.chunks + [(a + shift, b + shift, s) for a, b, s in second.chunks],
+        )
+
+
+def turn_speech(folder, whole=False):
+    """The chosen speech (Speech of audio.wav) of one recorded turn up to its end-of-speech
+    proposal (with `whole`, all of the request as committed): chunks the CPU detector
+    called speech, or louder than the request's quiet (loud), cut where the detector scored
+    them (chunk_ends), so they are contiguous as live."""
     import wave
 
     with wave.open(str(Path(folder) / "audio.wav")) as source:
@@ -153,12 +273,21 @@ def voiced_before_endpoint(folder, whole=False):
         if 512 <= stop <= len(pcm) and (end is None or stop <= end)
     ]
     levels = [chunk_level(pcm[stop - 512 : stop]) for stop, _ in chunks]
-    pieces = [
-        pcm[stop - 512 : stop]
-        for (stop, row), level in zip(chunks, levels)
-        if row["probability"] >= 0.6 or loud(level, levels)
-    ]
-    return np.concatenate(pieces) if pieces else np.empty(0, dtype=np.int16)
+    return Speech(
+        pcm,
+        [
+            (stop - 512, stop, 0)
+            for (stop, row), level in zip(chunks, levels)
+            if row["probability"] >= 0.6 or loud(level, levels)
+        ],
+    )
+
+
+def voiced_before_endpoint(folder, whole=False, joined=False):
+    """The audio the speaker model is given for one recorded turn: the span of its chosen
+    speech (turn_speech), pauses kept. `joined`: its chunks joined, as before 12 Dec 2026
+    (for comparisons and tests only)."""
+    return turn_speech(folder, whole).span(joined=joined)
 
 
 def build(models, folders, limit=200):
@@ -166,11 +295,11 @@ def build(models, folders, limit=200):
     vectors = []
     for folder in sorted(folders, key=lambda p: (Path(p) / "session.json").stat().st_mtime, reverse=True):
         try:
-            voiced = voiced_before_endpoint(folder)
+            speech = turn_speech(folder)
         except (OSError, ValueError, KeyError):
             continue
-        if len(voiced) >= MINIMUM_TURN:
-            vectors.append(models.speaker(voiced[: 2 * RATE])[0])
+        if len(speech) >= MINIMUM_TURN:
+            vectors.append(models.speaker(speech[: 2 * RATE].span())[0])
             if len(vectors) >= limit:
                 break
     if len(vectors) < 10:

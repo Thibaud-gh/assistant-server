@@ -128,15 +128,24 @@ class SpeechEndpoint:
         # named from its own voice only (_name_follow_up).
         self.inherited = bool(heard) or who is not None
         self.inherited_who = who
-        # All the speech of this request so far (voiced chunks, at most eight
-        # seconds), with what the same voice said just before in the conversation
-        # (`heard`), handed on to the turn that follows (heard()).
-        self.request_voice = list(heard or [])
+        # What the same voice said just before in the conversation (`heard`: the
+        # voice_profile.Speech the turn before handed on), handed on again with this
+        # request's own speech to the turn that follows (heard()).
+        self.heard_before = heard if heard else None
+        # The speech of this capture, as positions in self.audio of the chunks chosen as
+        # speech, (start, stop, stretch) (voice_profile.Speech): the speaker model is given
+        # the audio from the first chosen chunk to the last, pauses included. `stretch`
+        # changes at each accepted resume: a request and its continuation are each kept
+        # whole and joined, without the pause between them (voice_profile.speech_span).
+        self.stretch = 0
+        # All the speech of this request so far (at most eight seconds).
+        self.request_voice = []
         # How much speech the speaker was last named from, and how much of it was the wake
         # word's (_name_speaker): naming uses its first voice_profile.NAMING_SAMPLES only.
         self.named_samples = None
-        # The speech of the wake word that opened this capture (wake_audio), None until
-        # it has come: the first speech of the request, for its name.
+        # The speech of the wake word that opened this capture (wake_audio; a
+        # voice_profile.Speech of its clip), None until it has come: the first speech of
+        # the request, for its name.
         self.wake_voice = None
         # The person named in the request just before (a minute at most): a request
         # too short to name by itself ("Who am I?") may take that name when its
@@ -277,9 +286,34 @@ class SpeechEndpoint:
         with self.reference_lock:
             return None if self.who is None else {"id": self.who["id"], "name": self.who["name"]}
 
+    # How much of a request's speech is handed on to the turn that follows (heard()).
+    HEARD_SAMPLES = 250 * 512
+
     def heard(self):
-        """This request's speech so far, for the turn that follows in the same conversation."""
-        return list(self.request_voice)
+        """This request's speech so far (a voice_profile.Speech in an audio of its own), for
+        the turn that follows in the same conversation."""
+        return self._request()[-self.HEARD_SAMPLES :].compact("heard")
+
+    def _chosen(self, chunks):
+        """Chosen chunks of this capture's audio (positions), as voice_profile.Speech."""
+        from .. import voice_profile
+
+        return voice_profile.Speech(self.audio, list(chunks))
+
+    def _own(self):
+        return self._chosen(self.own_voice)
+
+    def _request(self):
+        """What was heard before (heard_before), then this request's speech."""
+        own = self._chosen(self.request_voice)
+        return own if self.heard_before is None else self.heard_before.then(own)
+
+    def _with_wake(self, speech):
+        """The wake word's speech (wake_voice), then `speech` of this capture. The wake
+        clip ends where this capture's audio begins, so the audio between the word and the
+        request's first chosen chunk is kept (a short gap, as a pause)."""
+        wake = self.wake_voice
+        return wake.then(speech, contiguous=True) if wake else speech
 
     def _name_speaker(self):
         """Name the speaker at an end-of-speech proposal, from the first
@@ -290,15 +324,14 @@ class SpeechEndpoint:
         Within one request a name is only ever gained here. A capture that follows another
         (a follow-up or a barge-in, `inherited`) may be someone else: it is named from its
         own voice only (_name_follow_up)."""
-        if not self.people or not self.request_voice:
+        if not self.people or not (self.request_voice or self.heard_before):
             return
         from .. import voice_profile
 
-        wake = [] if self.inherited else self.wake_voice or []
-        voiced = np.concatenate(wake + self.own_voice or [np.empty(0, np.int16)])[
-            : voice_profile.NAMING_SAMPLES
-        ]
-        wake_samples = min(sum(len(piece) for piece in wake), len(voiced))
+        own = self._own()[: voice_profile.NAMING_SAMPLES]
+        wake = None if self.inherited else self.wake_voice
+        voiced = (self._with_wake(own) if wake else own)[: voice_profile.NAMING_SAMPLES]
+        wake_samples = min(len(wake) if wake else 0, len(voiced))
         if (len(voiced), wake_samples) == self.named_samples:
             return
         self.named_samples = (len(voiced), wake_samples)
@@ -314,7 +347,8 @@ class SpeechEndpoint:
         )
         if len(voiced) < voice_profile.NAMING_TURN and not can_carry:
             return
-        vector, elapsed = self.models.speaker(voiced)
+        span = voiced.span()
+        vector, elapsed = self.models.speaker(span)
         who, best, second = voice_profile.identify(
             vector, self.people, len(voiced), shortest=voice_profile.NAMING_TURN
         )
@@ -333,6 +367,7 @@ class SpeechEndpoint:
             person_adjusted=voice_profile.adjusted(best, len(voiced)),
             carried=short,
             wake_samples=wake_samples,
+            span_samples=len(span),
             compute_ms=elapsed,
         )
 
@@ -347,23 +382,26 @@ class SpeechEndpoint:
         if self.inherited or self.wake_voice is not None:
             self._record("wake_audio_ignored", wake_audio_samples=len(pcm), inherited=self.inherited)
             return
+        from .. import voice_profile
+
         located = type(speech_from) is int and 0 <= speech_from < len(pcm)
         if located:
-            voice = [pcm[speech_from:].copy()]
+            chunks = [(speech_from, len(pcm), 0)]
         else:
-            vad, levels, voice = self.models.vad_stream(), [], []
+            vad, levels, chunks = self.models.vad_stream(), [], []
             for samples, probability in vad.feed(pcm):
                 chunk = pcm[max(0, samples - 512) : samples]
                 speech, levels = self._speech(probability >= self.rules.cpu_speech, chunk, levels)
                 if speech:
-                    voice.append(chunk.copy())
+                    chunks.append((max(0, samples - 512), samples, 0))
+        voice = voice_profile.Speech(pcm, chunks)
         self.wake_voice = voice
         self._record(
             "wake_audio",
             wake_audio_samples=len(pcm),
             speech_from=speech_from if located else None,
             speech_from_given=speech_from,
-            wake_samples=sum(len(piece) for piece in voice),
+            wake_samples=len(voice),
         )
         if self.named_samples is not None:
             self._name_speaker()
@@ -387,13 +425,15 @@ class SpeechEndpoint:
         earlier speaker's name that way): from NAMING_TURN of its own voice (`own`) it is
         named from that voice alone (identify). When that names nobody and it has under
         MINIMUM_TURN, it keeps the earlier name only when its own voice matches it
-        (carry); otherwise, or with too little voice to check, it is unnamed."""
+        (carry); otherwise, or with too little voice to check, it is unnamed. `own`: a
+        voice_profile.Speech."""
         earlier = self.inherited_who or self.recent
         can_carry = earlier is not None and voice_profile.CARRY_TURN <= len(own) < voice_profile.MINIMUM_TURN
-        who = best = second = elapsed = None
+        who = best = second = elapsed = span = None
         carried = len(own) < voice_profile.NAMING_TURN
         if len(own) >= voice_profile.NAMING_TURN or can_carry:
-            vector, elapsed = self.models.speaker(own)
+            span = own.span()
+            vector, elapsed = self.models.speaker(span)
             who, best, second = voice_profile.identify(
                 vector, self.people, len(own), shortest=voice_profile.NAMING_TURN
             )
@@ -411,6 +451,7 @@ class SpeechEndpoint:
             person_adjusted=voice_profile.adjusted(best, len(own)),
             carried=carried,
             inherited=self.inherited_who["id"] if self.inherited_who else None,
+            span_samples=None if span is None else len(span),
             compute_ms=elapsed,
         )
 
@@ -431,37 +472,38 @@ class SpeechEndpoint:
 
         if len([p for p in self.people if p["vector"] is not None]) < 2 or not self.own_voice:
             return
-        voiced = np.concatenate(self.own_voice)
-        vectors = []
+        voiced = self._own()
+        vectors, spans = [], []
         for start in range(0, len(voiced) - voice_profile.WINDOW + 1, voice_profile.WINDOW):
-            vector, _ = self.models.speaker(voiced[start : start + voice_profile.WINDOW])
+            span = voiced[start : start + voice_profile.WINDOW].span()
+            vector, _ = self.models.speaker(span)
             vectors.append(vector / max(float(np.linalg.norm(vector)), 1e-9))
+            spans.append(len(span))
         self.window_names = voice_profile.window_names(vectors, self.people)
         self._record(
             "speaker_windows",
             names=self.window_names,
             switches=voice_profile.switches(self.window_names),
             voice_samples=len(voiced),
+            span_samples=spans,
         )
 
     def likeness(self, vector):
         """How much this capture's own speech sounds like a given voice (unit vector), or None
         with too little speech. Used to tell the assistant's own voice coming back."""
-        pieces = self.own_voice or self.request_voice
-        if vector is None or not pieces:
+        if vector is None:
             return None
-        voiced = np.concatenate(pieces)[-2 * RATE :]
+        voiced = (self._own() if self.own_voice else self._request())[-2 * RATE :]
         if len(voiced) < RATE // 2:
             return None
-        found, _ = self.models.speaker(voiced)
+        found, _ = self.models.speaker(voiced.span())
         return float(np.dot(np.asarray(vector), found))
 
     def cross_talk(self):
         """Whether this capture sounds like people talking to each other (voice_profile.cross_talk)."""
         from .. import voice_profile
 
-        voiced = sum(len(piece) for piece in self.own_voice)
-        return voice_profile.cross_talk(self.window_names, voiced)
+        return voice_profile.cross_talk(self.window_names, len(self._own()))
 
     def close(self):
         self.closed.set()
@@ -483,7 +525,7 @@ class SpeechEndpoint:
         # Start planning before CPU semantic inference; it is not a fixed hold.
         self.callback("endpoint", {"stream_samples": samples, "source": source})
         if self.reference is None:
-            self._reference([a for end, a in self.initial_voice if end <= samples])
+            self._reference([chunk for chunk in self.initial_voice if chunk[1] <= samples])
         self.initial_voice = []
         if self.onsets is not None:
             self.onsets.ended(samples)
@@ -503,21 +545,26 @@ class SpeechEndpoint:
 
     def _reference(self, pieces):
         """The in-turn reference from the request's first words (`pieces`), the wake word's
-        speech in front of them when it has come (wake_audio). Under 4000 samples there is
-        none, and the first words are kept for a wake word that comes later."""
-        wake = self.wake_voice or []
-        voiced = (
-            np.concatenate(wake + pieces)[-REFERENCE_SAMPLES:] if wake or pieces else np.empty(0, np.int16)
-        )
-        wake_samples = min(sum(len(piece) for piece in wake), len(voiced))
+        speech in front of them when it has come (wake_audio). `pieces`: chosen chunks
+        (positions in this capture's audio). Under 4000 samples of speech there is none,
+        and the first words are kept for a wake word that comes later."""
+        wake = self.wake_voice
+        own = self._chosen(pieces)[-REFERENCE_SAMPLES:]
+        voiced = (self._with_wake(own) if wake else own)[-REFERENCE_SAMPLES:]
+        wake_samples = min(len(wake) if wake else 0, len(voiced))
         self.first_words = None
         if len(voiced) >= 4000:
-            vector, elapsed = self.models.speaker(voiced)
+            span = voiced.span()
+            vector, elapsed = self.models.speaker(span)
             with self.reference_lock:
                 self.reference = vector
                 self.reference_samples = len(voiced)
             self._record(
-                "speaker_reference", voice_samples=len(voiced), wake_samples=wake_samples, compute_ms=elapsed
+                "speaker_reference",
+                voice_samples=len(voiced),
+                wake_samples=wake_samples,
+                span_samples=len(span),
+                compute_ms=elapsed,
             )
         else:
             self.first_words = pieces
@@ -649,7 +696,8 @@ class SpeechEndpoint:
         return max(0, after - before)
 
     def _similarity(self, voice):
-        """(best voice score, in-turn score, profile score, compute ms) for candidate audio,
+        """(best voice score, in-turn score, profile score, compute ms) for candidate speech
+        (`voice`, a voice_profile.Speech: its span is scored, its voiced samples count),
         each adjusted for how much speech it was made from (voice_profile.adjusted), so the
         rule's thresholds hold for a one-word continuation as for a sentence. The raw
         scores are kept for the trace (`voice_raw`, `people_scores`)."""
@@ -680,7 +728,8 @@ class SpeechEndpoint:
         if reference is None and not profiles:
             return None, None, None, None
         heard = len(voice)
-        vector, elapsed = self.models.speaker(voice)
+        span = voice.span()
+        vector, elapsed = self.models.speaker(span)
         self.assistant_score = (
             None if self.assistant is None else round(float(np.dot(self.assistant, vector)), 4)
         )
@@ -711,6 +760,7 @@ class SpeechEndpoint:
         profile = max(float(np.dot(p, vector)) for p in profiles) if profiles else None
         self.voice_raw = (max(v for v in (in_turn, profile) if v is not None), in_turn, profile)
         self.voice_samples_scored = heard
+        self.voice_span_scored = len(span)
         # The first words against the new speech: both sides are short.
         in_turn = voice_profile.adjusted_pair(in_turn, reference_samples, heard)
         profile = voice_profile.adjusted(profile, heard)
@@ -766,17 +816,17 @@ class SpeechEndpoint:
             device=device.score, voice_samples=self.voice_samples, words=words, acoustic=acoustic
         )
         voice_samples = self.voice_samples
-        voice = np.concatenate(self.candidate_voice)[-RATE * 2 :] if self.candidate_voice else None
+        voice = self._chosen(self.candidate_voice)[-RATE * 2 :] if self.candidate_voice else None
         if voice_samples < self.rules.minimum_voice_samples and words and words >= self.rules.full_words:
-            raw = self.audio[max((self.end_sample or 0) + 1, self.count - RATE * 2) : self.count]
-            if len(raw) >= self.rules.minimum_voice_samples:
-                voice, voice_samples = raw, len(raw)
+            low = max((self.end_sample or 0) + 1, self.count - RATE * 2)
+            if self.count - low >= self.rules.minimum_voice_samples:
+                voice, voice_samples = self._chosen([(low, self.count, None)]), self.count - low
         if voice_samples < self.rules.minimum_voice_samples and self.quiet and device.sure:
             # Too quiet for the CPU detector: check the voice on what the device's
             # detector heard, from its onset.
-            raw = self.audio[max((self.end_sample or 0) + 1, start - 1600) : self.count][-RATE * 2 :]
-            if len(raw) >= self.rules.minimum_voice_samples:
-                voice, voice_samples = raw, len(raw)
+            low = max((self.end_sample or 0) + 1, start - 1600, self.count - RATE * 2)
+            if self.count - low >= self.rules.minimum_voice_samples:
+                voice, voice_samples = self._chosen([(low, self.count, None)]), self.count - low
         enough = voice is not None and voice_samples >= self.rules.minimum_voice_samples
         since_end = max(0, self.count - (self.end_sample or self.count)) / RATE
         needed = self.rules.evidence_needed(strict, since_end)
@@ -846,6 +896,8 @@ class SpeechEndpoint:
                 **(
                     {
                         "speaker_samples": self.voice_samples_scored,
+                        # The audio the speaker model was given: the speech and its pauses.
+                        "speaker_span_samples": self.voice_span_scored,
                         "speaker_people": self.people_scores,
                         "speaker_people_adjusted": self.people_adjusted,
                         "reference_samples": None if self.reference is None else self.reference_samples,
@@ -872,9 +924,12 @@ class SpeechEndpoint:
                 )
         if accepted:
             if not self.monitoring:
-                # The speech that reopened the request is part of it.
-                self.request_voice = (self.request_voice + self.candidate_voice)[-250:]
-                self.own_voice = (self.own_voice + self.candidate_voice)[-500:]
+                # The speech that reopened the request is part of it: a stretch of its own,
+                # kept whole and joined to what came before without the pause between.
+                self.stretch += 1
+                resumed = [(a, b, self.stretch) for a, b, _ in self.candidate_voice]
+                self.request_voice = (self.request_voice + resumed)[-250:]
+                self.own_voice = (self.own_voice + resumed)[-500:]
             self.waiting = False
             self.resumed = True
             if not self.monitoring:
@@ -916,23 +971,24 @@ class SpeechEndpoint:
             # Speech for naming the voice (_speech); `loud` alone is speech the detector missed.
             chunk = self.audio[max(0, samples - 512) : samples]
             loud, self.levels = self._speech(False, chunk, self.levels)
+            # This chunk's position (_chosen), should it be chosen as speech.
+            position = (max(0, samples - 512), samples, self.stretch)
             if self.end_sample is None:
                 if voiced or loud:
-                    self.initial_voice.append((samples, self.audio[max(0, samples - 512) : samples].copy()))
-                    self.initial_voice = self.initial_voice[-125:]
-                    self.request_voice = [*self.request_voice, self.initial_voice[-1][1]][-250:]
-                    self.own_voice = [*self.own_voice, self.initial_voice[-1][1]][-500:]
+                    self.initial_voice = [*self.initial_voice, position][-125:]
+                    self.request_voice = [*self.request_voice, position][-250:]
+                    self.own_voice = [*self.own_voice, position][-500:]
             elif samples > self.end_sample:
                 if voiced:
                     if self.candidate_start is None:
                         self.candidate_start = max(self.end_sample + 1, samples - 512)
                         self.last_reason = None
                     self.last_voiced = samples
-                    self.candidate_voice.append(self.audio[max(0, samples - 512) : samples].copy())
+                    self.candidate_voice.append(position)
                     if self.resumed and not self.waiting and not self.monitoring:
                         # The request goes on after an accepted pause.
-                        self.request_voice = [*self.request_voice, self.candidate_voice[-1]][-250:]
-                        self.own_voice = [*self.own_voice, self.candidate_voice[-1]][-500:]
+                        self.request_voice = [*self.request_voice, position][-250:]
+                        self.own_voice = [*self.own_voice, position][-500:]
                     if len(self.candidate_voice) > 63:
                         self.candidate_voice.pop(0)
                     self.voice_samples += 512
@@ -940,9 +996,7 @@ class SpeechEndpoint:
                 elif loud and self.resumed and not self.waiting and not self.monitoring:
                     # Naming only (cross-talk): speech the detector missed
                     # after an accepted pause, as before it. The voice check is unchanged.
-                    self.own_voice = [*self.own_voice, self.audio[max(0, samples - 512) : samples].copy()][
-                        -500:
-                    ]
+                    self.own_voice = [*self.own_voice, position][-500:]
                 if not voiced and samples - self.last_voiced > 8000:
                     self.candidate_start = None
                     self.candidate_voice = []
