@@ -143,6 +143,29 @@ class RecordingTests(unittest.TestCase):
                 np.concatenate([pcm[512 : 4 * 512], pcm[7 * 512 : 9 * 512]]),
             )
 
+    def test_a_turn_with_no_end_row_ends_where_the_first_proposal_was_noted(self):
+        pcm = (np.arange(20 * 512) % 30000).astype(np.int16)
+        rows = [
+            {
+                "kind": "cpu_vad",
+                "model_samples": 512 * (i + 1),
+                "samples": 512 * (i + 1) + 64,
+                "probability": 0.9,
+            }
+            for i in range(20)
+        ]
+        # Noted when 7 chunks and 100 samples had been fed: the 7th chunk was the last fed.
+        marked = rows[:7] + [{"kind": "speaker_named", "samples": 7 * 512 + 100}] + rows[7:]
+        with tempfile.TemporaryDirectory() as folder:
+            recording(folder, pcm, marked)
+            np.testing.assert_array_equal(vp.voiced_before_endpoint(folder), pcm[: 7 * 512])
+            # With none of those rows it is read to the end of the recording, as before.
+            recording(folder, pcm, rows)
+            np.testing.assert_array_equal(vp.voiced_before_endpoint(folder), pcm)
+            # Its whole request is still all of it.
+            recording(folder, pcm, marked)
+            np.testing.assert_array_equal(vp.voiced_before_endpoint(folder, whole=True), pcm)
+
 
 class EndpointTests(unittest.TestCase):
     def endpoint(self, **options):

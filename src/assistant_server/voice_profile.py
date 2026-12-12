@@ -249,27 +249,39 @@ class Speech:
         )
 
 
+# Rows the endpoint writes at its first end-of-speech proposal (SpeechEndpoint._endpoint).
+PROPOSAL_ROWS = ("speaker_reference", "speaker_reference_unknown", "speaker_named", "speaker_windows")
+
+
 def turn_speech(folder, whole=False):
     """The chosen speech (Speech of audio.wav) of one recorded turn up to its end-of-speech
     proposal (with `whole`, all of the request as committed): chunks the CPU detector
     called speech, or louder than the request's quiet (loud), cut where the detector scored
-    them (chunk_ends), so they are contiguous as live."""
+    them (chunk_ends), so they are contiguous as live. A trace with no `end` row (the device
+    ended the capture, or it was cancelled) ends at its first row of PROPOSAL_ROWS when it
+    has one: at the last chunk the detector had been fed when that row was written (its
+    `samples` is the feed count). Otherwise it is read to the recording's end."""
     import wave
 
     with wave.open(str(Path(folder) / "audio.wav")) as source:
         pcm = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2").copy()
-    rows, end = [], None
+    rows, end, proposal = [], None, None
     for line in (Path(folder) / "turn-decisions.jsonl").read_text().splitlines():
         row = json.loads(line)
         if row["kind"] == "end" and end is None:
             end = row["endpoint_samples"]
         elif row["kind"] == "cpu_vad":
             rows.append(row)
+        elif row["kind"] in PROPOSAL_ROWS and proposal is None:
+            proposal = row["samples"]
+    stops = chunk_ends(rows)
     if whole:
         end = json.loads((Path(folder) / "session.json").read_text()).get("recorded_samples")
+    elif end is None and proposal is not None:
+        end = max((stop for stop, row in zip(stops, rows) if row["samples"] <= proposal), default=0)
     chunks = [
         (stop, row)
-        for stop, row in zip(chunk_ends(rows), rows)
+        for stop, row in zip(stops, rows)
         if 512 <= stop <= len(pcm) and (end is None or stop <= end)
     ]
     levels = [chunk_level(pcm[stop - 512 : stop]) for stop, _ in chunks]
