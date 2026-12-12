@@ -157,7 +157,7 @@ class Catalog:
             # Only a delivery other than the usual voice is kept.
             **({"voice": plan["voice"]} if plan.get("voice", "normal") != "normal" else {}),
             "speech": plan["speech"].strip(),
-            "actions": [self.validate_action(x["action"], x["arguments"]) for x in plan["actions"]],
+            "actions": [self.validate_action(x["action"], slots_inside(x)) for x in plan["actions"]],
             "memory_updates": validate_updates(plan.get("memory_updates", [])),
         }
 
@@ -167,6 +167,25 @@ class Catalog:
         for s in self.sets:
             if s.refusal and not self._active(s, active) and any(a["action"] in s.actions for a in actions):
                 raise ValueError(s.refusal)
+
+
+def slots_inside(item):
+    """An action's arguments, with the slots written beside `arguments` put back inside it.
+
+    In a long answer (a skill's whole draft) the planner now and then closes `arguments`
+    early and writes a slot or two after it, beside "action". tolerate_mixed_slots lets
+    that past the CLI's check; validate_action then checks them like any other slot."""
+    arguments = item["arguments"]
+    beside = {k: v for k, v in item.items() if k not in ("action", "arguments")}
+    if not beside or not isinstance(arguments, dict):
+        return arguments
+    arguments = dict(arguments)
+    for key, value in beside.items():
+        if arguments.get(key) is None:
+            arguments[key] = value
+        elif value is not None and value != arguments[key]:
+            raise ValueError("Slot written twice: " + key)
+    return arguments
 
 
 def strict_object(schema):
@@ -274,12 +293,18 @@ def tolerate_mixed_slots(schema):
     measurement). The slots of every action offered are accepted as null; validate_action
     drops those nulls, so nothing else changes. A native action written with only its own
     slots (calendar.show with view and date) is accepted too, the absent slots read as null:
-    validate_action checks what each action itself requires. Not for strict output schemas,
-    which have no patternProperties."""
+    validate_action checks what each action itself requires. A slot written beside
+    `arguments` instead of inside it is accepted as well: validate_plan puts it back
+    (slots_inside). Not for strict output schemas, which have no patternProperties."""
     items = schema["properties"]["actions"].get("items")
     if items is None:
         return schema
     choices = items.get("anyOf")
+    branches = choices or [items]
+    slots = sorted({slot for branch in branches for slot in branch["properties"]["arguments"]["properties"]})
+    if slots:
+        for branch in branches:
+            branch["patternProperties"] = {"^(%s)$" % "|".join(slots): {}}
     native = (choices[0] if choices else items)["properties"]["arguments"]
     native["required"] = []
     if not choices:

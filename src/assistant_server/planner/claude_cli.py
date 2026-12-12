@@ -126,7 +126,20 @@ def answer_shape(answer):
         "fields": fields(answer),
         "actions": [
             (
-                {"action": str(item.get("action"))[:40], "arguments": fields(item.get("arguments"))}
+                {
+                    "action": str(item.get("action"))[:40],
+                    "arguments": fields(item.get("arguments")),
+                    # What was written beside them, where no slot belongs.
+                    **(
+                        {
+                            "beside": fields(
+                                {k: v for k, v in item.items() if k not in ("action", "arguments")}
+                            )
+                        }
+                        if set(item) - {"action", "arguments"}
+                        else {}
+                    ),
+                }
                 if isinstance(item, dict)
                 else type(item).__name__
             )
