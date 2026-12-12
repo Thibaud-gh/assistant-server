@@ -74,6 +74,7 @@ class Reply:
             return None
         # Its own mark: `tts.request` stays one per line said, when it is sent to be heard.
         turn.mark("tts.ahead", words=len(plan["speech"].split()))
+        turn.signal("tts", "Preparing " + turn.assistant.voice_label(), state="active")
         return Line(self, plan["speech"], plan.get("voice")).start()
 
     def say(self, answer, speech, style):

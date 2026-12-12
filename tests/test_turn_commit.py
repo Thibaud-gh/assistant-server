@@ -41,6 +41,9 @@ class Assistant:
     immediate_actions = frozenset({"music.pause"})
     planner_route = "planner"
 
+    def voice_label(self):
+        return "voice"
+
     def __init__(self, memory=None):
         self.memory = memory
         self.history, self.said, self.history_lock = [], [], threading.Lock()
