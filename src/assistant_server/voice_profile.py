@@ -63,8 +63,10 @@ def adjusted_pair(score, samples_a, samples_b):
 PEOPLE_LIMIT = 3
 # Replaces 0.45 on raw scores. Not a conversion of it: the floor at which public read
 # speech named 0.5 % of strangers, households of three, pooled over 0.8 to 3 s (the same
-# as raw 0.3879 at 0.8 s, 0.4318 at 1.5 s, 0.4803 at 3 s).
-IDENTIFY_FLOOR = 0.4318
+# as raw 0.3879 at 0.8 s, 0.4318 at 1.5 s, 0.4803 at 3 s); 0.015 higher since the model
+# is given whole speech, pauses kept: public read speech scored strangers that much
+# higher at the same voiced length (0.75 % of them named at 0.4318, 0.50 % at 0.4468).
+IDENTIFY_FLOOR = 0.4468
 IDENTIFY_MARGIN = 0.10
 # The shortest speech a request is named from as it is heard (identify's `shortest`).
 # Down to half a second the same floor and margin hold: on public read speech the
@@ -445,8 +447,9 @@ def identify(vector, people, voiced_samples, shortest=MINIMUM_TURN):
 # request whose named windows change person twice or more is a conversation
 # between people, not a request.
 WINDOW = RATE
-# Raw 0.35 converted exactly: every window is one second (0.35 - SCORE_SLOPE ln(1 / 1.5)).
-WINDOW_FLOOR = 0.3783
+# Raw 0.35 converted exactly: every window is one second (0.35 - SCORE_SLOPE ln(1 / 1.5)),
+# plus the same 0.015 as IDENTIFY_FLOOR for whole speech.
+WINDOW_FLOOR = 0.3933
 WINDOW_MARGIN = 0.10
 CROSS_TALK_SWITCHES = 2
 
@@ -478,8 +481,9 @@ def switches(names):
 # closest profile (adjusted score, and IDENTIFY_MARGIN over the next profile).
 CARRY_TURN = int(0.4 * RATE)
 # Replaces raw 0.25 (adjusted 0.3424 at 0.4 s, 0.2939 at 0.8 s): the value that lets
-# strangers through as often as raw 0.25 did, pooled over 0.4 to 0.8 s of read speech.
-CARRY_FLOOR = 0.3264
+# strangers through as often as raw 0.25 did, pooled over 0.4 to 0.8 s of read speech;
+# plus the same 0.015 as IDENTIFY_FLOOR for whole speech.
+CARRY_FLOOR = 0.3414
 # Cross-talk: twice a change of person, or once in a long stretch of speech.
 CROSS_TALK_LONG = 6 * RATE
 

@@ -72,19 +72,19 @@ class ResumeRules:
     # relative_lead ahead of the next, and that person is the named speaker when there
     # is one (0 disables). Replaces raw 0.25 (the same at 1.5 s of candidate speech): the
     # value that lets strangers through as often, pooled over 0.4 to 2 s.
-    relative_floor: float = 0.273
+    relative_floor: float = 0.278  # whole speech: +0.005
     relative_lead: float = 0.15
     # Voice floor before the commit, where nothing is playing; `speaker` stays the floor
     # during playback, when the assistant's own voice reaches the microphones. Replaces raw
     # 0.30: 0.33 let other voices through as often, pooled over 0.4 to 2 s candidates and
     # 0.4 to 3 s references of read speech; one more labelled false reopening needed 0.34.
-    speaker_precommit: float = 0.34
+    speaker_precommit: float = 0.345  # whole speech: +0.005
     # Who may carry on an unknown speaker's request: when the first words resemble an
     # enrolled voice at least this much, only that voice and the first words count, so
     # someone else talking in the background is not taken for a continuation; when they
     # resemble none, any enrolled voice counts. Replaces raw 0.25 (the same at 1.5 s of
     # first words): as many strangers' first words over it, pooled over 0.4 to 3 s.
-    first_words_floor: float = 0.27
+    first_words_floor: float = 0.275  # whole speech: +0.005
     # Less sensitive the longer the pause has lasted. For the first `patience_s` seconds
     # after the end-of-speech proposal the rule is as above; then the evidence needed
     # rises by `patience_rate` per second (up to `patience_max` more) and the voice floor
