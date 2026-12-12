@@ -56,7 +56,9 @@ class Reply:
                 self.say(answer, speech, style)
         if not answer.failed and any(a["action"] in ("skill.save", "picture.save") for a in plan["actions"]):
             self.close_saved_skill(plan.get("speech", ""))
-        if turn.early:
+        if turn.early and not getattr(turn, "heard_only", False):
+            # A number handed to a skill's page (Planning.heard) does not settle: the turn
+            # ends now, so the next answer is a request of its own, never joined to this one.
             self.settle(answer)
 
     def prepare(self, answer):

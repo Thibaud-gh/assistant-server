@@ -322,6 +322,14 @@ class SkillStore:
             skill = self._open_skill()
             return bool(skill and skill.get("interactive"))
 
+    def hears(self):
+        """What the saved skill open on screen asks to hear (skills.hearing): ("numbers",)
+        or nothing."""
+        with self.lock:
+            self._sync()
+            skill = self._open_skill()
+            return tuple((skill or {}).get("hears") or ())
+
     def note_turn(self, continuing, building=False):
         """After a committed lane turn: keep the conversation in the lane, or let it go.
         `building`: the request asked for the builder, so its question is the builder's."""

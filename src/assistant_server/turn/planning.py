@@ -7,6 +7,7 @@ the capture began); the request is routed (`Router`); the plan is made by the fi
 - a lone "stop" in the builder or a lone "no" taking a request back (silence), or the
   assistant's own reply heard back;
 - a rule's actions with its short confirmation;
+- a number said to an open skill that hears numbers (`heard`): to its page, silently;
 - the planner (Assistant.ask), or one of its fixed tools (clock, weather, thanks,
   repeat), with an effort chosen for it and the second recogniser's hearing when it
   differs;
@@ -24,6 +25,7 @@ from dataclasses import dataclass
 import time
 
 from ..planner.contract import Cancelled, capture_state
+from ..skills.hearing import first_number
 from ..skills.routing import close_request, is_action as custom_action
 from .commit import Commit
 from .router import Router
@@ -167,7 +169,43 @@ class Planning:
             return {"speech": echo[0] if echo[1] else "", "actions": [], "memory_updates": []}
         if decision.actions:
             return self.rule_plan(decision.actions, state, text)
+        heard = self.heard(text, state)
+        if heard is not None:
+            return heard
         return self.ask(text, state, lane, custom)
+
+    def heard(self, text, state):
+        """A number said to an open skill that hears numbers (skills.hearing): the first one
+        heard in the turn goes to the skill's page now, from the first hearing that holds
+        one, before the request is confirmed or settled; the turn then ends in silence and
+        the device listens on. Every later attempt of the same turn (more words, a
+        different final transcript) is silent too: the page has its answer. None when the
+        request is anything else, which is then planned as usual."""
+        turn = self.turn
+        view = state.get("custom_skill") or {}
+        if view.get("status") != "open":
+            return None
+        session, root = turn.session, turn.root or turn
+        if not getattr(session, "skill_hearing", False):
+            return None
+        if "numbers" not in turn.assistant.custom_skills.hears():
+            return None
+        number = None
+        with root.lock:
+            if getattr(root, "heard_number", None) is None:
+                number = first_number(text)
+                if number is None:
+                    return None
+                root.heard_number = number
+        if number is not None:
+            session.skill_heard(view.get("open"), number, text, turn.owner)
+            turn.mark("skill.heard", number=number)
+        turn.route = "fast"
+        # No settling (Reply.speak): what is said next is the next answer, never more of this one.
+        turn.heard_only = True
+        turn.rule_check = ([], state)
+        turn.metrics["planner"] = "skill.heard"
+        return {"speech": "", "actions": []}
 
     def rule_plan(self, actions, state, text):
         """A rule's actions and its short confirmation of `text`."""
