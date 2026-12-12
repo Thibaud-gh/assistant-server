@@ -26,13 +26,26 @@ class Memory:
         self.applied.append((updates, people))
 
 
+class Voice:
+    styles = True
+
+    def __init__(self):
+        self.asked = []
+
+    def chunks(self, text, cancel, **options):
+        self.asked.append(text)
+        yield b"audio"
+
+
 class Assistant:
     immediate_actions = frozenset({"music.pause"})
+    planner_route = "planner"
 
     def __init__(self, memory=None):
         self.memory = memory
         self.history, self.said, self.history_lock = [], [], threading.Lock()
         self.committed, self.forgot, self.notes = [], [], []
+        self.tts = Voice()
         self.custom_skills = SimpleNamespace(
             note_reply=lambda speech: self.notes.append(("reply", speech)),
             note_turn=lambda asked, building: self.notes.append(("turn", asked)),
@@ -72,7 +85,7 @@ class Turn:
         self.assistant, self.session = assistant or Assistant(), session or Session()
         self.capture_source, self.owner, self.request_text = source, "t1", "Set a timer."
         self.metrics, self.signals, self.marks, self.outcomes = {}, [], [], []
-        self.cancelled, self.settled = threading.Event(), threading.Event()
+        self.cancelled, self.settled, self.lock = threading.Event(), threading.Event(), threading.RLock()
         self.commit, self.on_early, self.on_ready, self.asr_alternatives = None, None, None, []
         self.early, self.route, self.actions_begun, self.memory_changes = False, "fast", [], []
         self.statuses, self.sent, self._people = list(statuses or []), [], list(people)
@@ -111,7 +124,9 @@ class CarryOutTests(unittest.TestCase):
         got = answer(TIMER)
         self.assertTrue(Commit(turn).carry_out(got))
         self.assertEqual((turn.sent, got.failed), (["timers.create"], False))
-        self.assertEqual(turn.marks, ["commit", "action.start", "action.done"])
+        # A rule's line is synthesised while its actions run (Reply.prepare).
+        self.assertEqual(turn.marks, ["commit", "tts.ahead", "action.start", "action.done"])
+        self.assertEqual(turn.assistant.tts.asked, ["Okay."])
         self.assertEqual(turn.assistant.notes, [("reply", "Okay.")])
         self.assertIn("plan_ready_to_commit_ms", turn.metrics)
 

@@ -35,7 +35,8 @@ class Answer:
     """A plan on its way to being said: the request, the state it was planned in, whether it
     was a saved skill's, the plan, and when it was ready and committed (perf_counter).
     rule_answer: a rule's (it may be committed before the transcript is confirmed).
-    failed: an action was not confirmed; held: actions waiting for the request to settle."""
+    failed: an action was not confirmed; held: actions waiting for the request to settle;
+    line: its words' audio, made while its actions run (Reply.prepare)."""
 
     text: str
     state: dict
@@ -46,6 +47,7 @@ class Answer:
     committed_at: float | None = None
     failed: bool = False
     held: dict | None = None
+    line: object = None
 
 
 class Planning:

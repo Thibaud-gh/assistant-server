@@ -5,7 +5,8 @@ turn: at once for a rule's answer, `on_early`, or once its words are confirmed,
 `on_ready`) and for a barge-in judge's verdict; then a capture that is two people talking
 to each other, or the assistant's finished reply coming back, is ignored; a reply cut by
 its own echo is said again; the actions are carried out (with an early answer, those
-that create something wait for the request to settle, beside the spoken confirmation);
+that create something wait for the request to settle, beside the spoken confirmation; a
+rule's line is synthesised while they run);
 the saved skills are told how the exchange went; and the memory updates are applied.
 
 Commit reads and writes the turn it is made with; what it decides about the answer
@@ -19,6 +20,7 @@ import time
 from ..memory.lists import MemoryFull
 from ..planner.contract import Cancelled
 from ..skills.routing import building_request
+from .reply import Reply
 from .text import echo_of
 
 # Below this likeness the voice is not the assistant's: measured, the users' follow-ups
@@ -51,7 +53,15 @@ class Commit:
         ):
             answer.held = self.hold(answer)
         else:
-            answer.failed = not self.apply_actions(answer.plan["actions"])
+            # A rule's line does not wait for the device: it is synthesised meanwhile and
+            # played once the actions are confirmed (Reply.prepare).
+            answer.line = Reply(turn).prepare(answer)
+            try:
+                answer.failed = not self.apply_actions(answer.plan["actions"])
+            except BaseException:
+                if answer.line is not None:
+                    answer.line.drop()
+                raise
         self.note_skills(answer)
         if not answer.failed and answer.plan.get("memory_updates"):
             self.save_memories(answer)

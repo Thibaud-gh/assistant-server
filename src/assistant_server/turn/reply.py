@@ -5,13 +5,16 @@ plainly, when an action was not confirmed), as a question the device opens a cap
 for, as an early answer the request may still continue past, or as the last word of the
 turn, after which the device listens on a moment (`listen_after`). Then a saved skill's
 screen closes, and an early answer waits for its request to settle and for its held
-actions. `speak_failure` says the failure notice when the turn failed, so that a
-committed turn never ends in silence.
+actions. A rule's line is synthesised ahead, while its actions run (`prepare`, `Line`),
+and played once they are confirmed. `speak_failure` says the failure notice when the turn
+failed, so that a committed turn never ends in silence.
 
 Reply reads and writes the turn it is made with (its metrics, listen_ms, whether the
 final speech started) and speaks through the turn's session and the assistant's voice.
 """
 
+import queue
+import threading
 import time
 
 from ..planner.contract import Cancelled
@@ -45,6 +48,10 @@ class Reply:
             # After the turn (spoken or silent) the device keeps listening for a
             # moment: what is said then is a new request and needs no wake word.
             turn.listen_ms = 0 if answer.failed else self.listen_after()
+            if answer.line is not None and answer.failed:
+                # Made while the actions ran: it would claim what the device did not do.
+                answer.line.drop()
+                answer.line = None
             if speech:
                 self.say(answer, speech, style)
         if not answer.failed and any(a["action"] in ("skill.save", "picture.save") for a in plan["actions"]):
@@ -52,34 +59,44 @@ class Reply:
         if turn.early:
             self.settle(answer)
 
+    def prepare(self, answer):
+        """A rule's line, known before its actions run and saying nothing of their result,
+        starts to be synthesised now, while the device carries them out (`Line`). None for
+        any other answer: a planner's reply, silence, a line a memory update may replace."""
+        turn, plan = self.turn, answer.plan
+        if not (
+            answer.rule_answer
+            and plan["actions"]
+            and plan.get("speech")
+            and not plan.get("memory_updates")
+            and turn.route in (turn.assistant.planner_route, "fast")
+        ):
+            return None
+        # Its own mark: `tts.request` stays one per line said, when it is sent to be heard.
+        turn.mark("tts.ahead", words=len(plan["speech"].split()))
+        return Line(self, plan["speech"], plan.get("voice")).start()
+
     def say(self, answer, speech, style):
         """The reply's words to the voice and the device, timed."""
         turn, assistant = self.turn, self.turn.assistant
         turn.final_speech_started = True
         turn.signal("reply", speech)
         voice = assistant.voice_label()
-        started = time.perf_counter()
-        turn.signal("tts", "Preparing " + voice, state="active")
+        line = answer.line
+        if line is not None and line.speech != speech:
+            line.drop()
+            line = None
+        if line is None:
+            line = Line(self, speech, style)
+            turn.signal("tts", "Preparing " + voice, state="active")
+        started = line.started
         turn.metrics["plan_ready_to_tts_ms"] = round((started - answer.ready_at) * 1000, 2)
         turn.metrics["commit_to_tts_ms"] = round((started - answer.committed_at) * 1000, 2)
-        synthesis = {"compute_ms": 0.0, "audio_ms": 0.0}
-
-        def synthesized(stats):
-            with turn.lock:
-                synthesis["compute_ms"] += stats["compute_ms"]
-                synthesis["audio_ms"] += stats["audio_ms"]
+        synthesis = line.synthesis
 
         def chunks():
             first = True
-            options = {"on_chunk": synthesized, **self.tts_options()}
-            spoken = speech
-            if getattr(assistant.tts, "styles", False):
-                if style:
-                    options["style"] = style
-            else:
-                # A voice that cannot laugh or sigh would read the words out.
-                spoken = assistant.unstyled(speech)
-            for audio in assistant.tts.chunks(spoken, turn.cancelled, **options):
+            for audio in line.chunks():
                 if first:
                     first = False
                     turn.metrics["tts_first_audio_ms"] = round((time.perf_counter() - started) * 1000, 2)
@@ -97,7 +114,12 @@ class Reply:
 
         follow_up = bool(answer.plan.get("follow_up", False)) and not answer.failed
         listen = {"listen_ms": turn.listen_ms} if turn.listen_ms else {}
-        turn.mark("tts.request", words=len(speech.split()), voice=style)
+        turn.mark(
+            "tts.request",
+            words=len(speech.split()),
+            voice=style,
+            **({"ahead": True} if line.ahead is not None else {}),
+        )
         if follow_up and turn.listen_ms <= limits.FOLLOW_UP_MS:
             # A question: the device opens an ordinary capture for the answer.
             turn.listen_ms = 0
@@ -115,6 +137,19 @@ class Reply:
             speech_audio_ms=round(synthesis["audio_ms"], 2),
         )
         turn.signal("tts", "Speech generated", duration_ms=turn.metrics["tts_compute_ms"])
+
+    def synthesis(self, speech, style, on_chunk):
+        """The voice's audio for `speech` in `style`, as it is made."""
+        turn, assistant = self.turn, self.turn.assistant
+        options = {"on_chunk": on_chunk, **self.tts_options()}
+        spoken = speech
+        if getattr(assistant.tts, "styles", False):
+            if style:
+                options["style"] = style
+        else:
+            # A voice that cannot laugh or sigh would read the words out.
+            spoken = assistant.unstyled(speech)
+        return assistant.tts.chunks(spoken, turn.cancelled, **options)
 
     def settle(self, answer):
         """An early answer: wait until its request can no longer continue, then for the
@@ -207,3 +242,59 @@ class Reply:
                 detail=str(error)[:200],
             )
             return False
+
+
+class Line:
+    """A line's audio. Made as it is played; or made ahead (`start`), in a thread of its own,
+    while the device carries out the actions it confirms, and held until it is played: the
+    device has confirmed them by then, so the line never claims what failed. `drop` stops
+    the making when it is not to be said."""
+
+    def __init__(self, reply, speech, style):
+        self.reply, self.speech, self.style = reply, speech, style
+        self.synthesis = {"compute_ms": 0.0, "audio_ms": 0.0}
+        self.started = time.perf_counter()
+        self.ahead = None
+        self.dropped = threading.Event()
+
+    def synthesized(self, stats):
+        with self.reply.turn.lock:
+            self.synthesis["compute_ms"] += stats["compute_ms"]
+            self.synthesis["audio_ms"] += stats["audio_ms"]
+
+    def start(self):
+        self.ahead = queue.Queue()
+        threading.Thread(target=self._make, name="assistant-line-ahead", daemon=True).start()
+        return self
+
+    def _make(self):
+        try:
+            source = self.reply.synthesis(self.speech, self.style, self.synthesized)
+            try:
+                for audio in source:
+                    if self.dropped.is_set():
+                        break
+                    self.ahead.put(audio)
+            finally:
+                close = getattr(source, "close", None)
+                if close:
+                    close()
+        except Exception as error:
+            self.ahead.put(error)
+        finally:
+            self.ahead.put(None)
+
+    def chunks(self):
+        if self.ahead is None:
+            yield from self.reply.synthesis(self.speech, self.style, self.synthesized)
+            return
+        while True:
+            value = self.ahead.get()
+            if value is None:
+                return
+            if isinstance(value, Exception):
+                raise value
+            yield value
+
+    def drop(self):
+        self.dropped.set()
