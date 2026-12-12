@@ -145,6 +145,13 @@ def chunk_ends(rows):
 # to the model as up to a minute of room noise.
 LONGEST_GAP = RATE
 GAP_PARTS = "join"
+# The audio given is at most SPAN_LIMIT times the speech chosen: past it, the longest
+# pauses are left out first (the earliest of equal ones), the parts on either side joined
+# as for LONGEST_GAP. The model's time grows with the audio it is given, and a few voiced
+# chunks scattered through music or noise would otherwise make a 2 s check half a minute
+# of audio; real speech is far below the limit (99th percentile 1.76 on replayed resume
+# candidates).
+SPAN_LIMIT = 2
 
 
 def speech_span(audio, chunks, joined=False, longest_gap=None, gap_parts=None):
@@ -168,10 +175,26 @@ def speech_span(audio, chunks, joined=False, longest_gap=None, gap_parts=None):
     gap_parts = GAP_PARTS if gap_parts is None else gap_parts
     if gap_parts not in ("join", "most"):
         raise ValueError("gap_parts is 'join' or 'most'")
-    parts = [[chunks[0]]]
-    for chunk in chunks[1:]:
-        reach = max(stop for _, stop, _ in parts[-1])
-        if chunk[2] != parts[-1][-1][2] or (longest_gap is not None and chunk[0] - reach > longest_gap):
+    # Where a new part starts: a new stretch, a gap over longest_gap, and then the longest
+    # pauses until the span is within SPAN_LIMIT times the voiced samples.
+    cuts, pauses, reach = set(), [], chunks[0][1]
+    for index, chunk in enumerate(chunks[1:], 1):
+        gap = chunk[0] - reach
+        if chunk[2] != chunks[index - 1][2] or (longest_gap is not None and gap > longest_gap):
+            cuts.add(index)
+        elif gap > 0:
+            pauses.append((gap, index))
+        reach = chunk[1] if index in cuts else max(reach, chunk[1])
+    voiced = sum(stop - start for start, stop, _ in chunks)
+    span = voiced + sum(gap for gap, _ in pauses)
+    for gap, index in sorted(pauses, key=lambda pause: (-pause[0], pause[1])):
+        if span <= SPAN_LIMIT * voiced:
+            break
+        cuts.add(index)
+        span -= gap
+    parts = []
+    for index, chunk in enumerate(chunks):
+        if index == 0 or index in cuts:
             parts.append([chunk])
         else:
             parts[-1].append(chunk)

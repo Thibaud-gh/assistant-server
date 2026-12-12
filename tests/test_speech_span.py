@@ -56,7 +56,7 @@ class SpanTests(unittest.TestCase):
         self.audio = np.arange(10000, dtype=np.int16)
 
     def test_the_pauses_between_chunks_are_kept_and_nothing_around_them(self):
-        chunks = [(100, 200, 0), (500, 600, 0), (900, 950, 0)]
+        chunks = [(100, 400, 0), (500, 800, 0), (900, 950, 0)]
         np.testing.assert_array_equal(vp.speech_span(self.audio, chunks), self.audio[100:950])
 
     def test_the_cut_before_joined_the_chunks(self):
@@ -82,7 +82,10 @@ class SpanTests(unittest.TestCase):
         np.testing.assert_array_equal(
             vp.speech_span(self.audio, chunks, longest_gap=1000, gap_parts="most"), self.audio[0:250]
         )
-        np.testing.assert_array_equal(vp.speech_span(self.audio, chunks), self.audio[0:2050])
+        # Under the limit a gap is kept (here within twice the speech).
+        np.testing.assert_array_equal(
+            vp.speech_span(self.audio, [(0, 1000, 0), (1500, 2500, 0)]), self.audio[0:2500]
+        )
 
     def test_a_silence_over_a_second_is_left_out_and_the_parts_joined(self):
         audio = np.arange(50000, dtype=np.int16)
@@ -93,8 +96,32 @@ class SpanTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(vp.speech_span(audio, chunks[:2]), audio[0:1312])
 
+    def test_scattered_speech_is_given_at_most_twice_its_length(self):
+        audio = np.arange(520000).astype(np.int16)
+        # One voiced chunk in sixteen: 2 s of speech over 32 s, every pause under a second.
+        chunks = [(16 * 512 * k, 16 * 512 * k + 512, 0) for k in range(63)]
+        span = vp.speech_span(audio, chunks)
+        self.assertLessEqual(len(span), 2 * 63 * 512)
+        self.assertGreaterEqual(len(span), 63 * 512)
+
+    def test_speech_with_short_pauses_is_given_whole(self):
+        chunks = [(0, 512, 0), (700, 1212, 0), (1500, 2012, 0), (2300, 2812, 0)]
+        np.testing.assert_array_equal(vp.speech_span(self.audio, chunks), self.audio[0:2812])
+
+    def test_the_longest_pause_is_left_out_first_and_the_earliest_of_equal_ones(self):
+        chunks = [(0, 100, 0), (300, 400, 0), (1000, 1100, 0), (1200, 1300, 0)]
+        # Voiced 400, pauses 200, 600, 100: span 1300; leaving out the 600 gives 700.
+        np.testing.assert_array_equal(
+            vp.speech_span(self.audio, chunks), np.concatenate([self.audio[0:400], self.audio[1000:1300]])
+        )
+        equal = [(0, 100, 0), (400, 500, 0), (800, 900, 0)]
+        # Voiced 300, two pauses of 300: span 900; the first is left out, span 600.
+        np.testing.assert_array_equal(
+            vp.speech_span(self.audio, equal), np.concatenate([self.audio[0:100], self.audio[400:900]])
+        )
+
     def test_speech_is_chosen_on_voiced_samples_as_the_joined_cut_was(self):
-        speech = vp.Speech(self.audio, [(0, 512, 0), (1024, 1536, 0), (4096, 4608, 0)])
+        speech = vp.Speech(self.audio, [(0, 512, 0), (1024, 1536, 0), (2048, 2560, 0)])
         self.assertEqual(len(speech), 3 * 512)
         joined = speech.span(joined=True)
         for key in (slice(None, 700), slice(-700, None), slice(300, 1200), slice(0, 0)):
@@ -104,7 +131,7 @@ class SpanTests(unittest.TestCase):
         # The first 700 voiced samples end 188 samples into the second chunk.
         np.testing.assert_array_equal(speech[:700].span(), self.audio[0:1212])
         # The last 700 start 188 samples before the end of the second chunk.
-        np.testing.assert_array_equal(speech[-700:].span(), self.audio[1348:4608])
+        np.testing.assert_array_equal(speech[-700:].span(), self.audio[1348:2560])
 
     def test_a_contiguous_recording_keeps_the_gap_between_two_recordings(self):
         clip = np.arange(1000, dtype=np.int16)
