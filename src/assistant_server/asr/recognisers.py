@@ -347,12 +347,13 @@ class Recognisers:
         hearing's first word is removed (text_norm.strip_lead_in) before anyone reads the
         text, and the positions
         it reports (audio_samples) are the request's own. Its confidence and alternatives
-        are still those of the request's own audio."""
+        are still those of the request's own audio. Each hearing says how likely each of its
+        words is (word_confidence) when the recogniser can tell, at no extra pass."""
         from ..text_norm import strip_lead_in
 
         previous = ""
-        # What each update heard (with the wake word's audio in front or not), and in
-        # how much of the request's audio.
+        # What each update heard (with the wake word's audio in front or not), in how much
+        # of the request's audio, and how likely each of its words was.
         heard = []
         index = 0
         minimum = RATE
@@ -377,29 +378,40 @@ class Recognisers:
                 # made again each time (a two-word request once grew by 20 s of other
                 # talk, 13 plans, never answered). With the wake word's audio in front,
                 # only a text heard that way too.
-                previous = next(
+                previous, known = next(
                     (
-                        text
-                        for extent, text, led in reversed(heard)
+                        (text, each)
+                        for extent, text, led, each in reversed(heard)
                         if extent <= len(audio) and led == (lead is not None)
                     ),
-                    "",
+                    ("", None),
                 )
-                result = model.transcribe_prefix(hearing, previous, index, turn.cancelled)
+                # `known` only from a recogniser that tells its words' probabilities.
+                extra = {} if known is None else {"known": known}
+                result = model.transcribe_prefix(hearing, previous, index, turn.cancelled, **extra)
             else:
                 result = model.transcribe(hearing)
             if turn.cancelled.is_set():
                 return None
-            heard.append((len(audio), result["text"], lead is not None))
+            each = result.get("word_confidence")
+            heard.append((len(audio), result["text"], lead is not None, each))
             previous = result["text"] if lead is None else strip_lead_in(result["text"])
+            if each is not None:
+                # Without the wake word's words when strip_lead_in took them off.
+                kept = len(previous.split())
+                each = each[len(each) - kept :] if kept <= len(each) else None
             index += 1
             if final:
                 if name == primary:
                     turn.final_extra = Recognisers._hypotheses(turn, model, audio, previous)
+                    if each is not None and "word_confidence" not in turn.final_extra:
+                        turn.final_extra["word_confidence"] = each
                     if lead is not None:
                         turn.final_extra.update(lead_in_samples=len(lead), lead_in_text=result["text"])
                 return previous
             metrics = {"compute_ms": result["total_ms"]} if "total_ms" in result else {}
+            if each is not None:
+                metrics["word_confidence"] = each
             if lead is not None:
                 # What was heard with the wake word in front, for a review.
                 metrics.update(lead_in_samples=len(lead), lead_in_text=result["text"])
