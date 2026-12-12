@@ -457,7 +457,11 @@ class SpeculativeTurn(AssistantTurn):
             and not child.cancelled.is_set()
             and transcript_key(text) == transcript_key(self.candidate_text)
         )
-        if same and child.early and (not alternatives or self.same_command(child, alternatives)):
+        if getattr(self, "heard_number", None) is not None and child is not None and child.commit.is_set():
+            # A number already handed to a skill's page (Planning.heard): later words change nothing.
+            self.mark("confirmed")
+            child.confirmed.set()
+        elif same and child.early and (not alternatives or self.same_command(child, alternatives)):
             # The early answer stands: the request may now settle. (It may
             # already have finished; nothing is planned a second time.)
             self.mark("confirmed")

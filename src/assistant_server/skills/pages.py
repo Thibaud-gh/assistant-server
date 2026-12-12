@@ -12,6 +12,14 @@ serves (`PageLibrary`, `declare_libraries`): one exact script tag each, the same
 the policy, and the library's note for the planner on a skill turn
 (planner.contract.turn_notes). With none declared, no external script is allowed.
 
+A hand-written skill may also hear numbers and say lines (skills.hearing). The page then
+has `Assistant.say(name)` (plays one of its lines; false when the device cannot),
+`Assistant.listen(on)` (asks the device to keep listening without the wake word while
+`on`, a game in progress, within the device's own limit), `Assistant.hearing` (whether
+speech is being heard or recognised now) and sets `Assistant.onHeard(number, words)`,
+`Assistant.onHearing(on)` and `Assistant.onSaid(name, ok)` to be told. A device that
+offers none of it leaves `say` and `listen` false and calls nothing.
+
 A screen that loads a library (a 3D scene) gets SNAPSHOT in its head when it is a
 picture: it takes one still of itself for the gallery (pictures.py keeps it).
 """
@@ -155,7 +163,13 @@ window.__assistantShow=function(d,s){var marked=!!d&&Object.prototype.hasOwnProp
 if(marked)delete d['<!--WORKING-->'];if(!(marked&&window.__assistantDrawn))window.__assistantDraw(d,s);window.__assistantSign(on)};
 window.Assistant={limit:16000,state:function(){return window.__assistantState===undefined?null:window.__assistantState},
 setData:function(d){try{window.AssistantBridge&&AssistantBridge.post(JSON.stringify(d))}catch(e){}window.__assistantDraw(d)},
-setState:function(s){var t=JSON.stringify(s===undefined?null:s);if(t.length>16000)return false;window.__assistantState=s===undefined?null:s;try{window.AssistantBridge&&AssistantBridge.save&&AssistantBridge.save(t)}catch(e){}return true}};
+setState:function(s){var t=JSON.stringify(s===undefined?null:s);if(t.length>16000)return false;window.__assistantState=s===undefined?null:s;try{window.AssistantBridge&&AssistantBridge.save&&AssistantBridge.save(t)}catch(e){}return true},
+hearing:false,
+say:function(n){var r=false;try{window.AssistantBridge&&AssistantBridge.say&&(r=!!AssistantBridge.say(String(n)))}catch(e){}return r},
+listen:function(on){var r=false;try{window.AssistantBridge&&AssistantBridge.listen&&(r=!!AssistantBridge.listen(!!on))}catch(e){}return r}};
+window.__assistantHeard=function(n,t){try{if(Assistant.onHeard)Assistant.onHeard(n,t)}catch(e){document.body.setAttribute('data-error',String(e))}};
+window.__assistantHearing=function(on){Assistant.hearing=!!on;try{if(Assistant.onHearing)Assistant.onHearing(!!on)}catch(e){}};
+window.__assistantSaid=function(n,ok){try{if(Assistant.onSaid)Assistant.onSaid(n,!!ok)}catch(e){document.body.setAttribute('data-error',String(e))}};
 </script><!--HEAD--></head><body><!--SCREEN--></body></html>"""
 PAGE = (
     PAGE.replace("<!--SIGN_STYLE-->", SIGN_STYLE)
