@@ -137,8 +137,11 @@ def chunk_ends(rows):
 # better from its speech with the pauses between its words kept than from the same speech
 # with its pauses cut out. A gap longer than LONGEST_GAP samples (None: no limit) is not
 # kept: with GAP_PARTS "join" the parts on either side are joined, each whole; with "most"
-# only the part with the most speech is kept.
-LONGEST_GAP = None
+# only the part with the most speech is kept. One second, joined (12 Dec 2026): as good as
+# no limit on the household's recordings (resume, speaker and naming checks), keeping the
+# part with the most speech was worse, and a request that waited in silence is not given
+# to the model as up to a minute of room noise.
+LONGEST_GAP = RATE
 GAP_PARTS = "join"
 
 

@@ -84,6 +84,15 @@ class SpanTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(vp.speech_span(self.audio, chunks), self.audio[0:2050])
 
+    def test_a_silence_over_a_second_is_left_out_and_the_parts_joined(self):
+        audio = np.arange(50000, dtype=np.int16)
+        chunks = [(0, 512, 0), (800, 1312, 0), (20000, 20512, 0), (38000, 38512, 0)]
+        np.testing.assert_array_equal(
+            vp.speech_span(audio, chunks),
+            np.concatenate([audio[0:1312], audio[20000:20512], audio[38000:38512]]),
+        )
+        np.testing.assert_array_equal(vp.speech_span(audio, chunks[:2]), audio[0:1312])
+
     def test_speech_is_chosen_on_voiced_samples_as_the_joined_cut_was(self):
         speech = vp.Speech(self.audio, [(0, 512, 0), (1024, 1536, 0), (4096, 4608, 0)])
         self.assertEqual(len(speech), 3 * 512)
