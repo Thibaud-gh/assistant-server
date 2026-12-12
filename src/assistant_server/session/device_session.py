@@ -253,8 +253,8 @@ class DeviceSession:
     def wake_audio(self, turn, pcm, speech_from=None):
         """Optional: the audio of the wake word that started `turn` (start_turn's id), 16 kHz
         mono int16, from a moment before the word up to where the turn's audio begins (what
-        you fed just before start_turn). It helps name a short request's speaker and hear a
-        short request (engine.TurnEngine.wake_audio). `speech_from`: the sample of `pcm`
+        you fed just before start_turn). It helps name a short request's speaker
+        (engine.TurnEngine.wake_audio). `speech_from`: the sample of `pcm`
         where your wake word detector located the word, when it knows."""
         self._queue(self.engine.wake_audio, turn, np.array(pcm, dtype=np.int16).reshape(-1), speech_from)
 

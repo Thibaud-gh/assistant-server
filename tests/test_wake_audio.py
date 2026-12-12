@@ -492,17 +492,23 @@ class EngineRecognitionTests(unittest.TestCase):
         self.session.idle()
         return self.asr.turns[turn]
 
-    def test_the_main_recogniser_is_given_it(self):
-        self.assertEqual(self.given().lead, 12800)
-        self.assertEqual(self.lines("wake_audio.given")[-1]["uses"], ["naming", "recognition"])
-
-    def test_with_recognition_off_it_is_not(self):
-        self.assertFalse(hasattr(self.given(ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION="0"), "lead"))
+    def test_by_default_the_recogniser_is_not_given_it(self):
+        with patch.dict(os.environ):
+            os.environ.pop("ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION", None)
+            self.assertFalse(hasattr(self.given(), "lead"))
         self.assertEqual(self.lines("wake_audio.given")[-1]["uses"], ["naming"])
         self.assertEqual(Endpoint.made[-1].wake, [12800])
 
+    def test_with_recognition_on_the_main_recogniser_is_given_it(self):
+        self.assertEqual(self.given(ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION="1").lead, 12800)
+        self.assertEqual(self.lines("wake_audio.given")[-1]["uses"], ["naming", "recognition"])
+
+    def test_only_1_turns_it_on(self):
+        for value in ("0", "", "yes", "true"):
+            self.assertFalse(hasattr(self.given(ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=value), "lead"))
+
     def test_with_both_off_nothing_takes_it(self):
-        turn = self.given(ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION="0", ASSISTANT_SERVER_WAKE_AUDIO_NAMING="0")
+        turn = self.given(ASSISTANT_SERVER_WAKE_AUDIO_NAMING="0")
         self.assertFalse(hasattr(turn, "lead"))
         self.assertEqual(Endpoint.made[-1].wake, [])
 

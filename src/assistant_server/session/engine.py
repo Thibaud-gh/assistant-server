@@ -251,11 +251,13 @@ class TurnEngine:
         self.stream_base = 0
         # The turn whose capture its wake word opened (start_turn, not a handoff), and what
         # the wake word's own audio is used for (wake_audio), read once:
-        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0 turns its use for the speaker's name off,
-        # ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=0 its use by the recogniser.
+        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0 turns its use for the speaker's name off.
+        # Its use by the recogniser is experimental and off unless
+        # ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=1: on a first check it heard no short
+        # request better, and sometimes merged the wake word into the request.
         self.wake_capture = None
         self.wake_naming = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_NAMING", "1") != "0"
-        self.wake_recognition = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION", "1") != "0"
+        self.wake_recognition = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION") == "1"
 
     @property
     def adapter(self):
@@ -1443,7 +1445,8 @@ class TurnEngine:
         has ended passes the clip cut there, so nothing is heard twice), starting a moment
         before the word. It may come at any time while the turn's capture is open; its
         speech then counts as the request's first for its name (SpeechEndpoint.wake_audio),
-        and the main recogniser's later hearings have it in front (the recogniser's
+        and, with ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=1 (experimental, off by default),
+        the main recogniser's later hearings have it in front (the recogniser's
         `lead_in(pcm)`, when it has one: asr.recognisers.AudioTurn.lead_in), the wake word
         it writes first removed from the text and every position still the turn's own audio's.
         Only the capture the wake word opened takes it: never a handoff (a follow-up or a
