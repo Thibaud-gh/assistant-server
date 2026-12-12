@@ -37,9 +37,14 @@ LOOP_REPEATS = 4
 def collapse_loops(text, repeats=LOOP_REPEATS):
     """The text with any run of one to four words repeated `repeats` or more times in a
     row kept once (case and punctuation ignored when comparing)."""
+    words = str(text).split()
+    return " ".join(words[i] for i in loop_kept(words, repeats))
+
+
+def loop_kept(words, repeats=LOOP_REPEATS):
+    """Positions of the words collapse_loops keeps (so that what is known per word follows)."""
     import re
 
-    words = str(text).split()
     key = [re.sub(r"[^\w']", "", w.lower()) for w in words]
     out, i = [], 0
     while i < len(words):
@@ -51,13 +56,60 @@ def collapse_loops(text, repeats=LOOP_REPEATS):
             while key[i + count * size : i + (count + 1) * size] == unit:
                 count += 1
             if count >= repeats:
-                out.extend(words[i : i + size])
+                out.extend(range(i, i + size))
                 i += count * size
                 break
         else:
-            out.append(words[i])
+            out.append(i)
             i += 1
-    return " ".join(out)
+    return out
+
+
+def word_confidence(text, pieces, offset=0, known=None):
+    """How likely the recogniser found each word of `text` (text.split()): the least likely
+    of the tokens written for it. `pieces`: [(token text, probability)] spelling
+    text[offset:]; a word wholly before `offset` (a hearing's part carried over from the
+    last one) takes `known`'s value at its position, else None. None when the pieces do not
+    spell the text (a character split over two tokens)."""
+    import re
+
+    if "".join(piece for piece, _ in pieces) != text[offset:]:
+        return None
+    marks, at = [], offset
+    for piece, probability in pieces:
+        if piece.strip():
+            marks.append((at, at + len(piece), probability))
+        at += len(piece)
+    out = []
+    for i, word in enumerate(re.finditer(r"\S+", text)):
+        if word.end() <= offset:
+            out.append(known[i] if known is not None and i < len(known) else None)
+            continue
+        found = [p for start, end, p in marks if start < word.end() and end > word.start()]
+        out.append(round(min(found), 3) if found else None)
+    return out
+
+
+class TokenProbabilities:
+    """A logits processor that keeps the probability of each token generate() writes, as the
+    model gave it (put it first: later processors, like the names' boost, change the scores).
+    One row is kept at a time: the token chosen from it is known at the next step."""
+
+    def __init__(self, torch):
+        self.torch, self.last, self.found = torch, None, []
+
+    def __call__(self, input_ids, scores):
+        if self.last is not None:
+            self.found.append(self.last[input_ids[0, -1]])
+        self.last = self.torch.softmax(scores[0].float(), -1)
+        return scores
+
+    def of(self, generated):
+        """The probabilities of the `generated` token ids (the last one's row is the last kept)."""
+        found = list(self.found)
+        if self.last is not None and len(generated) > len(found):
+            found.append(self.last[generated[len(found)]])
+        return self.torch.stack(found).tolist() if found else []
 
 
 def name_words(text):
@@ -299,9 +351,10 @@ class LocalASR:
             logits = self.model(**inputs).logits[0, prompt - 1 : prompt - 1 + len(ids)].float()
             target = torch.tensor(ids, device=logits.device)[:, None]
             probs = torch.softmax(logits, -1).gather(1, target)[:, 0].tolist()
-        words = []
+        words, pieces = [], []
         for token, prob in zip(ids, probs):
             piece = self.processor.tokenizer.decode([token])
+            pieces.append((piece, prob))
             if not words or piece.startswith(" "):
                 words.append([piece.strip(), prob])
             else:
@@ -310,7 +363,7 @@ class LocalASR:
         words = [(w, p) for w, p in words if any(c.isalnum() for c in w)]
         if not words:
             return None
-        return {"min": min(p for _, p in words), "words": words}
+        return {"min": min(p for _, p in words), "words": words, "each": word_confidence(text, pieces)}
 
     def alternatives(self, audio, count=3, beams=4):
         """Distinct beam-search hypotheses of the whole audio, best first (Qwen)."""
@@ -384,6 +437,8 @@ class LocalASR:
         if scored is None:
             return {}
         result = {"asr_confidence": round(scored["min"], 4)}
+        if scored.get("each") is not None:
+            result["word_confidence"] = scored["each"]
         if scored["min"] < threshold:
             key = hypothesis_key
             seen = {key(text)}
@@ -398,8 +453,12 @@ class LocalASR:
         result["asr_hypotheses_ms"] = round((time.perf_counter() - started) * 1000, 2)
         return result
 
-    def transcribe_prefix(self, audio, previous="", update_index=0, cancel=None):
-        """Qwen text-prefill/rollback update; all prior audio is re-encoded."""
+    def transcribe_prefix(self, audio, previous="", update_index=0, cancel=None, known=None):
+        """Qwen text-prefill/rollback update; all prior audio is re-encoded.
+
+        Also how likely each word is ("word_confidence", see word_confidence): the words
+        written now as generate() scored them, at no extra pass; the words kept from
+        `previous` take `known` (that hearing's word_confidence)."""
         if self.name != "qwen":
             return self.transcribe(audio)
         audio = self.validate(audio)
@@ -426,6 +485,12 @@ class LocalASR:
                         inputs[key] = torch.cat((inputs[key], torch.zeros_like(extra)), dim=1)
             inputs = inputs.to(self.model.device, self.model.dtype)
             kwargs = self.name_boost(start)
+            from transformers import LogitsProcessorList
+
+            probabilities = TokenProbabilities(torch)
+            kwargs["logits_processor"] = LogitsProcessorList(
+                [probabilities, *kwargs.get("logits_processor", [])]
+            )
             if cancel is not None:
                 from transformers import StoppingCriteria, StoppingCriteriaList
 
@@ -435,15 +500,19 @@ class LocalASR:
 
                 kwargs["stopping_criteria"] = StoppingCriteriaList([Cancelled()])
             output = self.model.generate(**inputs, max_new_tokens=1024, do_sample=False, **kwargs)
-            suffix = self.processor.tokenizer.decode(
-                output[0, inputs.input_ids.shape[1] :],
-                skip_special_tokens=True,
-                clean_up_tokenization_spaces=False,
+            generated = output[0, inputs.input_ids.shape[1] :].tolist()
+            decode = lambda tokens: self.processor.tokenizer.decode(
+                tokens, skip_special_tokens=True, clean_up_tokenization_spaces=False
             )
+            suffix = decode(generated)
+            pieces = [(decode([t]), p) for t, p in zip(generated, probabilities.of(generated))]
             torch.cuda.synchronize()
         self.release_unused_cache()
+        heard = prefix + suffix
+        each = word_confidence(heard, pieces, len(prefix), known if previous.startswith(prefix) else None)
         return {
             # Collapsed here, so the next update's prefix (`previous`) has no loop to grow.
-            "text": collapse_loops((prefix + suffix).strip()),
+            "text": collapse_loops(heard.strip()),
+            "word_confidence": None if each is None else [each[i] for i in loop_kept(heard.split())],
             "total_ms": round((time.perf_counter() - started) * 1000, 2),
         }

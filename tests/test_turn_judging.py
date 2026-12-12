@@ -398,5 +398,108 @@ class CloseTests(unittest.TestCase):
         self.assertTrue(ready.closed)
 
 
+class DoubtRules(Rules):
+    """Judge rules whose question can be told the recogniser's doubt (judges.resume.question)."""
+
+    def question(self, first, now, seconds, voice, ended, confidence=None):
+        from assistant_server.judges.resume import question
+
+        return question(first, now, seconds, voice, ended, confidence=confidence)
+
+
+def asked_with(heard, words="Set a timer la la la", rules=None):
+    """The question asked at an end of speech on `words`, after the recogniser's hearings
+    `heard` ([(text, probabilities)], the last one latest)."""
+    assistant = Assistant(verdict="continue")
+    assistant.judge_rules = rules or DoubtRules()
+    turn = Turn(assistant)
+    with turn.lock:
+        for text, probabilities in heard:
+            turn.judging.heard(text, probabilities)
+        turn.judging.set_aside(None)
+        process = turn.judging.base["judge"]
+        turn.active = Plan()
+        turn.judging.ask(words, ended=True)
+    until(lambda: process.asked)
+    return process.asked[0]
+
+
+class DoubtTests(unittest.TestCase):
+    """The recogniser's doubt about the words heard now reaches the judge with its question."""
+
+    def test_the_unsure_words_are_marked_and_counted(self):
+        question = asked_with([("Set a timer la la la", [0.9, 0.9, 0.8, 0.1, 0.2, 0.05])])
+        self.assertIn(
+            'unsure of 3 of the 6 words it can tell about, in [brackets]: "Set a timer [la] [la] [la]"',
+            question,
+        )
+        self.assertTrue(question.endswith('[la]"'), "the doubt is the question's last line")
+
+    def test_a_sure_hearing_says_so(self):
+        question = asked_with([("Set a timer la la la", [0.9] * 6)])
+        self.assertTrue(question.endswith("Speech recogniser: sure of all 6 words it can tell about."))
+
+    def test_no_doubt_known_asks_exactly_as_before(self):
+        from assistant_server.judges.resume import question as asked_before
+
+        before = asked_before("Set a timer", "Set a timer la la la", 0, None, True)
+        self.assertEqual(asked_with([]), before)
+        self.assertEqual(asked_with([("Set a timer la la la", None)]), before)
+        self.assertEqual(asked_with([("Set a timer la la la", [None] * 6)]), before)
+        # The doubt of other words (an older hearing) is not this hearing's.
+        self.assertEqual(asked_with([("Set a timer la", [0.1] * 4)]), before)
+        # Judge rules that know nothing of doubt are asked as they always were.
+        self.assertEqual(asked_with([], rules=Rules()), "Set a timer -> Set a timer la la la (ended)")
+
+    def test_words_in_front_that_this_hearing_did_not_write_are_unknown(self):
+        # A carried first part: the recogniser's probabilities are for its own last words.
+        question = asked_with([("Set a timer la la la", [0.1, 0.1, 0.1])])
+        self.assertIn(
+            'unsure of 3 of the 3 words it can tell about, in [brackets]: "Set a timer [la] [la] [la]"',
+            question,
+        )
+
+    def test_the_question_never_waits_for_the_doubt(self):
+        # Asked before the hearing's probabilities are known: asked at once without them,
+        # and probabilities that come later do not change the question on its way.
+        assistant = Assistant(verdict="continue")
+        assistant.go.clear()
+        assistant.judge_rules = DoubtRules()
+        turn = Turn(assistant)
+        with turn.lock:
+            turn.judging.set_aside(None)
+            process = turn.judging.base["judge"]
+            turn.active = Plan()
+            started = time.monotonic()
+            turn.judging.ask("Set a timer la la la", ended=True)
+            self.assertLess(time.monotonic() - started, 0.1)
+            turn.judging.heard("Set a timer la la la", [0.1] * 6)
+        self.assertTrue(until(lambda: process.asked))
+        self.assertNotIn("Speech recogniser", process.asked[0])
+        assistant.go.set()
+        self.assertTrue(until(lambda: turn.judging.base is None))
+
+
+class HeardTests(unittest.TestCase):
+    def test_the_main_recogniser_s_hearing_brings_its_probabilities_to_the_judging(self):
+        from assistant_server.turn.speculative import SpeculativeTurn
+
+        class Assistant:
+            primary_asr = "qwen"
+
+        turn = object.__new__(SpeculativeTurn)
+        turn.assistant, turn.carry, turn.latest_text = Assistant(), None, ""
+        turn.transcript = lambda data: None
+        turn.confirmation = type("Confirmation", (), {"check": None})()
+        turn.judging = ResumeJudging(turn)
+        data = {"model": "qwen", "text": "Set a timer la", "final": False, "error": False}
+        turn._heard(dict(data, word_confidence=[0.9, 0.9, 0.9, 0.1]))
+        self.assertEqual(turn.judging.confidence("Set a timer la"), [0.9, 0.9, 0.9, 0.1])
+        turn._heard(dict(data, text="Set a timer"))
+        self.assertIsNone(turn.judging.confidence("Set a timer"), "a hearing without them")
+        turn._heard(dict(data, model="nemotron", text="Other words", word_confidence=[0.1, 0.1]))
+        self.assertIsNone(turn.judging.confidence("Other words"), "only the main recogniser's")
+
+
 if __name__ == "__main__":
     unittest.main()

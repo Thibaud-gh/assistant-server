@@ -35,6 +35,26 @@ class ResumeJudging:
         self.kept_first = False
         self.judge_ready = None
         self.judged_key = None
+        # The main recogniser's latest hearing and how likely it found each of its words:
+        # (text, [probability or None per word]), the probabilities None when it cannot tell.
+        self.latest = None
+
+    def heard(self, text, confidence):
+        """A hearing of the main recogniser came (called with the lock held). Its words'
+        probabilities come with it, computed while it was written, so the judge is told the
+        recogniser's doubt without waiting for anything."""
+        self.latest = (text, confidence)
+
+    def confidence(self, text):
+        """How likely the recogniser found each word of `text` (text.split()), when `text` is
+        its latest hearing; words in front of it that it did not write this time (a carried
+        first part) are None. None when not known."""
+        if self.latest is None or self.latest[0] != text or self.latest[1] is None:
+            return None
+        known, count = list(self.latest[1]), len(text.split())
+        if len(known) > count or all(p is None for p in known):
+            return None
+        return [None] * (count - len(known)) + known
 
     def close(self, reason="superseded"):
         """The turn has its answer or is over: no more judging, and the warm process goes.
@@ -235,8 +255,16 @@ class ResumeJudging:
         # A spare, for the question that may follow (the words change, the sound goes on).
         self.warm(base)
         seconds = time.perf_counter() - base["at"]
-        asked = judge_rules.question(base["text"], text, seconds, base.get("voice"), ended)
-        turn.mark("judge.asked", ended=ended, round=base["round"], now=text[:200])
+        asking = (base["text"], text, seconds, base.get("voice"), ended)
+        confidence = self.confidence(text)
+        # Unknown doubt: the question exactly as before the recogniser's doubt was told.
+        if confidence is None:
+            asked = judge_rules.question(*asking)
+        else:
+            asked = judge_rules.question(*asking, confidence=confidence)
+        turn.mark(
+            "judge.asked", ended=ended, round=base["round"], now=text[:200], doubt=confidence is not None
+        )
 
         def work():
             try:

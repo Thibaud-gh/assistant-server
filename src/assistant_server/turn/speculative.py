@@ -328,6 +328,7 @@ class SpeculativeTurn(AssistantTurn):
         self.transcript(data)
         if name == self.assistant.primary_asr and not data["error"] and text.strip():
             self.latest_text = text
+            self.judging.heard(text, data.get("word_confidence"))
         check = self.confirmation.check
         if (
             name == self.assistant.primary_asr
