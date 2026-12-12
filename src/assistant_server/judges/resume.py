@@ -160,8 +160,9 @@ def verdict_of(text):
 
 
 class Judge:
-    """One question to one fresh process. Start it as soon as a resume is accepted: the
-    process needs about two seconds before it answers fast. `directory`: its working
+    """One question to one fresh process. Start it ahead of its question: asked as it starts,
+    a process answered 0.6 to 0.8 s later than one 1.5 s old (12 Dec 2026, a busy desktop),
+    and TIMEOUT_S counts from the question. `directory`: its working
     folder (Config.judge by default); `prompt`: the wording (the barge-in judge has its own)."""
 
     def __init__(self, directory=None, effort=EFFORT, prompt=PROMPT, model=MODEL):

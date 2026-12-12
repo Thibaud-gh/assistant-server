@@ -16,7 +16,8 @@ changes the turn's attempts (active, candidate_text, invalidations) as the turn 
 
 State: `base` is the plan set aside and what was asked about it (None while nothing is
 judged); `kept_first` whether a verdict went back to it; `judge_ready` a judge process
-started with the first plan, so that the first question finds it warm; `judged_key` the
+started with the first plan, or left unused when a round of judging ended (`park`), so that
+the next round's first question finds it warm; `judged_key` the
 words the last verdict was about. In `base`, "asked" is the question whose verdict is on its
 way (None once that verdict is used) and "ignored" the words its last verdict said to ignore.
 """
@@ -189,6 +190,28 @@ class ResumeJudging:
             self.ask(heard, ended=turn.waiting)
             return True
 
+    def park(self, base):
+        """A round of judging ends (a verdict, or the first plan's words again) but the turn
+        listens on: its unused process waits for the next round's first question instead
+        of going. Closed here, the next resume started a new one, often asked within a
+        second (on 12 Dec 2026 one was asked 8 ms after it started, and timed out). Once
+        no sound can reopen the turn, it goes; the turn's end (`close`) or its final
+        (`final`) ends one still waiting. Called with the lock held."""
+        turn = self.turn
+        judge, base["judge"] = base.get("judge"), None
+        if judge is None:
+            return
+        listening = not (
+            turn.final_received
+            or turn.audio_end is not None
+            or turn.accepted is not None
+            or turn.cancelled.is_set()
+        )
+        if listening and self.judge_ready is None:
+            self.judge_ready = judge
+        else:
+            judge.close()
+
     def drop_ready(self):
         """The turn has its answer or is over: the waiting judge process goes."""
         ready, self.judge_ready = self.judge_ready, None
@@ -262,8 +285,15 @@ class ResumeJudging:
             asked = judge_rules.question(*asking)
         else:
             asked = judge_rules.question(*asking, confidence=confidence)
+        # How old the process is: one younger than about a second answers later.
+        started = getattr(judge, "started", None)
         turn.mark(
-            "judge.asked", ended=ended, round=base["round"], now=text[:200], doubt=confidence is not None
+            "judge.asked",
+            ended=ended,
+            round=base["round"],
+            now=text[:200],
+            doubt=confidence is not None,
+            process_ms=None if started is None else round((time.monotonic() - started) * 1000),
         )
 
         def work():
@@ -389,26 +419,27 @@ class ResumeJudging:
         on these words now. Code takes the first plan back when it knows the answer (`known`);
         otherwise the committed plan gets its own verdict, asked as at an end of speech. A
         verdict already awaited for a kept plan is let come (`_settle_awaited` calls this
-        again). Called with the lock held."""
-        if self.base is None:
-            return
-        why = self.known(text)
-        if why:
-            self.keep_first(why)
-        elif self.base.get("pending") is None:
-            self.attempt(self.turn.active, text, first=False)
+        again). No sound is judged after it, so a process kept for a next round goes.
+        Called with the lock held."""
+        if self.base is not None:
+            why = self.known(text)
+            if why:
+                self.keep_first(why)
+            elif self.base.get("pending") is None:
+                self.attempt(self.turn.active, text, first=False)
+        self.drop_ready()
 
     def end(self, reason="superseded"):
-        """No more judging in this turn: its timer, its spare process and a plan still
-        set aside (unless it is the one answering) go. Called with the lock held."""
+        """No more judging on this plan: its timer and a plan still set aside (unless it is
+        the one answering) go, its spare process waits for a next round (`park`). Called
+        with the lock held."""
         turn = self.turn
         base, self.base = self.base, None
         if base is None:
             return
         if base.get("timer") is not None:
             base["timer"].cancel()
-        if base.get("judge") is not None:
-            base["judge"].close()
+        self.park(base)
         if base["child"] is not turn.accepted and base["child"] is not turn.active:
             base["child"].cancel(reason)
         pending = base.get("pending")
@@ -442,8 +473,7 @@ class ResumeJudging:
         base, self.base = self.base, None
         if base.get("timer") is not None:
             base["timer"].cancel()
-        if base.get("judge") is not None:
-            base["judge"].close()
+        self.park(base)
         child = base["child"]
         if turn.active is not None and turn.active is not child:
             turn._invalidate("first_plan_kept")

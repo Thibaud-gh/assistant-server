@@ -398,6 +398,98 @@ class CloseTests(unittest.TestCase):
         self.assertTrue(ready.closed)
 
 
+class RoundsTests(unittest.TestCase):
+    """A turn that reopens again and again: each round's first question finds a process
+    started before it, and none is left running after the turn."""
+
+    def round(self, turn, words):
+        """More sound, then an end of speech on `words`; returns the process asked and the
+        processes started meanwhile."""
+        made = len(turn.assistant.made)
+        with turn.lock:
+            turn.judging.set_aside(None)
+            turn.active = Plan()
+            turn.candidate_text = words
+            asked = turn.judging.base["judge"]
+            turn.judging.ask(words, ended=True)
+        self.assertTrue(until(lambda: turn.judging.base is None), "the verdict ends the round")
+        return asked, turn.assistant.made[made:]
+
+    def test_after_an_ignore_the_next_round_asks_the_spare(self):
+        turn = Turn(Assistant(verdict="ignore"))
+        self.round(turn, "Set a timer um")
+        spare = turn.judging.judge_ready
+        self.assertIsNotNone(spare, "the unused spare waits for the next round")
+        self.assertFalse(spare.closed)
+        second, started = self.round(turn, "Set a timer la la")
+        self.assertIs(second, spare)
+        self.assertNotIn(second, started, "no process started for the question it was asked")
+        self.assertEqual(len(turn.assistant.made), 3, "the first, one spare per question")
+
+    def test_after_a_continue_at_an_end_the_next_round_asks_the_spare(self):
+        turn = Turn(Assistant(verdict="continue"))
+        self.round(turn, "Set a timer for")
+        spare = turn.judging.judge_ready
+        second, started = self.round(turn, "Set a timer for ten minutes")
+        self.assertIs(second, spare)
+        self.assertNotIn(second, started)
+
+    def test_ten_rounds_every_question_meets_a_started_process(self):
+        turn = Turn(Assistant(verdict="ignore"))
+        turn.judging.start_early()
+        for number in range(10):
+            asked, started = self.round(turn, "Set a timer " + "la " * (number + 1))
+            self.assertNotIn(asked, started)
+        # One per question and one left over (before: one more per round after the first).
+        self.assertEqual(len(turn.assistant.made), 11)
+        with turn.lock:
+            turn.judging.close()
+        # A process asked ends itself after its verdict (judges.resume.Judge.ask).
+        unused = [process for process in turn.assistant.made if not process.asked]
+        self.assertEqual(len(unused), 1)
+        self.assertTrue(unused[0].closed)
+
+    def test_a_spare_left_unused_ends_with_the_turn(self):
+        turn = Turn(Assistant(verdict="ignore"))
+        self.round(turn, "Set a timer um")
+        spare = turn.judging.judge_ready
+        with turn.lock:
+            turn.judging.close()
+        self.assertTrue(spare.closed)
+        self.assertIsNone(turn.judging.judge_ready)
+
+    def test_a_spare_left_unused_ends_at_the_final(self):
+        turn = Turn(Assistant(verdict="ignore"))
+        self.round(turn, "Set a timer um")
+        spare = turn.judging.judge_ready
+        with turn.lock:
+            turn.final_received = True
+            turn.judging.final("Set a timer")
+        self.assertTrue(spare.closed)
+        self.assertIsNone(turn.judging.judge_ready)
+
+    def test_no_spare_is_kept_once_no_sound_can_reopen_the_turn(self):
+        turn = Turn(Assistant(verdict="ignore"))
+        with turn.lock:
+            turn.judging.set_aside(None)
+            spare = turn.judging.base["judge"]
+            turn.audio_end = time.perf_counter()
+            turn.judging.keep_first("same_words")
+        self.assertTrue(spare.closed)
+        self.assertIsNone(turn.judging.judge_ready)
+
+    def test_a_spare_parked_beside_a_waiting_process_is_closed(self):
+        turn = Turn(Assistant(verdict="ignore"))
+        turn.judging.set_aside(None)
+        waiting = turn.assistant.make_judge()
+        turn.judging.judge_ready = waiting
+        spare = turn.judging.base["judge"]
+        with turn.lock:
+            turn.judging.keep_first("same_words")
+        self.assertIs(turn.judging.judge_ready, waiting)
+        self.assertTrue(spare.closed)
+
+
 class DoubtRules(Rules):
     """Judge rules whose question can be told the recogniser's doubt (judges.resume.question)."""
 
