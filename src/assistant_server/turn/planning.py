@@ -166,17 +166,17 @@ class Planning:
             turn.metrics["planner"] = "echo.early"
             return {"speech": echo[0] if echo[1] else "", "actions": [], "memory_updates": []}
         if decision.actions:
-            return self.rule_plan(decision.actions, state)
+            return self.rule_plan(decision.actions, state, text)
         return self.ask(text, state, lane, custom)
 
-    def rule_plan(self, actions, state):
-        """A rule's actions and its short confirmation."""
+    def rule_plan(self, actions, state, text):
+        """A rule's actions and its short confirmation of `text`."""
         turn = self.turn
         turn.route = "fast"
         turn.mark("rule.match", actions=[a["action"] for a in actions])
         turn.rule_check = (actions, state)
         # After a lone "stop" nothing is said (and the assistant does not listen on).
-        speech = "" if turn.stopping else turn.assistant.rule_reply(actions, state)
+        speech = "" if turn.stopping else turn.assistant.rule_reply(actions, state, text)
         done = [
             {"action": a["action"], "arguments": a.get("arguments", {})}
             for a in (turn.carry or {}).get("done", [])

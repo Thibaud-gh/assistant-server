@@ -605,8 +605,9 @@ class Assistant:
         )
         return bool(check and check(text))
 
-    def rule_reply(self, actions, state):
-        """The short spoken confirmation of a device command the rules carried out."""
+    def rule_reply(self, actions, state, text):
+        """The short spoken confirmation of a device command the rules carried out for the
+        request `text` (it may say a value the way the request said it)."""
         return "Okay."
 
     def rule_voice(self, state):

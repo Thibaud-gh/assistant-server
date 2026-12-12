@@ -86,8 +86,8 @@ class Device(Assistant):
         self.clock.note("action.done")
         return {"status": self.status}
 
-    def rule_reply(self, actions, state):
-        return "Volume five."
+    def rule_reply(self, actions, state, text):
+        return text
 
     def lone_stop_actions(self, text, state):
         return ([PAUSE], True) if text == "Stop." else None

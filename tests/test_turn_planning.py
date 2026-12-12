@@ -24,7 +24,8 @@ class Assistant:
         self.tool, self.voice = tool, voice
         self.asked, self.said, self.history_lock = [], [], threading.Lock()
 
-    def rule_reply(self, actions, state):
+    def rule_reply(self, actions, state, text):
+        self.confirmed = text
         return "Okay."
 
     def rule_route(self, text, state):
@@ -84,6 +85,7 @@ class PlanTests(unittest.TestCase):
             (plan, turn.route, turn.marks), ({"actions": PAUSE, "speech": "Okay."}, "fast", ["rule.match"])
         )
         self.assertEqual(turn.rule_check, (PAUSE, {}))
+        self.assertEqual(turn.assistant.confirmed, "Pause.", "the confirmation knows the request")
 
     def test_after_a_lone_stop_nothing_is_said(self):
         turn = Turn()
