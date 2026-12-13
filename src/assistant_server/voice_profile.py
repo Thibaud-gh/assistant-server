@@ -16,7 +16,73 @@ import numpy as np
 
 RATE = 16000
 MINIMUM_TURN = int(0.8 * RATE)  # voiced audio a turn needs to contribute
-MODEL = "wespeaker-resnet34"
+
+# Vectors of one speaker model never compare with another's. Every stored profile names the
+# model it was made with (model_tag), and one made with another model counts as no profile.
+# The pinned model is STOCK_MODEL; a replacement (config.speaker_model) is STOCK_MODEL, "+"
+# and the first 12 hex digits of its SHA-256, unless it is the pinned file itself.
+STOCK_MODEL = "wespeaker-resnet34"
+# The bars below, and the voice bars of endpoint.rules.ResumeRules and endpoint.speech, were
+# fitted on the pinned model. A replacement may bring its own in a JSON file beside it, with
+# the same name and .json ({"identify_floor": 0.47, ...}): any of BARS, each a number; a bar
+# the file does not give keeps the package's value.
+BARS = (
+    "score_slope",
+    "pair_slope",
+    "identify_floor",
+    "identify_margin",
+    "window_floor",
+    "window_margin",
+    "carry_floor",
+    "speaker",
+    "speaker_precommit",
+    "relative_floor",
+    "relative_lead",
+    "first_words_floor",
+    "assistant_voice",
+    "assistant_heard",
+)
+_replacements = {}  # path -> (tag, bars), read once per process
+
+
+def _replacement(file):
+    """(tag, bars) of a replacement speaker model file. A missing file raises."""
+    key = str(file)
+    if key not in _replacements:
+        from .models import MODELS, digest
+
+        found = digest(file)
+        tag = STOCK_MODEL if found == MODELS["speaker"].files[0].sha256 else STOCK_MODEL + "+" + found[:12]
+        bars = {}
+        beside = Path(file).with_suffix(".json")
+        if beside.exists():
+            bars = json.loads(beside.read_text())
+            if not isinstance(bars, dict) or set(bars) - set(BARS):
+                raise ValueError("%s: give only voice bars, from %s" % (beside, ", ".join(BARS)))
+            if not all(type(v) in (int, float) and math.isfinite(v) for v in bars.values()):
+                raise ValueError("%s: every bar is a number" % beside)
+        _replacements[key] = (tag, bars)
+    return _replacements[key]
+
+
+def model_tag():
+    """The tag of the speaker model in use, which profiles made with it carry."""
+    from .config import speaker_model
+
+    file = speaker_model()
+    return STOCK_MODEL if file is None else _replacement(file)[0]
+
+
+def bar(name, value):
+    """The voice bar `name` (one of BARS) for the speaker model in use: `value`, the package's,
+    unless a replacement model's bars file gives another."""
+    from .config import speaker_model
+
+    if name not in BARS:
+        raise KeyError(name)
+    file = speaker_model()
+    return value if file is None else _replacement(file)[1].get(name, value)
+
 
 # Speaker scores depend on how much speech they were made from: the same voice scores
 # lower on half a second than on three, and so does a stranger. So every decision
@@ -43,7 +109,7 @@ def _log_length(voiced_samples):
 def adjusted(score, voiced_samples):
     """A speech-against-profile score (a profile is many requests' mean), made comparable
     across lengths of speech. None stays None."""
-    return None if score is None else score - SCORE_SLOPE * _log_length(voiced_samples)
+    return None if score is None else score - bar("score_slope", SCORE_SLOPE) * _log_length(voiced_samples)
 
 
 def adjusted_pair(score, samples_a, samples_b):
@@ -51,7 +117,7 @@ def adjusted_pair(score, samples_a, samples_b):
     how far strangers reach depends on the shorter side. None stays None."""
     if score is None:
         return None
-    return score - PAIR_SLOPE * _log_length(min(samples_a, samples_b))
+    return score - bar("pair_slope", PAIR_SLOPE) * _log_length(min(samples_a, samples_b))
 
 
 # Named voices: up to three people of the household, each a
@@ -353,7 +419,12 @@ def save(path, vector, turns):
     temporary = path.with_suffix(".new")
     temporary.write_text(
         json.dumps(
-            {"model": MODEL, "turns": turns, "created_at": time.time(), "vector": [float(v) for v in vector]}
+            {
+                "model": model_tag(),
+                "turns": turns,
+                "created_at": time.time(),
+                "vector": [float(v) for v in vector],
+            }
         )
         + "\n"
     )
@@ -362,18 +433,22 @@ def save(path, vector, turns):
 
 
 def load(path, log=lambda *a, **kw: None):
-    """The stored profile as a unit vector, or None (missing or invalid file: no profile)."""
+    """The stored profile as a unit vector, or None (missing or invalid file, or made with
+    another speaker model: no profile)."""
+    tag = model_tag()
     try:
         value = json.loads(Path(path).read_text())
+        if value.get("model") != tag:
+            log(
+                "endpoint.voice_profile_error",
+                reason="other_speaker_model",
+                model=value.get("model"),
+                using=tag,
+            )
+            return None
         vector = np.asarray(value["vector"], dtype=np.float32)
         norm = float(np.linalg.norm(vector))
-        if (
-            value.get("model") != MODEL
-            or vector.ndim != 1
-            or len(vector) < 64
-            or not math.isfinite(norm)
-            or norm < 1e-6
-        ):
+        if vector.ndim != 1 or len(vector) < 64 or not math.isfinite(norm) or norm < 1e-6:
             raise ValueError("Invalid voice profile")
         return vector / norm
     except FileNotFoundError:
@@ -384,14 +459,24 @@ def load(path, log=lambda *a, **kw: None):
 
 
 def load_people(path, log=lambda *a, **kw: None):
-    """The household's people: [{"id", "name", "vector" (unit, or None: no voice yet), "turns"}]."""
+    """The household's people: [{"id", "name", "vector" (unit, or None: no voice yet), "turns"}].
+    A file made with another speaker model keeps its people, with no voice yet."""
+    tag = model_tag()
     try:
         value = json.loads(Path(path).read_text())
-        if value.get("model") != MODEL or not isinstance(value.get("people"), list):
+        if not isinstance(value.get("people"), list):
             raise ValueError("Invalid voice profiles")
+        other = value.get("model") != tag
+        if other:
+            log(
+                "endpoint.voice_profile_error",
+                reason="other_speaker_model",
+                model=value.get("model"),
+                using=tag,
+            )
         people = []
         for row in value["people"][:PEOPLE_LIMIT]:
-            vector = row.get("vector")
+            vector = None if other else row.get("vector")
             if vector is not None:
                 vector = np.asarray(vector, dtype=np.float32)
                 norm = float(np.linalg.norm(vector))
@@ -401,7 +486,12 @@ def load_people(path, log=lambda *a, **kw: None):
             if not isinstance(row.get("id"), str) or not isinstance(row.get("name"), str) or not row["name"]:
                 raise ValueError("Invalid person")
             people.append(
-                {"id": row["id"], "name": row["name"], "vector": vector, "turns": int(row.get("turns") or 0)}
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "vector": vector,
+                    "turns": 0 if other else int(row.get("turns") or 0),
+                }
             )
         return people
     except FileNotFoundError:
@@ -425,7 +515,7 @@ def save_people(path, people):
         for person in people
     ]
     temporary = path.with_suffix(".new")
-    temporary.write_text(json.dumps({"model": MODEL, "updated_at": time.time(), "people": rows}) + "\n")
+    temporary.write_text(json.dumps({"model": model_tag(), "updated_at": time.time(), "people": rows}) + "\n")
     temporary.chmod(0o600)
     temporary.replace(path)
 
@@ -457,8 +547,8 @@ def identify(vector, people, voiced_samples, shortest=MINIMUM_TURN):
     second = scored[1][0] if len(scored) > 1 else None
     known = (
         voiced_samples >= shortest
-        and adjusted(best, voiced_samples) >= IDENTIFY_FLOOR
-        and (second is None or best - second >= IDENTIFY_MARGIN)
+        and adjusted(best, voiced_samples) >= bar("identify_floor", IDENTIFY_FLOOR)
+        and (second is None or best - second >= bar("identify_margin", IDENTIFY_MARGIN))
     )
     return (person if known else None), best, second
 
@@ -488,7 +578,9 @@ def window_names(vectors, people):
             continue
         best, person = scored[0]
         second = scored[1][0] if len(scored) > 1 else None
-        clear = adjusted(best, WINDOW) >= WINDOW_FLOOR and (second is None or best - second >= WINDOW_MARGIN)
+        clear = adjusted(best, WINDOW) >= bar("window_floor", WINDOW_FLOOR) and (
+            second is None or best - second >= bar("window_margin", WINDOW_MARGIN)
+        )
         names.append(person["id"] if clear else None)
     return names
 
@@ -523,8 +615,8 @@ def carry(vector, people, recent, voiced_samples):
     second = scored[1][0] if len(scored) > 1 else None
     known = (
         person["id"] == recent["id"]
-        and adjusted(best, voiced_samples) >= CARRY_FLOOR
-        and (second is None or best - second >= IDENTIFY_MARGIN)
+        and adjusted(best, voiced_samples) >= bar("carry_floor", CARRY_FLOOR)
+        and (second is None or best - second >= bar("identify_margin", IDENTIFY_MARGIN))
     )
     return (person if known else None), best, second
 

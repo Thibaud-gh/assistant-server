@@ -211,9 +211,9 @@ FOLDERS = (
 
 
 def _people():
-    from .voice_profile import MODEL
+    from .voice_profile import model_tag
 
-    return {"model": MODEL, "people": []}
+    return {"model": model_tag(), "people": []}
 
 
 # Starter files: Config property -> content. People start empty: speaker naming

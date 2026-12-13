@@ -7,13 +7,21 @@ never counts as 0). A device's own detector is one part, `device`, whose weight 
 the rule's `weight_device` times the device's `device_weight` (0: device signals off).
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import json
 import math
 from pathlib import Path
 import threading
 
+from .. import voice_profile
+
 RATE = 16000
+
+
+def voice_bar(name, value):
+    """A field whose default is the voice bar `name`: `value`, unless a replacement speaker
+    model brings its own (voice_profile.bar), read when the rules are made."""
+    return field(default_factory=lambda: voice_profile.bar(name, value))
 
 
 @dataclass(frozen=True)
@@ -30,7 +38,7 @@ class ResumeRules:
     # Voice floor while the assistant may be speaking. Raw 0.55 moved by the shift measured
     # at raw 0.40: adjusted 0.42 lets other voices through as often as raw 0.40 did, pooled
     # over 0.4 to 2 s candidates (and 0.4 to 3 s references). 0.55 itself was not measured.
-    speaker: float = 0.57
+    speaker: float = voice_bar("speaker", 0.57)
     minimum_voice_samples: int = 6144  # 384 ms of CPU-confirmed speech before the voice check
     # A device's evidence counts within this distance of the candidate's start.
     agreement_samples: int = RATE
@@ -72,21 +80,21 @@ class ResumeRules:
     # relative_lead ahead of the next, and that person is the named speaker when there
     # is one (0 disables). Replaces raw 0.25 (the same at 1.5 s of candidate speech): the
     # value that lets strangers through as often, pooled over 0.4 to 2 s.
-    relative_floor: float = 0.278  # whole speech: +0.005
-    relative_lead: float = 0.15
+    relative_floor: float = voice_bar("relative_floor", 0.278)  # whole speech: +0.005
+    relative_lead: float = voice_bar("relative_lead", 0.15)
     # Voice floor before the commit, where nothing is playing; `speaker` stays the floor
     # during playback, when the assistant's own voice reaches the microphones. Replaces raw
     # 0.30: 0.33 let other voices through as often, pooled over 0.4 to 2 s candidates and
     # 0.4 to 3 s references of read speech; one more labelled false reopening needed 0.34.
     # Refitted on read speech with pauses kept, as the model is given it: the same 0.33
     # (other voices score no higher in-turn with their pauses kept), so no extra margin.
-    speaker_precommit: float = 0.34
+    speaker_precommit: float = voice_bar("speaker_precommit", 0.34)
     # Who may carry on an unknown speaker's request: when the first words resemble an
     # enrolled voice at least this much, only that voice and the first words count, so
     # someone else talking in the background is not taken for a continuation; when they
     # resemble none, any enrolled voice counts. Replaces raw 0.25 (the same at 1.5 s of
     # first words): as many strangers' first words over it, pooled over 0.4 to 3 s.
-    first_words_floor: float = 0.275  # whole speech: +0.005
+    first_words_floor: float = voice_bar("first_words_floor", 0.275)  # whole speech: +0.005
     # Less sensitive the longer the pause has lasted. For the first `patience_s` seconds
     # after the end-of-speech proposal the rule is as above; then the evidence needed
     # rises by `patience_rate` per second (up to `patience_max` more) and the voice floor

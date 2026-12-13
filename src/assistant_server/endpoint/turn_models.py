@@ -14,6 +14,7 @@ import threading
 import numpy as np
 from ..config import current
 from ..models import require
+from ..voice_profile import model_tag
 
 # The pinned model (assistant_server.models) of each graph.
 MODEL_NAMES = {"speaker": "speaker", "end": "end"}
@@ -21,14 +22,24 @@ FILES = {"speaker": "wespeaker-resnet34.onnx", "end": "smart-turn-3.2-cpu.onnx"}
 
 
 class TurnModels:
+    """`directory`: the pinned models' folder (default: the data folder's). The speaker model
+    is the replacement config.speaker_model names when it is set (`tag`: voice_profile.model_tag)."""
+
     def __init__(self, directory=None):
         import onnxruntime as ort
         from transformers import WhisperFeatureExtractor
 
         self.sessions = {}
         directory = directory or current().turn_models
+        replacement = current().speaker_model
+        self.tag = model_tag()
         for name in MODEL_NAMES:
-            path = require(MODEL_NAMES[name], folder=directory) / FILES[name]
+            if name == "speaker" and replacement is not None:
+                if not replacement.is_file():
+                    raise FileNotFoundError("The speaker model %s is not a file" % replacement)
+                path = replacement
+            else:
+                path = require(MODEL_NAMES[name], folder=directory) / FILES[name]
             options = ort.SessionOptions()
             options.intra_op_num_threads = 2
             options.inter_op_num_threads = 1
@@ -36,6 +47,11 @@ class TurnModels:
             self.sessions[name] = ort.InferenceSession(
                 str(path), sess_options=options, providers=["CPUExecutionProvider"]
             )
+        speaker = self.sessions["speaker"]
+        if [i.name for i in speaker.get_inputs()] != ["feats"] or "embs" not in [
+            o.name for o in speaker.get_outputs()
+        ]:
+            raise ValueError("The speaker model must take `feats` and give `embs`, as the pinned one does")
         self.extractor = WhisperFeatureExtractor(chunk_length=8)
         self.feature_lock = threading.Lock()
 
