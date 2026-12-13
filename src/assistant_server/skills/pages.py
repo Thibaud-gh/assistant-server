@@ -16,8 +16,9 @@ A hand-written skill may also hear numbers and say lines (skills.hearing). The p
 has `Assistant.say(name)` (plays one of its lines; false when the device cannot),
 `Assistant.listen(on)` (asks the device to keep listening without the wake word while
 `on`, a game in progress, within the device's own limit), `Assistant.hearing` (whether
-speech is being heard or recognised now) and sets `Assistant.onHeard(number, words)`,
-`Assistant.onHearing(on)` and `Assistant.onSaid(name, ok)` to be told. A device that
+speech is being heard or recognised now) and sets `Assistant.onHeard(value, words)` (what
+the skill's listener took), `Assistant.onHearing(on)` and `Assistant.onSaid(name, ok)` to be
+told. A device that
 offers none of it leaves `say` and `listen` false and calls nothing.
 
 A screen that loads a library (a 3D scene) gets SNAPSHOT in its head when it is a

@@ -262,12 +262,8 @@ What the assistant returns to the device:
 | events (optional) | `on_event(event)` | `{"event": "state", "state": "listening"}` (or `thinking`, `speaking`, `idle`), transcripts, the plan, the reply |
 | what a skill's listener took (optional) | `heard(name, value, words)` | for the open page, at once, often while the person is still speaking; the request then ends in silence |
 
-A skill written by hand can bring its own listener: a Python function that sees each hearing
-of a request as it comes and either lets it go on as usual or takes a value for its page (a
-game's spoken answer, say; `skills/listeners.py`). It is trusted code run in the assistant's
-process, so only its owner installs it, from the command line
-(`python -m assistant_server.skills install SKILL.json --listener LISTENER.py`); the voice
-builder and the planner never write one. `"hears": ["numbers"]` gives a skill the built-in one.
+A skill written by hand can take values from what is heard with a listener: see
+[Write your own skill](#write-your-own-skill).
 
 Every option is in [`docs/devices.md`](docs/devices.md). A device whose own wire must
 follow the engine frame by frame can implement the lower-level adapter instead (same page).
@@ -314,6 +310,47 @@ Assistant(
 
 What each default is, a rule of your own, and the two judges (and how to turn them off):
 [`docs/replace-a-default.md`](docs/replace-a-default.md).
+
+## Write your own skill
+
+Skills built by voice are made by the planner. You can also write one by hand, for a screen
+device, when a page must react faster than a planner turn. The worked example is a maths
+game, [`examples/skills/math-rain/`](examples/skills/math-rain/): a ball with a sum falls,
+and the spoken answer is judged before it lands.
+
+A skill is one JSON file: `name`, `triggers`, `instructions` (what the planner is told
+while it is open), `html` (its page), `data` (kept between uses), and optionally
+`actions` (small Python functions the planner can call, run in a sandbox), `hears` and
+`lines`. Install it, or a new version of it:
+
+```sh
+python -m assistant_server.skills install SKILL.json --listener LISTENER.py --keep best
+```
+
+`--keep` names data to carry over from the installed version (the game's best score).
+
+The page draws itself in `window.render(data)` and talks to the device through `Assistant`:
+
+| Call | What it does |
+| --- | --- |
+| `Assistant.setData(data)` | saves the skill's data (the score at game over) |
+| `Assistant.listen(on)` | keeps the microphone open without the wake word while a game is on |
+| `Assistant.say(name)` | plays one of the skill's `lines`; false when the device cannot |
+| `Assistant.onHeard = f(value, words)` | a value the listener took (the spoken answer) |
+| `Assistant.onHearing = f(on)` | speech is being heard or recognised now |
+| `Assistant.onSaid = f(name, ok)` | a line has finished |
+
+`lines` are a few words each ("Great!", "No, it's seven."), made ahead in the assistant's
+voice by your device, so a cheer costs no synthesis. Judging is the page's job: the
+listener only decides what was said to it.
+
+A listener is a function, `hear(hearing)`, that sees every hearing of a request while the
+skill is open (both recognisers, as the person speaks) and returns None (the request goes
+the usual way: "new game", "close it") or a value for the page (the request then ends in
+silence). `"hears": ["numbers"]` gives a skill the built-in one, a number said as a short
+answer; a listener file gives it your own (`skills/listeners.py` has what a hearing holds).
+**A listener is trusted code that runs in the assistant: only you install it, from the
+command line. The voice builder and the planner never write one.**
 
 ## Dashboard
 
