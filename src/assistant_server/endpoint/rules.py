@@ -78,7 +78,9 @@ class ResumeRules:
     # during playback, when the assistant's own voice reaches the microphones. Replaces raw
     # 0.30: 0.33 let other voices through as often, pooled over 0.4 to 2 s candidates and
     # 0.4 to 3 s references of read speech; one more labelled false reopening needed 0.34.
-    speaker_precommit: float = 0.345  # whole speech: +0.005
+    # Refitted on read speech with pauses kept, as the model is given it: the same 0.33
+    # (other voices score no higher in-turn with their pauses kept), so no extra margin.
+    speaker_precommit: float = 0.34
     # Who may carry on an unknown speaker's request: when the first words resemble an
     # enrolled voice at least this much, only that voice and the first words count, so
     # someone else talking in the background is not taken for a continuation; when they
