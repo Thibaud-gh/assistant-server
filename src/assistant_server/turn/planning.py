@@ -60,6 +60,8 @@ class Planning:
         """The plan for `text`, checked and ready (raises Cancelled when the turn is cut)."""
         turn = self.turn
         turn.mark("plan.start", text=text[:200])
+        if getattr(turn, "taken_ending", False):
+            return self.taken(text)
         state = turn.read_context()
         turn.mark("context.ready", prefetched=bool(turn.metrics.get("context_prefetched")))
         self.notes(state)
@@ -188,7 +190,10 @@ class Planning:
         if listening.taken() is None:
             if (state.get("custom_skill") or {}).get("status") != "open":
                 return None
-            if listening.hear(text, getattr(turn.assistant, "primary_asr", None), True, True) is None:
+            if (
+                listening.hear(text, getattr(turn.assistant, "primary_asr", None), True, True, ends=False)
+                is None
+            ):
                 return None
         turn.route = "fast"
         # No settling (Reply.speak): what is said next is the next answer, never more of this one.
@@ -196,6 +201,16 @@ class Planning:
         turn.rule_check = ([], state)
         turn.metrics["planner"] = "skill.heard"
         return {"speech": "", "actions": []}
+
+    def taken(self, text):
+        """The silent ending of a request whose value the skill's listener took
+        (SpeculativeTurn.value_taken): no state read, no rule, no planner; nothing is said."""
+        turn = self.turn
+        turn.route = "fast"
+        turn.heard_only = True
+        turn.rule_check = ([], {})
+        turn.metrics["planner"] = "skill.heard"
+        return self.ready({"speech": "", "actions": []}, text, {}, False)
 
     def rule_plan(self, actions, state, text):
         """A rule's actions and its short confirmation of `text`."""

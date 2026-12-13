@@ -4,8 +4,9 @@ Each hearing of a request (a recogniser's streaming text, its final, the words p
 offered to the open saved skill's listener (skills.listeners) when the device takes heard
 values (its session has `skill_hearing` and `skill_heard`). The first value it takes goes
 to the page at once, before the end of speech is confirmed, the resume judge, the speaker
-check or the planner; the request then ends in silence (Planning.heard) and the device
-listens on. A listener that does not take a hearing changes nothing.
+check or the planner; the request then ends in silence at its next end of speech, without
+waiting for the main recogniser (SpeculativeTurn.value_taken, Planning.taken), and the
+device listens on. A listener that does not take a hearing changes nothing.
 """
 
 RATE = 16000
@@ -30,9 +31,10 @@ class SkillListening:
         """The value already handed to the page in this request, or None."""
         return getattr(self.turn, "heard_value", None)
 
-    def hear(self, text, model, final, at_end, samples=None):
+    def hear(self, text, model, final, at_end, samples=None, ends=True):
         """Offer one hearing to the listener. Returns the value taken now, else None. Locks the
-        request's turn (it may be called from any recogniser's thread)."""
+        request's turn (it may be called from any recogniser's thread). `ends`: a value taken
+        ends the request (False for the words of a plan, which ends it itself)."""
         turn = self.turn
         if not str(text).strip():
             return None
@@ -64,6 +66,7 @@ class SkillListening:
             if value is None:
                 return None
             turn.heard_value = value
+            turn.heard_text = text
         turn.session.skill_heard(name, value, text, turn.owner, ms=hearing.ms)
         turn.mark(
             "skill.heard",
@@ -73,4 +76,7 @@ class SkillListening:
             at_end=bool(at_end),
             audio_ms=hearing.ms,
         )
+        end = getattr(turn, "value_taken", None)
+        if ends and callable(end):
+            end()
         return value

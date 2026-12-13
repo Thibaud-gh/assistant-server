@@ -81,6 +81,8 @@ class SpeculativeTurn(AssistantTurn):
             self.endpoint_at = time.perf_counter()
             self.judging.timer(None)
             self.mark("endpoint.proposed", revision=self.revision)
+            if self.value_taken():
+                return self.revision
             self.read_state_early()
             self.signal(
                 "endpoint", "Possible ending · still listening", state="active", revision=self.revision
@@ -103,6 +105,26 @@ class SpeculativeTurn(AssistantTurn):
                 revision=self.revision,
                 resumed=True,
             )
+
+    def value_taken(self):
+        """The open skill's listener took a value (turn.listening): at an end of speech (now,
+        if one is proposed, else the next, or the end of audio) the request ends in silence,
+        at once, without waiting for the main recogniser's words, a resume judge or the
+        speaker check. True when the silent ending was started now."""
+        with self.lock:
+            if (
+                getattr(self, "heard_value", None) is None
+                or self.cancelled.is_set()
+                or self.accepted is not None
+                or not (self.waiting or self.audio_end is not None)
+                or getattr(self.active, "taken_ending", False)
+            ):
+                return False
+            self.judging.close("value_taken")
+            self.mark("skill.heard_ends")
+            self._start(getattr(self, "heard_text", "") or self.latest_text)
+            self.active.taken_ending = True
+            return True
 
     def read_state_early(self):
         """Ask the device for its state now (the end of speech was just proposed), off
@@ -297,6 +319,7 @@ class SpeculativeTurn(AssistantTurn):
         with self.lock:
             super().end_audio()
             self.waiting = False
+            self.value_taken()
 
     def result(self, data):
         with self.lock:
@@ -349,7 +372,8 @@ class SpeculativeTurn(AssistantTurn):
         name, text = data["model"], data.get("full_text", data["text"])
         if name != self.assistant.primary_asr or data["error"] or self.audio_end is not None:
             return
-        if self.accepted is not None:
+        if self.accepted is not None or getattr(self, "heard_value", None) is not None:
+            # A value taken by the skill's listener: its silent ending is on its way (value_taken).
             return
         if self.judging.kept_first:
             self._partial_after_kept_first(data, text)
@@ -458,10 +482,18 @@ class SpeculativeTurn(AssistantTurn):
             and not child.cancelled.is_set()
             and transcript_key(text) == transcript_key(self.candidate_text)
         )
-        if getattr(self, "heard_value", None) is not None and child is not None and child.commit.is_set():
-            # A number already handed to a skill's page (Planning.heard): later words change nothing.
+        if (
+            getattr(self, "heard_value", None) is not None
+            and child is not None
+            and (child.commit.is_set() or getattr(child, "taken_ending", False))
+        ):
+            # A value already handed to a skill's page (turn.listening): later words change nothing.
             self.mark("confirmed")
             child.confirmed.set()
+            if not child.commit.is_set():
+                # Not committed early (a device without ready_response): committed here.
+                self._hand_over(child)
+                child.commit.set()
         elif same and child.early and (not alternatives or self.same_command(child, alternatives)):
             # The early answer stands: the request may now settle. (It may
             # already have finished; nothing is planned a second time.)

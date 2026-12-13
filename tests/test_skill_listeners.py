@@ -8,6 +8,8 @@ that fails leaving the request to the usual path.
 
 from pathlib import Path
 import sys
+import threading
+import time
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -180,6 +182,82 @@ class StreamingTests(unittest.TestCase):
         self.addCleanup(assistant.close)
         turn.result(partial("Blue.", model="qwen", endpoint_revision=1))
         self.assertEqual(session.heard[0][1], {"colour": "blue", "who": None})
+
+
+class Ending(Session):
+    """A device that commits a capture when asked, and records what happens to it."""
+
+    ready_response = True
+
+    def __init__(self):
+        super().__init__(True)
+        self.committed = threading.Event()
+        self.events = []
+
+    def commit_input(self, owner, cancelled=None):
+        self.committed.set()
+
+    def event(self, name, *args, **kwargs):
+        self.events.append(name)
+        return True
+
+
+class EndingTests(unittest.TestCase):
+    """A request whose value was taken ends at its end of speech, not when a plan finally runs."""
+
+    def turn(self):
+        assistant = Assistant(planner=Planner({}))
+        assistant.custom_skills = Store(numbers)
+        session = Ending()
+        turn = SpeculativeTurn(assistant, session, "t1")
+        self.addCleanup(assistant.close)
+        return assistant, session, turn
+
+    def test_the_main_recogniser_stalled_the_second_heard_it(self):
+        # 13 Dec, 17 - 1: the second recogniser heard "Sixteen" at +2.0 s while the main one
+        # was stuck for 13 s; ends of speech were proposed at +2.1, +4.6 and +7.0 s.
+        assistant, session, turn = self.turn()
+        turn.endpoint()
+        turn.resume()
+        turn.result(partial("Sixteen", samples=32000))
+        self.assertEqual([h[1] for h in session.heard], [16])
+        self.assertFalse(session.committed.is_set(), "still speaking: nothing ends yet")
+        proposed = time.perf_counter()
+        turn.endpoint()
+        self.assertTrue(session.committed.wait(2), "the capture is closed at that end of speech")
+        took = time.perf_counter() - proposed
+        self.assertLess(took, 0.5)
+        self.assertTrue(turn.active.taken_ending)
+        self.assertEqual(assistant.planner.asked, [])
+        # The main recogniser's words, much later, change nothing.
+        turn.result(
+            partial("Sixteen. Sixteen.", model="qwen", samples=140480, endpoint_revision=turn.revision)
+        )
+        turn.end_audio()
+        turn.result(dict(partial("Sixteen. Sixteen.", model="qwen", samples=140480), final=True))
+        self.assertTrue(turn.finished.wait(2))
+        self.assertEqual(len(session.heard), 1)
+        self.assertEqual(assistant.planner.asked, [])
+
+    def test_taken_at_an_end_of_speech_it_ends_at_once(self):
+        assistant, session, turn = self.turn()
+        turn.endpoint()
+        turn.result(partial("Fifteen.", model="qwen", samples=22080, endpoint_revision=turn.revision))
+        self.assertTrue(session.committed.wait(2))
+        self.assertEqual([h[1] for h in session.heard], [15])
+
+    def test_taken_then_the_device_ends_the_audio(self):
+        assistant, session, turn = self.turn()
+        turn.result(partial("Sixteen"))
+        turn.end_audio()
+        self.assertTrue(session.committed.wait(2))
+
+    def test_nothing_taken_waits_for_the_words_as_before(self):
+        assistant, session, turn = self.turn()
+        turn.result(partial("Start a new game"))
+        turn.endpoint()
+        self.assertFalse(session.committed.wait(0.3))
+        self.assertIsNone(turn.active)
 
 
 def planning_turn():
