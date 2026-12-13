@@ -44,6 +44,8 @@ from .routing import BUILDER, GALLERY, PICTURE, said, slug, words
 
 
 SKILL_FILE = Path(__file__).with_name("SKILL.md")
+# A hand-written skill's own listener (skills.listeners), put there by `install --listener` only.
+LISTENERS = "listeners"
 DATA_LIMIT = 4000
 # What the screen itself keeps (Assistant.setState: a drawing's strokes, a game's board).
 # It never reaches the planner, so it can be larger than the data; with the largest
@@ -329,6 +331,31 @@ class SkillStore:
             self._sync()
             skill = self._open_skill()
             return tuple((skill or {}).get("hears") or ())
+
+    def listener(self):
+        """The open saved skill's listener (skills.listeners) as (name, hear, data), or None:
+        its own file under listeners/ (put there by `install --listener` only), else the
+        built-in one its `hears` asks for."""
+        with self.lock:
+            self._sync()
+            skill = self._open_skill()
+            if not skill:
+                return None
+            hear = None
+            if self.folder is not None:
+                path = self.folder / LISTENERS / (slug(skill["name"]) + ".py")
+                if path.exists():
+                    stamp = (str(path), path.stat().st_mtime_ns)
+                    if getattr(self, "_listener_loaded", (None, None))[0] != stamp:
+                        from .listeners import load
+
+                        self._listener_loaded = (stamp, load(path))
+                    hear = self._listener_loaded[1]
+            if hear is None:
+                from .listeners import BUILT_IN
+
+                hear = next((BUILT_IN[h] for h in skill.get("hears") or () if h in BUILT_IN), None)
+            return (skill["name"], hear, copy.deepcopy(skill.get("data") or {})) if hear else None
 
     def note_turn(self, continuing, building=False):
         """After a committed lane turn: keep the conversation in the lane, or let it go.

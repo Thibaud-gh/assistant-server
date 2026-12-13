@@ -2,11 +2,11 @@
 
 A saved skill may carry two fields the voice builder never writes:
 
-- `hears`: ["numbers"]. While the skill is open on a device that takes heard numbers
-  (its session has `skill_hearing` and `skill_heard`), the first number in what is said
-  goes to the skill's page at once, by code alone (`first_number`): no planner, nothing
-  said, and the device listens on (turn.planning, `Planning.heard`). A hearing with no
-  number in it takes the ordinary path, so "new game" or "close it" still reach the
+- `hears`: ["numbers"]. The skill gets the built-in numbers listener (skills.listeners):
+  while it is open on a device that takes heard values, a short spoken answer's number
+  goes to the skill's page at once, often before the person has finished, by code alone
+  (`first_number`): no planner, nothing said, and the device listens on. A request it
+  does not take goes the ordinary way, so "new game" or "close it" still reach the
   planner. A game that asks for sums is the example: three seconds of planning per
   answer is too slow for a ball that falls in nine.
 - `lines`: {name: words}. Short lines the page plays by name (`Assistant.say(name)`),

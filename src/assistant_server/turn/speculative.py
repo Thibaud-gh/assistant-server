@@ -310,6 +310,7 @@ class SpeculativeTurn(AssistantTurn):
         """A transcript of this capture; True when it ended the turn. Called with the lock held."""
         if self.cancelled.is_set():
             return
+        self.listen(data)
         data = self._heard(data)
         if data["final"]:
             return self._final(data)
@@ -457,7 +458,7 @@ class SpeculativeTurn(AssistantTurn):
             and not child.cancelled.is_set()
             and transcript_key(text) == transcript_key(self.candidate_text)
         )
-        if getattr(self, "heard_number", None) is not None and child is not None and child.commit.is_set():
+        if getattr(self, "heard_value", None) is not None and child is not None and child.commit.is_set():
             # A number already handed to a skill's page (Planning.heard): later words change nothing.
             self.mark("confirmed")
             child.confirmed.set()

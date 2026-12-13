@@ -1,6 +1,7 @@
 """A skill written by hand, put among the saved skills.
 
     python -m assistant_server.skills install FILE [--data FOLDER] [--profile NAME] [--keep KEY ...]
+                                              [--listener LISTENER.py]
 
 FILE is one skill in the store's own format (name, description, triggers, instructions,
 html, data, and optionally interactive, actions, hears and lines: skills.hearing). It is
@@ -8,6 +9,11 @@ checked as the store checks what the builder makes, then written to the profile'
 skills under its name's file. A skill already saved under that name is kept first under
 `<profile>/install-backup/`; --keep KEY carries that skill's data[KEY] over (a best score).
 Install it while the skill is closed: an open skill's next tap would write its old copy back.
+
+--listener: the skill's own listener (skills.listeners), a Python file with a function
+hear(hearing). It is trusted code run in the assistant's process: only its owner puts it
+in place, with this command (the voice builder and the planner never write one). It is
+copied to `<profile>/listeners/<skill>.py`; a listener there before is kept in the backup.
 """
 
 import argparse
@@ -20,7 +26,7 @@ from ..config import Config, current
 from .hearing import check as check_hearing
 from .pages import check_html
 from .routing import slug, words
-from .store import parse_data
+from .store import LISTENERS, parse_data
 
 BACKUP = "install-backup"
 
@@ -45,9 +51,14 @@ def checked(skill):
     return check_hearing(skill)
 
 
-def install(skill, folder, keep=(), clock=time.time):
-    """Write `skill` into `folder` (a profile's custom-skills folder). Returns the path."""
+def install(skill, folder, keep=(), clock=time.time, listener=None):
+    """Write `skill` into `folder` (a profile's custom-skills folder), and its own listener
+    file when given (`listener`, a path). Returns the skill's path."""
     skill = checked(skill)
+    if listener is not None:
+        from .listeners import load
+
+        load(listener)
     path = Path(folder) / "skills" / (slug(skill["name"]) + ".json")
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.exists():
@@ -64,6 +75,17 @@ def install(skill, folder, keep=(), clock=time.time):
     temporary.write_text(json.dumps(skill, ensure_ascii=False) + "\n")
     temporary.chmod(0o600)
     temporary.replace(path)
+    if listener is not None:
+        target = Path(folder) / LISTENERS / (path.stem + ".py")
+        target.parent.mkdir(exist_ok=True, mode=0o700)
+        if target.exists():
+            backup = Path(folder) / BACKUP
+            backup.mkdir(exist_ok=True, mode=0o700)
+            (backup / ("%s-%d.py" % (path.stem, int(clock())))).write_text(target.read_text())
+        temporary = target.with_suffix(".new")
+        temporary.write_text(Path(listener).read_text())
+        temporary.chmod(0o600)
+        temporary.replace(target)
     return path
 
 
@@ -79,8 +101,14 @@ def main(argv=None):
     )
     parser.add_argument("--profile", default="default")
     parser.add_argument("--keep", action="append", default=[], help="a data key to carry over")
+    parser.add_argument("--listener", type=Path, help="the skill's own listener file (trusted code)")
     args = parser.parse_args(argv)
     config = Config(args.data.resolve()) if args.data else current()
-    path = install(json.loads(args.file.read_text()), config.custom_skills / args.profile, args.keep)
+    path = install(
+        json.loads(args.file.read_text()),
+        config.custom_skills / args.profile,
+        args.keep,
+        listener=args.listener,
+    )
     print("Installed %s" % path)
     return 0

@@ -260,6 +260,14 @@ What the assistant returns to the device:
 | pages to show | `screen(page)` | a dict: `status` (`open`, `building` or `closed`), `name`, `page` (a whole HTML document that loads nothing from outside), `data` |
 | actions to carry out | `perform(action, arguments)` | one of its declared `actions=`, arguments already checked against its JSON schema; returns a status or `{"status", "state"}` |
 | events (optional) | `on_event(event)` | `{"event": "state", "state": "listening"}` (or `thinking`, `speaking`, `idle`), transcripts, the plan, the reply |
+| what a skill's listener took (optional) | `heard(name, value, words)` | for the open page, at once, often while the person is still speaking; the request then ends in silence |
+
+A skill written by hand can bring its own listener: a Python function that sees each hearing
+of a request as it comes and either lets it go on as usual or takes a value for its page (a
+game's spoken answer, say; `skills/listeners.py`). It is trusted code run in the assistant's
+process, so only its owner installs it, from the command line
+(`python -m assistant_server.skills install SKILL.json --listener LISTENER.py`); the voice
+builder and the planner never write one. `"hears": ["numbers"]` gives a skill the built-in one.
 
 Every option is in [`docs/devices.md`](docs/devices.md). A device whose own wire must
 follow the engine frame by frame can implement the lower-level adapter instead (same page).

@@ -163,14 +163,19 @@ class HeardSession:
     def __init__(self, hearing=True):
         self.skill_hearing = hearing
         self.heard = []
+        self.heard_ms = []
 
-    def skill_heard(self, name, number, words, owner=None):
+    def skill_heard(self, name, number, words, owner=None, ms=None):
         self.heard.append((name, number, words, owner))
+        self.heard_ms.append(ms)
 
 
 def turn_for(hears=("numbers",), hearing=True):
+    from assistant_server.skills.listeners import BUILT_IN
+
     turn = planning_stand_ins.Turn()
-    turn.assistant.custom_skills = SimpleNamespace(hears=lambda: tuple(hears))
+    hear = next((BUILT_IN[h] for h in hears), None)
+    turn.assistant.custom_skills = SimpleNamespace(listener=lambda: ("Sum Drop", hear, {}) if hear else None)
     turn.session = HeardSession(hearing)
     return turn
 

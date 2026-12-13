@@ -12,6 +12,7 @@ from ..progress_speech import ProgressSpeech
 from ..skills.routing import is_action as custom_action
 from .record import TurnRecord
 from .commit import Commit
+from .listening import SkillListening
 from .planning import Planning
 from .reply import Reply
 from .text import transcript_key
@@ -58,6 +59,8 @@ class AssistantTurn:
         self.stopping = False
         self.audio_end = None
         self.lock = threading.RLock()
+        # The open hand-written skill's listener, offered each hearing (a request's own turn only).
+        self.listening = SkillListening(self) if root is None else None
         self.thread = None
         self.finals = {}
         # Other plausible hearings when ASR was unsure; the planner decides.
@@ -125,9 +128,21 @@ class AssistantTurn:
             revision=data.get("endpoint_revision"),
         )
 
+    def listen(self, data):
+        """Offer a recogniser's hearing to the open skill's listener (SkillListening)."""
+        if self.listening is not None and not data["error"]:
+            self.listening.hear(
+                data["text"],
+                data["model"],
+                data["final"],
+                bool(data.get("endpoint_revision")) and data["model"] == self.assistant.primary_asr,
+                data.get("audio_samples"),
+            )
+
     def result(self, data):
         if self.cancelled.is_set():
             return
+        self.listen(data)
         self.transcript(data)
         if not data["final"]:
             return
