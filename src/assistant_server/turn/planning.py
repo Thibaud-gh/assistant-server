@@ -7,7 +7,7 @@ the capture began); the request is routed (`Router`); the plan is made by the fi
 - a lone "stop" in the builder or a lone "no" taking a request back (silence), or the
   assistant's own reply heard back;
 - a rule's actions with its short confirmation;
-- a number said to an open skill that hears numbers (`heard`): to its page, silently;
+- what the open hand-written skill's listener took (`heard`): to its page, silently;
 - the planner (Assistant.ask), or one of its fixed tools (clock, weather, thanks,
   repeat), with an effort chosen for it and the second recogniser's hearing when it
   differs;
@@ -25,9 +25,9 @@ from dataclasses import dataclass
 import time
 
 from ..planner.contract import Cancelled, capture_state
-from ..skills.hearing import first_number
 from ..skills.routing import close_request, is_action as custom_action
 from .commit import Commit
+from .listening import SkillListening
 from .router import Router
 from .text import second_view
 
@@ -60,6 +60,8 @@ class Planning:
         """The plan for `text`, checked and ready (raises Cancelled when the turn is cut)."""
         turn = self.turn
         turn.mark("plan.start", text=text[:200])
+        if getattr(turn, "taken_ending", False):
+            return self.taken(text)
         state = turn.read_context()
         turn.mark("context.ready", prefetched=bool(turn.metrics.get("context_prefetched")))
         self.notes(state)
@@ -175,37 +177,40 @@ class Planning:
         return self.ask(text, state, lane, custom)
 
     def heard(self, text, state):
-        """A number said to an open skill that hears numbers (skills.hearing): the first one
-        heard in the turn goes to the skill's page now, from the first hearing that holds
-        one, before the request is confirmed or settled; the turn then ends in silence and
-        the device listens on. Every later attempt of the same turn (more words, a
-        different final transcript) is silent too: the page has its answer. None when the
-        request is anything else, which is then planned as usual."""
+        """What the open hand-written skill's listener took (turn.listening, skills.listeners):
+        the first value taken in the request, from a streaming hearing or from these words,
+        has gone to the skill's page; the turn ends in silence and the device listens on.
+        Every later attempt of the same request is silent too: the page has its answer.
+        None when the listener took nothing, and the request is planned as usual."""
         turn = self.turn
-        view = state.get("custom_skill") or {}
-        if view.get("status") != "open":
-            return None
-        session, root = turn.session, turn.root or turn
-        if not getattr(session, "skill_hearing", False):
-            return None
-        if "numbers" not in turn.assistant.custom_skills.hears():
-            return None
-        number = None
-        with root.lock:
-            if getattr(root, "heard_number", None) is None:
-                number = first_number(text)
-                if number is None:
-                    return None
-                root.heard_number = number
-        if number is not None:
-            session.skill_heard(view.get("open"), number, text, turn.owner)
-            turn.mark("skill.heard", number=number)
+        whole = turn.root or turn
+        listening = getattr(whole, "listening", None)
+        if listening is None:
+            listening = whole.listening = SkillListening(whole)
+        if listening.taken() is None:
+            if (state.get("custom_skill") or {}).get("status") != "open":
+                return None
+            if (
+                listening.hear(text, getattr(turn.assistant, "primary_asr", None), True, True, ends=False)
+                is None
+            ):
+                return None
         turn.route = "fast"
         # No settling (Reply.speak): what is said next is the next answer, never more of this one.
         turn.heard_only = True
         turn.rule_check = ([], state)
         turn.metrics["planner"] = "skill.heard"
         return {"speech": "", "actions": []}
+
+    def taken(self, text):
+        """The silent ending of a request whose value the skill's listener took
+        (SpeculativeTurn.value_taken): no state read, no rule, no planner; nothing is said."""
+        turn = self.turn
+        turn.route = "fast"
+        turn.heard_only = True
+        turn.rule_check = ([], {})
+        turn.metrics["planner"] = "skill.heard"
+        return self.ready({"speech": "", "actions": []}, text, {}, False)
 
     def rule_plan(self, actions, state, text):
         """A rule's actions and its short confirmation of `text`."""

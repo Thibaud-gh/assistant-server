@@ -34,6 +34,22 @@ NAME_BOOST_ACTIVE = 6.0
 LOOP_REPEATS = 4
 
 
+# The most Qwen may write for a hearing: a floor plus so many tokens a second of audio.
+# On near-silence it can loop to its old 1024-token limit, 12 to 13 s of GPU time during
+# which no other hearing of the request comes (16 such passes in the household's
+# recordings, on 1 to 53 s of audio). Measured on 10,963 other hearings: at most 25 tokens a
+# second on short audio, about 3 to 6 for ordinary speech; the bound left at least 43 tokens
+# to spare on every one of them, and cuts a loop on 2 s of audio after about 1.2 s.
+TOKENS_FLOOR = 64
+TOKENS_PER_SECOND = 16
+TOKENS_MOST = 1024
+
+
+def token_limit(samples):
+    """How many tokens Qwen may write for `samples` of 16 kHz audio."""
+    return min(TOKENS_MOST, TOKENS_FLOOR + int(TOKENS_PER_SECOND * samples / RATE))
+
+
 def collapse_loops(text, repeats=LOOP_REPEATS):
     """The text with any run of one to four words repeated `repeats` or more times in a
     row kept once (case and punctuation ignored when comparing)."""
@@ -291,7 +307,7 @@ class LocalASR:
             if self.name == "qwen":
                 output = self.model.generate(
                     **inputs,
-                    max_new_tokens=1024,
+                    max_new_tokens=token_limit(len(audio)),
                     do_sample=False,
                     **self.name_boost(inputs["input_ids"].shape[1]),
                 )
@@ -499,7 +515,9 @@ class LocalASR:
                         return cancel.is_set()
 
                 kwargs["stopping_criteria"] = StoppingCriteriaList([Cancelled()])
-            output = self.model.generate(**inputs, max_new_tokens=1024, do_sample=False, **kwargs)
+            output = self.model.generate(
+                **inputs, max_new_tokens=token_limit(len(audio)), do_sample=False, **kwargs
+            )
             generated = output[0, inputs.input_ids.shape[1] :].tolist()
             decode = lambda tokens: self.processor.tokenizer.decode(
                 tokens, skip_special_tokens=True, clean_up_tokenization_spaces=False

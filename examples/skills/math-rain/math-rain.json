@@ -1,0 +1,60 @@
+{
+ "name": "Math Rain",
+ "description": "A speaking maths game: a snowball with a sum falls, say the answer before it lands.",
+ "triggers": [
+  "math rain",
+  "math game",
+  "maths game",
+  "play math rain"
+ ],
+ "instructions": "A maths game. The screen runs it by itself: it drops sums, hears the spoken answers, judges and scores them and says right or wrong. Never answer, judge or read out a sum yourself, and never change the score. data={score,lives,best,over,n}: the last game's score, lives left, the best score, whether the game is over, and the game number. To play (the game opened to play, 'new game', 'again', 'play again', a yes after game over) use the new_game action and say one short cheerful line. When asked, say the score or the best from data. Anything else said during the game: answer briefly as usual.",
+ "html": "<style>\n#w{position:fixed;left:0;top:0;right:0;bottom:0;overflow:hidden;background:linear-gradient(#0d2236,#1d4060);color:#fff;font:bold 28px sans-serif}\n#h{position:absolute;top:10px;left:18px;right:18px;display:flex;justify-content:space-between;z-index:2}\n#l{color:#ff7a8a;letter-spacing:4px}\n#b{position:absolute;left:50%;top:-170px;width:170px;height:170px;margin-left:-85px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#d8ecff);color:#123;font-size:46px;line-height:170px;text-align:center;box-shadow:0 0 24px #9cf8}\n#b.off{display:none}\n#b.wait{animation:p .8s ease-in-out infinite alternate}\n#b.right{background:#7be08a}\n#b.wrong{background:#ff8d8d}\n@keyframes f{from{top:-170px}to{top:calc(100% - 215px)}}\n@keyframes p{from{box-shadow:0 0 10px #9cf8}to{box-shadow:0 0 44px #fff}}\n#g{position:absolute;left:0;right:0;bottom:0;height:44px;background:#e8f4ff}\n#e{position:absolute;bottom:52px;right:22px;font-size:22px;color:#9fe;visibility:hidden}\n#e.on{visibility:visible}\n#m{position:absolute;left:0;right:0;top:42%;text-align:center;font-size:40px}\n#o{display:none;position:absolute;left:0;top:0;right:0;bottom:0;background:#000b;text-align:center;padding-top:80px;z-index:3}\n#o button{font:bold 34px sans-serif;padding:18px 44px;margin-top:24px;border-radius:20px;border:0;background:#4af;color:#fff}\n#o p{font-size:22px;color:#cde}\n</style>\n<div id=w><div id=h><span id=s>Score 0</span><span id=l></span><span id=r>Best 0</span></div>\n<div id=b class=off></div><div id=m></div><div id=e>listening</div><div id=g></div>\n<div id=o><div id=t></div><button id=nb>Play again</button><p>or say &ldquo;new game&rdquo;</p></div></div>\n<script>\n/* The game, apart from the screen: sums, the fall, judging, lives. io gives it a clock\n   (after/cancel), chance, the device (say, listen) and the screen (draw, over). */\nvar MR=(function(){\nvar FALL_MS=9000,WAIT_MS=8000,SILENT_MS=1500,START_MS=2000;\nvar CHEERS=['well_done','great','correct','brilliant','spot_on'];\nfunction pairs(op){var p=[],a,b;for(a=1;a<=19;a++)for(b=1;b<=19;b++){\nif(op=='+'?a+b<=20:(b<=a&&!(a>10&&b>10)))p.push([a,b])}return p}\nvar PLUS=pairs('+'),MINUS=pairs('-');\nfunction sum(r){var op=r()<0.5?'+':'-',list=op=='+'?PLUS:MINUS,p=list[Math.floor(r()*list.length)];\nreturn {a:p[0],b:p[1],op:op,answer:op=='+'?p[0]+p[1]:p[0]-p[1]}}\nfunction pick(list,r){return list[Math.min(list.length-1,Math.floor(r()*list.length))]}\nfunction Game(io){\nvar g={phase:'idle',score:0,lives:3,best:0,sum:null,pending:null,hearing:false,cheer:null,result:null},timer=null;\nfunction clear(){if(timer!==null){io.cancel(timer);timer=null}}\nfunction later(ms,f){clear();timer=io.after(ms,function(){timer=null;f()})}\nfunction show(){io.draw(g)}\nfunction ball(){g.sum=sum(io.random);g.result=null;g.phase='falling';io.listen(true);show();later(FALL_MS,land)}\nfunction land(){if(g.phase!='falling')return;\nif(g.hearing){g.phase='landed';show();later(WAIT_MS,wrong)}else wrong()}\nfunction speak(name){g.pending=name;g.phase='speaking';show();\nif(!io.say(name))later(SILENT_MS,function(){g.said(name)})}\nfunction wrong(){clear();g.lives-=1;g.result='wrong';speak('no_'+g.sum.answer)}\nfunction right(){clear();g.score+=1;if(g.score>g.best)g.best=g.score;g.result='right';\nvar c=pick(CHEERS.filter(function(x){return x!=g.cheer}),io.random);g.cheer=c;speak(c)}\ng.start=function(best){clear();g.score=0;g.lives=3;g.best=best||0;g.phase='ready';g.sum=null;g.result=null;\nio.listen(true);show();later(START_MS,ball)};\ng.heard=function(n){if(g.phase!='falling'&&g.phase!='landed')return false;\nif(n===g.sum.answer)right();else wrong();return true};\ng.hearingChanged=function(on){g.hearing=!!on;if(!g.hearing&&g.phase=='landed')wrong();else show()};\ng.said=function(name){if(g.phase!='speaking'||name!==g.pending)return;g.pending=null;clear();\nif(g.lives<=0){g.phase='over';io.listen(false);show();io.over(g)}else ball()};\ng.stop=function(){clear();if(g.phase!='idle'&&g.phase!='over')io.listen(false);g.phase='idle';show()};\nreturn g}\nreturn {pairs:pairs,sum:sum,Game:Game,FALL_MS:FALL_MS,WAIT_MS:WAIT_MS,SILENT_MS:SILENT_MS,START_MS:START_MS,CHEERS:CHEERS}\n})();\n</script>\n<script>\n(function(){\nvar D=null,shown=null,drawn=null,$=function(i){return document.getElementById(i)};\nfunction note(t){try{console.log('MathRain '+t+' | '+game.phase+(game.sum?' '+game.sum.a+game.sum.op+game.sum.b:'')+' lives '+game.lives)}catch(e){}}\nvar game=MR.Game({random:Math.random,after:function(ms,f){return setTimeout(f,ms)},cancel:function(t){clearTimeout(t)},\nsay:function(n){var r=Assistant.say?Assistant.say(n):false;note('say '+n+' '+r);return r},listen:function(on){if(Assistant.listen)Assistant.listen(on)},\ndraw:draw,over:over});\ngame.hearing=!!Assistant.hearing;\nAssistant.onHeard=function(n){note('heard '+n);game.heard(n)};\nAssistant.onHearing=function(on){note('hearing '+on);game.hearingChanged(on)};\nAssistant.onSaid=function(n){note('said '+n);game.said(n)};\nfunction copy(d){return JSON.parse(JSON.stringify(d||{}))}\nfunction draw(g){var b=$('b');\n$('s').textContent='Score '+g.score;$('r').textContent='Best '+g.best;\n$('l').textContent=g.phase=='idle'||g.phase=='over'?'':new Array(Math.max(0,g.lives)+1).join('♥');\n$('e').className=g.hearing&&g.phase!='speaking'?'on':'';\n$('m').textContent=g.phase=='ready'?'Get ready!':'';\nif(!g.sum||g.phase=='ready'||g.phase=='idle'||g.phase=='over'){b.className='off';drawn=null;return}\nif(g.sum!==drawn){drawn=g.sum;b.textContent=g.sum.a+' '+(g.sum.op=='-'?'−':'+')+' '+g.sum.b;\nb.className='';b.style.animation='none';void b.offsetWidth;b.style.animation='f '+MR.FALL_MS+'ms linear forwards'}\nif(g.phase=='landed')b.className='wait';\nif(g.phase=='speaking'){b.className=g.result;b.textContent=g.sum.a+' '+(g.sum.op=='-'?'−':'+')+' '+g.sum.b+' = '+g.sum.answer}}\nfunction over(g){var d=copy(D);d.score=g.score;d.best=Math.max(d.best||0,g.best);d.lives=0;d.over=true;Assistant.setData(d)}\n$('nb').onclick=function(){var d=copy(D);d.n=(d.n||0)+1;d.score=0;d.lives=3;d.over=false;Assistant.setData(d)};\nwindow.render=function(d){D=d;var o=$('o');\nif(d.over){game.stop();o.style.display='block';shown=d.n;$('s').textContent='Score '+(d.score||0);$('r').textContent='Best '+(d.best||0);\n$('t').textContent='Game over! Score '+(d.score||0)+' · best '+(d.best||0);return}\no.style.display='none';\nif(d.n!==shown){shown=d.n;game.start(d.best||0);note('new game')}};\n})();\n</script>\n",
+ "interactive": true,
+ "data": {
+  "score": 0,
+  "lives": 3,
+  "best": 0,
+  "over": true,
+  "n": 0
+ },
+ "actions": [
+  {
+   "name": "new_game",
+   "description": "Start a new game: three lives, score zero, the best score kept",
+   "arguments": [],
+   "example": {},
+   "code": "def run(data, args):\n    data['score'] = 0\n    data['lives'] = 3\n    data['over'] = False\n    data['n'] = int(data.get('n') or 0) + 1\n    return data"
+  }
+ ],
+ "hears": [
+  "numbers"
+ ],
+ "lines": {
+  "well_done": "Well done!",
+  "great": "Great!",
+  "correct": "Correct!",
+  "brilliant": "Brilliant!",
+  "spot_on": "Spot on!",
+  "no_0": "No, it's zero.",
+  "no_1": "No, it's one.",
+  "no_2": "No, it's two.",
+  "no_3": "No, it's three.",
+  "no_4": "No, it's four.",
+  "no_5": "No, it's five.",
+  "no_6": "No, it's six.",
+  "no_7": "No, it's seven.",
+  "no_8": "No, it's eight.",
+  "no_9": "No, it's nine.",
+  "no_10": "No, it's ten.",
+  "no_11": "No, it's eleven.",
+  "no_12": "No, it's twelve.",
+  "no_13": "No, it's thirteen.",
+  "no_14": "No, it's fourteen.",
+  "no_15": "No, it's fifteen.",
+  "no_16": "No, it's sixteen.",
+  "no_17": "No, it's seventeen.",
+  "no_18": "No, it's eighteen.",
+  "no_19": "No, it's nineteen.",
+  "no_20": "No, it's twenty."
+ }
+}

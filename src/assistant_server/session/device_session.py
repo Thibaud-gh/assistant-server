@@ -49,7 +49,7 @@ class DeviceSession:
     | `device_score_weight=` | 0.0 | weight of the device's end-of-speech score (`session.device_score`) |
     | `screen=` | None | a callable that shows the assistant's pages; taps come back with `session.tap` |
     | `page_libraries=` | None | scripts the device serves to those pages (three.js, say): pages may load them |
-    | `heard=` | None | a callable given the number said to an open skill that hears numbers |
+    | `heard=` | None | a callable given what an open hand-written skill's listener took |
     | `actions=` / `perform=` | None | the device's own actions (JSON schemas) and what carries one out |
     | `state=` | None | a callable giving the device's state (a dict) to the rules and the planner |
     | `on_event=` | None | a callable given observation events (state, transcripts, plan, reply) |
@@ -134,9 +134,10 @@ class DeviceSession:
         <script src="URL"></script> (nothing else external), and the planner reads its
         note on a skill turn. Without it a page loads no external script.
 
-        `heard(name, number, words)`: while a saved skill that hears numbers is open
-        (skills.hearing), the first number said in a request is given here at once, for
-        the page `screen` shows, and the request ends in silence with the device
+        `heard(name, value, words)`: while a saved skill with a listener is open
+        (skills.listeners: one that hears numbers, or its own), the first value its listener
+        takes from a request, often while the person is still speaking, is given here at
+        once for the page `screen` shows, and the request ends in silence with the device
         listening on. Without it such a skill's requests go to the planner like any other.
 
         `actions`: what the device can do besides speaking, as JSON action declarations
@@ -235,9 +236,9 @@ class DeviceSession:
             # The turn adds the libraries' notes to a skill turn on a session marked so.
             self.engine.page_libraries = True
         if heard is not None:
-            # Planning.heard hands numbers only to a session marked so.
+            # A skill's listener (turn.listening) hands values only to a session marked so.
             self.engine.skill_hearing = True
-            self.engine.skill_heard = lambda name, number, words, owner=None: self._queue(
+            self.engine.skill_heard = lambda name, number, words, owner=None, ms=None: self._queue(
                 self._call, heard, name, number, words
             )
         observe = getattr(assistant, "observe", None)

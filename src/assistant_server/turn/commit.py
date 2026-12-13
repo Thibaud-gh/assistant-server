@@ -108,6 +108,10 @@ class Commit:
     def ignored(self):
         """Whether the capture is not a request: reported, and the turn ends in silence."""
         turn = self.turn
+        if getattr(turn, "taken_ending", False):
+            # The skill's page already has the value: nothing more to decide about the words.
+            self.echo = None
+            return False
         if self.cross_talk():
             # Said without the wake word, and two people talking to each other:
             # not a request. Nothing is done or said and listening ends (such talk
