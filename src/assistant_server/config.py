@@ -109,6 +109,11 @@ class Config:
         return self.data / self.layout.turn_models
 
     @property
+    def speaker_model(self):
+        """A replacement for the pinned speaker model, or None: speaker_model()."""
+        return speaker_model()
+
+    @property
     def streaming_turn(self):
         """The optional streaming end-of-turn model (endpoint.streaming_turn)."""
         return self.data / self.layout.streaming_turn
@@ -171,6 +176,15 @@ class Config:
 def data_dir():
     """The data folder: ASSISTANT_SERVER_DATA, else build/ in the working directory."""
     return Path(os.environ.get("ASSISTANT_SERVER_DATA") or Path.cwd() / "build")
+
+
+def speaker_model():
+    """ASSISTANT_SERVER_SPEAKER_MODEL: an ONNX file that replaces the pinned speaker model, with
+    the same input and output (`feats`, `embs`), such as the same model tuned on your own
+    voices; None when it is unset or empty (the pinned model). Profiles made with one model
+    are never compared with another's (voice_profile.model_tag)."""
+    value = os.environ.get("ASSISTANT_SERVER_SPEAKER_MODEL")
+    return Path(value) if value else None
 
 
 def current():

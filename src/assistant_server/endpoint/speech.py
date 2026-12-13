@@ -770,6 +770,8 @@ class SpeechEndpoint:
     UNHEARD_WORDS = 2
 
     def _evaluate(self):
+        from .. import voice_profile
+
         if not self.waiting or self.count - self.last_check < 2560:
             return
         words = self.new_words() if not self.monitoring else None
@@ -850,7 +852,7 @@ class SpeechEndpoint:
             and self.monitoring
             and elapsed is not None
             and self.assistant_score is not None
-            and self.assistant_score >= ASSISTANT_VOICE
+            and self.assistant_score >= voice_profile.bar("assistant_voice", ASSISTANT_VOICE)
         ):
             accepted, reason = False, "assistant_voice"
         elif (
@@ -858,7 +860,7 @@ class SpeechEndpoint:
             and elapsed is not None
             and self.talking()
             and self.assistant_heard_score is not None
-            and self.assistant_heard_score >= ASSISTANT_HEARD
+            and self.assistant_heard_score >= voice_profile.bar("assistant_heard", ASSISTANT_HEARD)
         ):
             accepted, reason = False, "assistant_voice_heard"
         changed = reason != self.last_reason

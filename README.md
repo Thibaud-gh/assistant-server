@@ -142,6 +142,16 @@ The computer example's wake word and echo canceller are the one optional install
      someone else talking in the background is less likely to be taken for you. Without
      enrolment the check compares the new speech with the voice of the request itself.
 
+   **Your own weights.** `ASSISTANT_SERVER_SPEAKER_MODEL=/path/to/model.onnx` replaces the
+   speaker model with your own file, for instance the same model tuned on your household's
+   voices; it must take the same input (`feats`) and give the same output (`embs`). Unset,
+   the pinned model is used. Profiles remember which model made them: with another model,
+   people keep their names but have no voice until they are enrolled again, so nobody is
+   named from another model's profile. The voice bars (how close a voice must be to be
+   named, or to carry on a request) were set for the pinned model; a JSON file beside yours
+   with the same name (`model.json`) may give your own, any of `voice_profile.BARS`, for
+   example `{"identify_floor": 0.47}`. Bars it leaves out keep the package's values.
+
 ## Quick start
 
 ### Example 1: this computer
