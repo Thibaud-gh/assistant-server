@@ -20,6 +20,7 @@ import json
 import re
 
 from .pages import (
+    COLOURS,
     PAGE,
     PICTURE_HTML_LIMIT,
     POSTER_LIMIT,
@@ -205,31 +206,34 @@ FRAME = (
 GALLERY_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; child-src about:; frame-src about:">
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1c26;color:#edf3f7;font-family:sans-serif;-webkit-user-select:none;user-select:none}
+<style>html,body{margin:0;height:100%;overflow:hidden;background:<!--background-->;color:<!--text-->;font-family:sans-serif;-webkit-user-select:none;user-select:none}
 #g{position:absolute;left:0;top:0;right:0;bottom:0;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-align-content:center;align-content:center;-webkit-justify-content:center;justify-content:center}
 .t{position:relative;width:30vw;margin:1.2vh 1.1vw}
-.m{position:relative;width:30vw;height:30vh;overflow:hidden;border-radius:12px;background:#0b141c;box-shadow:0 0 0 2px #2b4152}
+.m{position:relative;width:30vw;height:30vh;overflow:hidden;border-radius:12px;background:<!--tile-->;box-shadow:0 0 0 2px <!--rule-->}
 .m iframe{display:block;width:100vw;height:100vh;border:0;pointer-events:none;-webkit-transform:scale(.3);transform:scale(.3);-webkit-transform-origin:0 0;transform-origin:0 0}
 .m img,.m svg{display:block;width:100%;height:100%;object-fit:cover}
 .d{position:absolute;right:8px;top:8px;padding:2px 9px;border-radius:9px;background:rgba(8,16,24,.7);color:#ffc43d;font:bold 16px sans-serif}
 .n{height:9vh;line-height:9vh;font-size:26px;font-weight:bold;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .h{position:absolute;left:0;top:0;right:0;bottom:0}
-.t:active .m{box-shadow:0 0 0 4px #60e2c3}
+.t:active .m{box-shadow:0 0 0 4px <!--accent-->}
 .paged .t,.paged .m{width:26vw}.paged .m{height:26vh}
 .paged .m iframe{-webkit-transform:scale(.26);transform:scale(.26)}
-.a{position:absolute;top:50%;margin-top:-34px;width:68px;height:68px;border-radius:34px;box-sizing:border-box;background:#1c3040;border:2px solid rgba(255,255,255,.75)}
+.a{position:absolute;top:50%;margin-top:-34px;width:68px;height:68px;border-radius:34px;box-sizing:border-box;background:<!--button-->;border:2px solid rgba(255,255,255,.75)}
 .a i{position:absolute;top:22px;width:20px;height:20px;box-sizing:border-box;-webkit-transform:rotate(45deg);transform:rotate(45deg)}
 .l{left:4px}.l i{left:26px;border-left:5px solid #fff;border-bottom:5px solid #fff}
 .r{right:4px}.r i{left:18px;border-right:5px solid #fff;border-top:5px solid #fff}
-.p{position:absolute;left:0;right:0;bottom:1vh;text-align:center;font-size:18px;color:#9fb6c6}
-.e{margin:auto;font-size:28px;text-align:center;line-height:1.6;color:#9fb6c6}</style>
+.p{position:absolute;left:0;right:0;bottom:1vh;text-align:center;font-size:18px;color:<!--muted-->}
+.e{margin:auto;font-size:28px;text-align:center;line-height:1.6;color:<!--muted-->}</style>
 <script>function go(d){try{AssistantBridge.post(JSON.stringify(d))}catch(e){}}</script>
 </head><body><!--GALLERY--></body></html>"""
+# In the page's colours (pages.COLOURS).
+for _name, _value in COLOURS.items():
+    GALLERY_PAGE = GALLERY_PAGE.replace("<!--%s-->" % _name, _value)
 # The drawn tiles, when there is no still or no live miniature: a cube for a 3D picture,
 # hills under a sun for a 2D one too large for a live frame on a gallery page.
 DRAWN = (
     '<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice">'
-    '<rect width="160" height="100" fill="#13283a"/>%s</svg>'
+    '<rect width="160" height="100" fill="' + COLOURS["rule"] + '"/>%s</svg>'
 )
 CUBE = (
     '<polygon points="80,22 106,36 80,50 54,36" fill="#60e2c3"/>'

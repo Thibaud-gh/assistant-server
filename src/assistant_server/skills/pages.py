@@ -125,6 +125,21 @@ def check_html(html, limit=HTML_LIMIT):
 
 
 # ---- the page --------------------------------------------------------------------
+# The page's colours, in one place: light frosted glass with dark text. A screen stands
+# on `background` in `text` until it paints its own (most screens paint their own), and
+# the pictures' gallery is drawn in all of them. Written out as they are, not as CSS
+# variables: every character of a page counts against a device's packet. Contrast of the
+# text colours on `background` / `tile`: text 10.7 / 12.7, muted 7.3 / 8.7, accent 6.3 /
+# 7.6; white on `button` 7.6.
+COLOURS = {
+    "background": "#b8cee6",
+    "text": "#0d1b30",
+    "muted": "#223858",
+    "tile": "#d0dff0",
+    "rule": "#688ab6",
+    "button": "#345484",
+    "accent": "#004852",
+}
 # The "working on it" sign: a change to a picture takes 9 to 14 s of silence, and people
 # said the wake word again and again while waiting. While a request
 # about the draft or picture on screen is planned, the host sends the same screen again
@@ -153,7 +168,7 @@ SIGN = "".join(
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'<!--LIBRARIES-->; img-src data:">
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1c26;color:#edf3f7;font-family:sans-serif;-webkit-user-select:none;user-select:none}canvas{touch-action:none}
+<style>html,body{margin:0;height:100%;overflow:hidden;background:<!--BACKGROUND-->;color:<!--TEXT-->;font-family:sans-serif;-webkit-user-select:none;user-select:none}canvas{touch-action:none}
 @-webkit-keyframes assistant-working{0%,55%,100%{-webkit-transform:translateY(0);opacity:.65}28%{-webkit-transform:translateY(-14px);opacity:1}}
 @keyframes assistant-working{0%,55%,100%{transform:translateY(0);opacity:.65}28%{transform:translateY(-14px);opacity:1}}</style>
 <script>
@@ -173,7 +188,9 @@ window.__assistantHearing=function(on){Assistant.hearing=!!on;try{if(Assistant.o
 window.__assistantSaid=function(n,ok){try{if(Assistant.onSaid)Assistant.onSaid(n,!!ok)}catch(e){document.body.setAttribute('data-error',String(e))}};
 </script><!--HEAD--></head><body><!--SCREEN--></body></html>"""
 PAGE = (
-    PAGE.replace("<!--SIGN_STYLE-->", SIGN_STYLE)
+    PAGE.replace("<!--BACKGROUND-->", COLOURS["background"])
+    .replace("<!--TEXT-->", COLOURS["text"])
+    .replace("<!--SIGN_STYLE-->", SIGN_STYLE)
     .replace("<!--SIGN-->", SIGN)
     .replace("<!--WORKING-->", WORKING)
 )
@@ -256,7 +273,7 @@ var P=HTMLCanvasElement.prototype,get=P.getContext,raf=window.requestAnimationFr
 P.getContext=function(kind){var c=get.apply(this,arguments);if(c&&/webgl/i.test(String(kind))&&gl.indexOf(this)<0)gl.push(this);return c};
 function snap(){var w=innerWidth,h=innerHeight;if(!w||!h)return false;
 var W=<!--WIDTH-->,H=Math.min(150,Math.round(W*h/w)),c=document.createElement('canvas');c.width=W;c.height=H;var x=c.getContext('2d');
-var bg=getComputedStyle(document.body).backgroundColor;x.fillStyle=!bg||/^rgba\\(.*,\\s*0\\)$/.test(bg)?'#0f1c26':bg;x.fillRect(0,0,W,H);
+var bg=getComputedStyle(document.body).backgroundColor;x.fillStyle=!bg||/^rgba\\(.*,\\s*0\\)$/.test(bg)?'<!--BACKGROUND-->':bg;x.fillRect(0,0,W,H);
 for(var i=0;i<gl.length;i++){var r=gl[i].getBoundingClientRect();if(r.width>0&&r.height>0)x.drawImage(gl[i],r.left*W/w,r.top*H/h,r.width*W/w,r.height*H/h)}
 var d=x.getImageData(0,0,W,H).data,lo=255,hi=0;for(var k=0;k<d.length;k+=28){var v=(3*d[k]+6*d[k+1]+d[k+2])/10;if(v<lo)lo=v;if(v>hi)hi=v}
 if(hi-lo<12)return false;
@@ -272,4 +289,5 @@ SNAPSHOT = (
     .replace("<!--LIMIT-->", str(POSTER_LIMIT))
     .replace("<!--KEY-->", POSTER)
     .replace("<!--WAIT-->", str(POSTER_WAIT_MS))
+    .replace("<!--BACKGROUND-->", COLOURS["background"])
 )
