@@ -193,9 +193,9 @@ html (the screen):
   Aim for under 6000 characters (hard limit 16000, 24000 for a picture):
   compact CSS, no comments.
 - Landscape touch screen, about 890x430 CSS pixels, read from across a room:
-  light frosted-blue background (#b8cee6) with dark text (#0d1b30) unless
-  asked otherwise, text at least 24px, tap targets at
-  least 64px. Fill the space with 100vw and 100vh and avoid scrolling.
+  dark blue background (#213863) with light text unless asked otherwise, text
+  at least 24px, tap targets at least 64px. Fill the space with 100vw and
+  100vh and avoid scrolling.
 - Define window.render = function(data, state){...} that redraws everything
   from data and the screen state. It runs on load and after every update. Keep
   no other state.

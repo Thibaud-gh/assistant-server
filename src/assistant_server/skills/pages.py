@@ -125,20 +125,20 @@ def check_html(html, limit=HTML_LIMIT):
 
 
 # ---- the page --------------------------------------------------------------------
-# The page's colours, in one place: light frosted glass with dark text. A screen stands
-# on `background` in `text` until it paints its own (most screens paint their own), and
-# the pictures' gallery is drawn in all of them. Written out as they are, not as CSS
-# variables: every character of a page counts against a device's packet. Contrast of the
-# text colours on `background` / `tile`: text 10.7 / 12.7, muted 7.3 / 8.7, accent 6.3 /
-# 7.6; white on `button` 7.6.
+# The page's colours, in one place: a dark blue with light text. A screen stands on
+# `background` in `text` until it paints its own (most screens paint their own), and the
+# pictures' gallery is drawn in all of them. Written out as they are, not as CSS
+# variables: every character of a page counts against a device's packet. Contrast: text
+# 10.4 on `background`, 7.0 on `tile`; muted 6.6 and accent 7.2 on `background`; white
+# on `button` 5.6.
 COLOURS = {
-    "background": "#b8cee6",
-    "text": "#0d1b30",
-    "muted": "#223858",
-    "tile": "#d0dff0",
-    "rule": "#688ab6",
-    "button": "#345484",
-    "accent": "#004852",
+    "background": "#213863",
+    "text": "#ecf3fa",
+    "muted": "#b2c6de",
+    "tile": "#345284",
+    "rule": "#4a6a9c",
+    "button": "#46689f",
+    "accent": "#7ddae2",
 }
 # The "working on it" sign: a change to a picture takes 9 to 14 s of silence, and people
 # said the wake word again and again while waiting. While a request
