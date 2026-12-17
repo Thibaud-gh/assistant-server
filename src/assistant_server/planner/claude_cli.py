@@ -70,7 +70,10 @@ EDIT_AGAIN = (
 )
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 LIMIT_TEXT = re.compile(r"usage limit|limit reached|hit your limit|rate limit|out of (extra )?usage", re.I)
-SIGNED_OUT = re.compile(r"not logged in|please run /login|invalid api key|authentication", re.I)
+# "Failed to authenticate: this login reached its time limit" is how an expired sign-in reads.
+SIGNED_OUT = re.compile(
+    r"not logged in|please run /login|invalid api key|authenticat|auth login|setup-token", re.I
+)
 MAX_WEB_CALLS = 6
 
 
