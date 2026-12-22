@@ -81,30 +81,12 @@ def audio_levels(frames):
     )
 
 
-class DeviceActions:
-    """The device's state and declared actions, as an assistant turn asks for them
-    (`engine.gateway.dispatch(request)`), from the adapter's optional `state()` and
-    `perform(action, arguments, request_id)`."""
-
-    def __init__(self, device):
-        self.device = device
-
-    def dispatch(self, request):
-        action = request.get("action")
-        if action == "skills.state":
-            state = getattr(self.device, "state", None)
-            return {"status": "completed", "state": dict(state()) if callable(state) else {}}
-        perform = getattr(self.device, "perform", None)
-        if not callable(perform):
-            return {"status": "unavailable"}
-        result = perform(action, dict(request.get("arguments") or {}), request.get("request_id"))
-        return result if isinstance(result, dict) else {"status": str(result)}
-
-
 class TurnEngine:
     """The turn state machine for one device connection (see the module docstring)."""
 
-    # Device state and actions for the assistant's turns (DeviceActions), or None.
+    # The device's state and actions for the assistant's turns: an object whose
+    # dispatch(request) answers "skills.state" and carries out the device's own actions.
+    # Whoever builds the engine sets it (DeviceSession does).
     gateway = None
 
     # (Endpoint class, ResumeRules class), when the engine decides end of speech itself.
@@ -169,7 +151,6 @@ class TurnEngine:
         )
         self.endpoint_types = endpoint
         self.models = models
-        self.gateway = DeviceActions(adapter)
         self._init_state(log or (lambda event, **fields: None), assistant, asr, recordings)
         self.closes_window = True
         self.echo_cancellation = bool(echo_cancellation)
@@ -277,12 +258,8 @@ class TurnEngine:
         """What an assistant turn sends its device: its progress and its end."""
         data = dict(data or {})
         turn = data.get("session", owner)
-        if name == "assistant.done":
-            return self._tell(owner, scope, self.adapter.end_turn, turn, data)
-        if name == "assistant.event":
-            return self._tell(owner, scope, self.adapter.show_progress, turn, data)
-        handler = getattr(self.adapter, "event", None)
-        return self._tell(owner, scope, handler, name, data) if callable(handler) else False
+        call = {"assistant.done": self.adapter.end_turn, "assistant.event": self.adapter.show_progress}[name]
+        return self._tell(owner, scope, call, turn, data)
 
     # Plug-in points. A device adapter overrides what it supports.
 
@@ -579,9 +556,6 @@ class TurnEngine:
             return bool(endpoint is not None and endpoint.cross_talk())
         except Exception:
             return False
-
-    # The device keeps the microphone open after a reply when it is told how long.
-    listens_after_reply = True
 
     def offer_listening(self, owner, quiet_ms):
         """After the reply to this turn, more speech needs no wake word for quiet_ms."""

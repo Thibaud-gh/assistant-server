@@ -25,7 +25,6 @@ class Voice:
 
 
 class Session:
-    listens_after_reply = True
     progress_speech = False
 
     def __init__(self):
@@ -118,9 +117,6 @@ class ListenAfterTests(unittest.TestCase):
         turn = Turn()
         turn.stopping = True
         self.assertEqual(Reply(turn).listen_after(), 0, "after a lone stop")
-        turn = Turn()
-        turn.session.listens_after_reply = False
-        self.assertEqual(Reply(turn).listen_after(), 0)
 
 
 class FailureTests(unittest.TestCase):
