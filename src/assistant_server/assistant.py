@@ -72,7 +72,7 @@ class Assistant:
         Default: in the data folder.
     features: what it can do beyond talking (features.Feature), in the order they are asked.
         Default: the services of the user's own accounts (services.services(): the calendar,
-        travel times, music). `[*services(), MyFeature()]` adds one.
+        reminders, travel times, music). `[*services(), MyFeature()]` adds one.
     config: the data folder (config.Config). Default: `config.current()`.
     log: `log(event, **fields)` for the pipeline's events. Default: none.
 

@@ -34,8 +34,8 @@ def answer(item):
 
 class SlotsBesideArguments(unittest.TestCase):
     def setUp(self):
-        active = {s.name for s in CATALOG.sets}
-        self.check = Draft7Validator(tolerate_mixed_slots(CATALOG.plan_schema(active)))
+        # The skills' actions alone, whatever features other tests have put in the catalog.
+        self.check = Draft7Validator(tolerate_mixed_slots(CATALOG.plan_schema({"custom"})))
 
     def test_the_answer_check_accepts_a_slot_beside_the_arguments(self):
         inside = {k: v for k, v in DRAFT.items() if k != "name"}

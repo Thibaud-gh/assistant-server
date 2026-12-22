@@ -1,7 +1,7 @@
 """An integration's own words in the texts the planner reads.
 
 Every text the planner reads (its standing rules, the notes added to a turn, the skill
-builder's rules) is written generically in this package. An integration that wants its
+builder's rules) and the judges' prompts are written generically in this package. An integration that wants its
 own phrases (the assistant's name, its timezone, its music service, its example names)
 rewords them once at start with reword([(generic, own), ...]): every text is then read
 through apply(). A phrase is replaced wherever it occurs, so pairs should be specific

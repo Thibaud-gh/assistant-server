@@ -99,7 +99,8 @@ The computer example's wake word and echo canceller are the one optional install
    them, make sure Google Calendar and Spotify are connected in your Claude account
    (Settings, Connectors); there is nothing else to install. Travel times (Google Maps)
    need a key: see [`docs/services.md`](docs/services.md), which also gives the details and
-   limits of all three (the calendar is read-only, and playing music is the device's job).
+   limits (the calendar is read-only, and playing music is the device's job), and how to turn
+   on reminders on your phone, which are off until you name a calendar for them.
    To see which are set up:
 
    ```bash
@@ -350,7 +351,8 @@ assistant = Assistant(features=[*services(), Lamp()])
 
 "Make it a bit brighter in here" is then the planner's to understand; `perform` runs when the
 answer is settled, never while the request is still being made out. `services()` are the
-features every assistant has unless it is given others: the calendar, travel times and music.
+features every assistant has unless it is given others: the calendar, reminders, travel times
+and music.
 Every method a feature can have is in
 [`features.py`](src/assistant_server/features.py); a feature that reads through a connector
 of your Claude account, or through tools of its own, is in

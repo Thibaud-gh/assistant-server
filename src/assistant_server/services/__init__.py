@@ -1,4 +1,4 @@
-"""Services a person connects with their own account: the calendar, travel times, music.
+"""Services a person connects with their own account: the calendar, reminders, travel times, music.
 
 Each is a feature (assistant_server.features.Feature) that reads for the planner:
 
@@ -41,9 +41,10 @@ def services():
     and the services command list them."""
     from .calendar import CALENDAR
     from .music import MUSIC
+    from .reminders import REMINDERS
     from .travel import TRAVEL
 
-    return (CALENDAR, TRAVEL, MUSIC)
+    return (CALENDAR, REMINDERS, TRAVEL, MUSIC)
 
 
 NOT_SET_UP = (

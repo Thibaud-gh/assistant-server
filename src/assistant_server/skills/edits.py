@@ -8,6 +8,7 @@ its data), so a refusal can go back to the planner within the same request
 draft's screen is replaced (`redraw`).
 """
 
+from .files import parse_data
 from .pages import HTML_LIMIT, PICTURE_HTML_LIMIT, check_html, html_limit
 from .routing import slug
 
@@ -98,7 +99,6 @@ def check_edits(actions, view):
         arguments = item["arguments"]
         if item["action"] == "skill.draft" and arguments.get("actions"):
             from .sandbox import check_actions, try_all
-            from .store import parse_data
 
             try:
                 data = arguments.get("data")

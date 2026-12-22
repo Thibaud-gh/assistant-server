@@ -14,7 +14,7 @@ The code is written by a model from what was said in the room, so it never runs 
 host: each call is a fresh python3 in bubblewrap with no network, no home, no project,
 nothing writable, a clean environment, a CPU and memory limit and a timeout. It gets the
 data and the arguments on stdin and gives the new data on stdout, checked like any skill
-data (skills.store.parse_data).
+data (skills.files.parse_data).
 
 What keeps it in (SECURITY.md says the same):
 - bubblewrap: only /usr, read-only, and an empty /tmp; no /home, /etc, /proc or /dev; new
@@ -35,6 +35,8 @@ import resource
 import selectors
 import subprocess
 import time
+
+from .files import parse_data
 
 NAME = re.compile(r"[a-z][a-z0-9_]{1,23}")
 CODE_LIMIT = 3000
@@ -180,8 +182,6 @@ def run(code, data, args):
 
 def perform(skill, name, args):
     """The skill's data once its action `name` has run with `args` (not yet stored)."""
-    from .store import parse_data
-
     action = next((a for a in skill.get("actions") or [] if a.get("name") == name), None)
     if action is None:
         names = ", ".join(a["name"] for a in skill.get("actions") or []) or "none"
@@ -197,8 +197,6 @@ def perform(skill, name, args):
 def try_all(actions, data):
     """Run every action once on the draft's data with its example arguments: ActionFailed
     naming the first that fails. Nothing is kept; this only proves the code runs."""
-    from .store import parse_data
-
     for action in actions:
         try:
             parse_data(run(action["code"], data, action.get("example") or {}))

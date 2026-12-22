@@ -23,10 +23,10 @@ from pathlib import Path
 import time
 
 from ..config import Config, current
+from .files import LISTENERS, parse_data
 from .hearing import check as check_hearing
 from .pages import check_html
 from .routing import slug, words
-from .store import LISTENERS, parse_data
 
 BACKUP = "install-backup"
 
