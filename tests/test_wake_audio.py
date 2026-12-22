@@ -319,7 +319,7 @@ class EngineTests(unittest.TestCase):
         first = self.assistant.turns[0]
         self.assertTrue(wait(first.finished.is_set), self.logged)
         self.assertTrue(wait(lambda: self.engine.interactive_waiting))
-        self.assertTrue(wait(lambda: not self.engine.reply_audible()))
+        self.assertTrue(wait(lambda: not self.engine.playback.audible()))
         self.session.feed(speech(20))
         self.session.idle()
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)

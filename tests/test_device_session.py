@@ -246,7 +246,7 @@ class SimpleCaseTests(SessionTest):
         self.assertTrue(wait(first.finished.is_set), self.logged)
         self.assertTrue(wait(lambda: self.engine.interactive_waiting))
         self.assertTrue(wait(lambda: self.device.states()[-1] == "listening"), self.device.states())
-        self.assertTrue(wait(lambda: not self.engine.reply_audible()))
+        self.assertTrue(wait(lambda: not self.engine.playback.audible()))
         self.say(20)
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
         second = self.assistant.turns[1]
@@ -274,14 +274,14 @@ class SimpleCaseTests(SessionTest):
         self.make(listen_ms=0, reply_frames=150, stop=self.device_stop)
         self.request()
         first = self.assistant.turns[0]
-        self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        self.assertTrue(wait(lambda: self.engine.playback.speaking is not None), self.logged)
         self.session.start_turn("wake_word")
         self.session.idle()
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2))
         self.assertIn("cancel:new_wake", first.calls)
         self.assertEqual(self.assistant.sources, ["button", "wakeword"])
         self.assertIn("stop", self.stops)
-        self.assertFalse(self.engine.reply_audible(), "the request after the trigger is heard at once")
+        self.assertFalse(self.engine.playback.audible(), "the request after the trigger is heard at once")
         played = len(self.device.played)
         time.sleep(0.1)
         self.session.idle()
@@ -382,7 +382,7 @@ class EchoTests(SessionTest):
 
     def start_reply(self):
         self.request()
-        self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        self.assertTrue(wait(lambda: self.engine.playback.speaking is not None), self.logged)
         return self.assistant.turns[0]
 
     def test_without_echo_cancellation_speech_over_a_reply_is_not_heard(self):
@@ -449,7 +449,7 @@ class PauseTests(SessionTest):
         self.assistant.barge_judge_factory = lambda: Judge(verdict, hold=decide)
         self.request()
         turn = self.assistant.turns[0]
-        self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        self.assertTrue(wait(lambda: self.engine.playback.speaking is not None), self.logged)
         # The speech comes once some of the reply is out: `speaking` is set just before the
         # first frame is sent, and a hold before it has no reply to hold yet.
         self.assertTrue(wait(self.reply_out), self.logged)

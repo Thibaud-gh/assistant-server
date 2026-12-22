@@ -131,7 +131,7 @@ class LinkCase(unittest.TestCase):
     def session(self):
         self.assertTrue(wait(lambda: self.link_server.current is not None, 5), self.events)
         session = self.link_server.current[3]
-        session.output_latency_s = 0.05
+        session.playback.output_latency_s = 0.05
         return session
 
 

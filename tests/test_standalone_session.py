@@ -174,13 +174,13 @@ class WindowTests(unittest.TestCase):
         turn = assistant.turns[0] if wait(lambda: assistant.turns) else None
         self.assertTrue(wait(turn.finished.is_set))
         self.assertTrue(wait(lambda: engine.interactive_waiting))
-        if engine.reply_audible():
+        if engine.playback.audible():
             window = Endpoint.made[-1]
             before = window.voiced
             session.feed(speech(3))
             session.idle()
             self.assertEqual(window.voiced, before)
-        self.assertTrue(wait(lambda: not engine.reply_audible()))
+        self.assertTrue(wait(lambda: not engine.playback.audible()))
         session.feed(speech(20))
         self.assertTrue(wait(lambda: len(assistant.turns) == 2))
         self.assertEqual(assistant.sources, ["button", "followup"])

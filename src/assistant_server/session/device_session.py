@@ -228,7 +228,7 @@ class DeviceSession:
             **tuning,
         )
         self.engine.session_owner = self
-        self.engine.output_latency_s = float(output_latency_s)
+        self.engine.playback.output_latency_s = float(output_latency_s)
         self.engine.gateway = _Actions(_declared(actions), perform, state)
         if actions:
             _declare(self, self.engine.gateway.actions)
@@ -646,7 +646,7 @@ class _Adapter:
             # Interim speech is followed at once by more: reported played now.
             data = {"session": turn, "intermediate": True, "speech_id": speech.speech_id}
             session._queue(session.engine.playback_done, turn, data)
-        delay = max(0.0, session.engine.audible_until - time.monotonic())
+        delay = max(0.0, session.engine.playback.audible_until - time.monotonic())
         if speech.interim:
             session._queue(session._interim_sent, delay)
             return True

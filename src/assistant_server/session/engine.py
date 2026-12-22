@@ -56,7 +56,8 @@ import uuid
 import numpy as np
 
 from ..asr.limits import MAX_FRAMES
-from .adapter import FRAME, RATE, Speech, Trigger
+from .adapter import FRAME, RATE, Trigger
+from .playback import Playback
 
 
 def audio_levels(frames):
@@ -158,7 +159,6 @@ class TurnEngine:
         self.asr_owner = None
         self.session = None
         self.frames = []
-        self.play_frames = 0
         self.closed = threading.Event()
         self.recognisers = asr
         self.asr_turn = None
@@ -167,7 +167,6 @@ class TurnEngine:
         self.assistant = assistant
         self.brain_turn = None
         self.capture_source = "wakeword"
-        self.speech_waiters = {}
         self.capture_stopped = threading.Event()
         self.capture_stopped.set()
         self.turn_endpoint = None
@@ -179,14 +178,13 @@ class TurnEngine:
         self.inherited_reference = None
         self.resume_sent = False
         self.capture_continuity = None
+        self.playback = Playback(self)
         # Speech over a reply pauses it while a judge decides: whether the device can
-        # pause its speaker, the barge-in in progress, a judge process started with the
-        # reply, and the reply whose audio is being sent now.
+        # pause its speaker, the barge-in in progress, and a judge process started with the
+        # reply.
         self.can_pause_playback = False
         self.barge = None
         self.barge_warm = None
-        self.speaking = None
-        self.speaking_since = None
         self.endpoint_offset = 0
         self.continuation_pending = None
         self.interactive_waiting = False
@@ -202,9 +200,6 @@ class TurnEngine:
         # The device score's weight for the package's own endpoint; None: the endpoint's
         # own default.
         self.device_weight = None
-        # Without echo cancellation: the microphone reaches no detector before this moment
-        # (monotonic seconds; the last reply frame sent plus output_latency_s).
-        self.audible_until = 0.0
         # Microphone samples fed through feed() since the session began, and where the
         # current capture stream began on that clock (for device_score positions).
         self.fed = 0
@@ -219,7 +214,7 @@ class TurnEngine:
     def adapter(self):
         return self._adapter
 
-    def _tell(self, owner, scope, call, *args, **kwargs):
+    def tell(self, owner, scope, call, *args, **kwargs):
         """Call the device for `owner`, when that turn still owns the speaker (scope
         "audio") or the capture (scope "asr"); False when it does not. Raises OSError
         once the session is closed. A device whose transport checks ownership itself, under
@@ -238,7 +233,7 @@ class TurnEngine:
         data = dict(data or {})
         turn = data.get("session", owner)
         call = {"assistant.done": self.adapter.end_turn, "assistant.event": self.adapter.show_progress}[name]
-        return self._tell(owner, scope, call, turn, data)
+        return self.tell(owner, scope, call, turn, data)
 
     # Plug-in points. A device adapter overrides what it supports.
 
@@ -487,7 +482,7 @@ class TurnEngine:
         """What was said was heard but not taken as a request (two people talking): the
         device may show it while listening ends."""
         try:
-            self._tell(owner, "asr", self.adapter.ignore_voice, owner, reason)
+            self.tell(owner, "asr", self.adapter.ignore_voice, owner, reason)
         except OSError:
             pass
 
@@ -501,7 +496,7 @@ class TurnEngine:
             return
         try:
             turn = self.session
-            self._tell(turn, "asr", self.adapter.name_speaker, turn, data.get("id"), data.get("name"))
+            self.tell(turn, "asr", self.adapter.name_speaker, turn, data.get("id"), data.get("name"))
         except OSError:
             pass
 
@@ -560,7 +555,7 @@ class TurnEngine:
         if reference is None and (activity or getattr(self.config, "voice_profile", None) is None):
             if activity:
                 self.interaction_update(store.pause("speaker_reference_unavailable"))
-            self._tell(owner, "audio", self.adapter.stop_turn, owner)
+            self.tell(owner, "audio", self.adapter.stop_turn, owner)
             return False
         who = self.turn_endpoint.who if self.turn_endpoint else None
         heard = self.turn_endpoint.heard() if self.turn_endpoint else None
@@ -595,7 +590,7 @@ class TurnEngine:
         if self.closes_window and not activity:
             # The window closes by itself after its quiet time (from when the reply stops
             # being audible), whether or not the device says so (monitor_ended).
-            delay = self.listen_window[1] / 1000 + max(0.0, self.audible_until - time.monotonic())
+            delay = self.listen_window[1] / 1000 + max(0.0, self.playback.audible_until - time.monotonic())
             timer = threading.Timer(delay, self._window_over, (owner, self.endpoint_epoch))
             timer.daemon = True
             timer.start()
@@ -656,7 +651,7 @@ class TurnEngine:
             if self.brain_turn:
                 self.brain_turn.signal("endpoint", "Desktop speech detection unavailable", state="error")
                 self.brain_turn.cancel("desktop_endpoint_error")
-            self._tell(owner, "audio", self.adapter.stop_turn, owner)
+            self.tell(owner, "audio", self.adapter.stop_turn, owner)
         elif kind == "resume_evidence" and self.brain_turn and not data.get("accepted"):
             # Something that may be the speaker going on is being weighed: an answer
             # already being given holds its pending actions a little longer.
@@ -709,12 +704,12 @@ class TurnEngine:
         def expired():
             if self.continuation_pending is pending and not self.closed.is_set() and owner == self.asr_owner:
                 self.log("endpoint.error", session=owner, reason="continuation_ack_timeout")
-                self._tell(owner, "asr", self.adapter.stop_turn, owner)
+                self.tell(owner, "asr", self.adapter.stop_turn, owner)
 
         timeout = threading.Timer(3, expired)
         timeout.daemon = True
         timeout.start()
-        self._tell(
+        self.tell(
             owner,
             "asr",
             self.adapter.continue_turn,
@@ -762,7 +757,7 @@ class TurnEngine:
         reference = endpoint.speaker_reference() if endpoint else None
         rules = getattr(endpoint, "rules", None)
         with self.lock:
-            if self.speaking != owner or self.barge is not None or self.closed.is_set():
+            if self.playback.speaking != owner or self.barge is not None or self.closed.is_set():
                 # The reply has been sent whole: nothing is left to hold.
                 return False
             keep = getattr(self.recognisers, "keep_speech", None)
@@ -773,7 +768,7 @@ class TurnEngine:
             if warm is not None and warm[0] != owner:
                 warm[1].close()
                 warm = None
-            spoken = time.monotonic() - self.speaking_since if self.speaking_since else None
+            spoken = time.monotonic() - self.playback.speaking_since if self.playback.speaking_since else None
             barge = self.new_barge(
                 owner,
                 turn,
@@ -890,7 +885,7 @@ class TurnEngine:
         self.new_endpoint(old, reference, None, monitor=True, who=who, heard=heard, reference_samples=samples)
         self.endpoint_playback(self.turn_endpoint, True)
         try:
-            resumed = self._tell(None, "asr", self.adapter.resume_reply, old, new)
+            resumed = self.tell(None, "asr", self.adapter.resume_reply, old, new)
         except OSError:
             return
         if resumed is False:
@@ -905,7 +900,7 @@ class TurnEngine:
         if not self.closed.is_set():
             try:
                 # The device drops what it holds of the reply, as at the old barge-in.
-                self._tell(None, "asr", self.adapter.stop_reply, old, "speech_barge_in")
+                self.tell(None, "asr", self.adapter.stop_reply, old, "speech_barge_in")
             except OSError:
                 pass
         self.log("barge.stopped", session=old, next_session=barge.next, paused_ms=paused_ms, why=why)
@@ -925,7 +920,7 @@ class TurnEngine:
             return
         with self.lock:
             # Kept only while this reply is still being sent and no other is waiting.
-            if self.barge_warm is None and self.speaking == owner:
+            if self.barge_warm is None and self.playback.speaking == owner:
                 self.barge_warm, judge = (owner, judge), None
         if judge is not None:
             judge.close()
@@ -951,27 +946,6 @@ class TurnEngine:
                 return False
         return not cancel.is_set()
 
-    def send_speech(self, speech, encoded):
-        """One frame of the reply; None while it is paused (checked under the same
-        lock as the pause, so no frame follows the device's pause request)."""
-        owner = speech.turn_id
-        with self.lock:
-            if self.held(owner):
-                return None
-            return self._tell(owner, "audio", self.adapter.send_reply_frame, speech, encoded)
-
-    def end_speech(self, owner, cancel):
-        """The reply's audio has all been sent: no pause may begin from now on. Waits while
-        it is paused; False when the reply ends meanwhile."""
-        while True:
-            if not self.hold_speech(owner, cancel):
-                return False
-            with self.lock:
-                if not self.held(owner):
-                    if self.speaking == owner:
-                        self.speaking = None
-                    return True
-
     def commit_input(self, owner, cancel):
         """Close capture on answer readiness, without a corrective silence hold."""
         with self.lock:
@@ -981,7 +955,7 @@ class TurnEngine:
             capturing = self.session == owner
         if not capturing:
             return
-        if not self._tell(
+        if not self.tell(
             owner,
             "asr",
             self.adapter.close_mic,
@@ -998,137 +972,21 @@ class TurnEngine:
                 if owner != self.asr_owner:
                     raise RuntimeError("Input owner changed")
             if time.monotonic() > deadline:
-                self._tell(owner, "audio", self.adapter.stop_turn, owner)
+                self.tell(owner, "audio", self.adapter.stop_turn, owner)
                 raise TimeoutError("Device did not close capture")
         if self.pending_resume is not None and owner == self.asr_owner:
             data, self.pending_resume = self.pending_resume, None
             self._endpoint_barge(owner, data)
 
     def stream_speech(self, chunks, owner, cancel, follow_up=False, intermediate=False, listen_ms=None):
-        """Pace sentence audio to the device in 20 ms frames, at real time."""
-        listening = None
-        if listen_ms and not intermediate and not follow_up:
+        """Speak `chunks` as turn `owner` (Playback.play); `listen_ms`: after it, more speech
+        needs no wake word for that long."""
+        if intermediate or follow_up:
+            listen_ms = None
+        if listen_ms:
+            listen_ms = int(listen_ms)
             self.offer_listening(owner, listen_ms)
-            listening = int(listen_ms)
-        from ..speech_levels import SpeechGain
-
-        settings = getattr(self.config, "speech_levels", None)
-        level = SpeechGain(settings.snapshot()) if settings else None
-        speech = Speech(owner, str(uuid.uuid4()), interim=bool(intermediate))
-        self.adapter.open_reply(speech)
-        sequence = 0
-        started = None
-        next_frame = None
-        ended = False
-        waiter = threading.Event() if intermediate else None
-        if waiter is not None:
-            with self.lock:
-                self.speech_waiters[speech.speech_id] = waiter
-        # The recording of the turn whose reply this is, if it keeps the reply (see "Recordings").
-        recording = self.recording if self.recording is not None and self.recording.owner == owner else None
-        keep = getattr(recording, "reply_write", None)
-        kept = False
-
-        def frames():
-            pending = np.empty(0, dtype=np.int16)
-            for chunk in chunks:
-                pending = np.concatenate((pending, np.asarray(chunk, dtype=np.int16).reshape(-1)))
-                count = len(pending) // FRAME * FRAME
-                for offset in range(0, count, FRAME):
-                    yield pending[offset : offset + FRAME]
-                pending = pending[count:].copy()
-            if len(pending):
-                yield np.pad(pending, (0, FRAME - len(pending)))
-
-        try:
-            for frame in frames():
-                if cancel.is_set() or self.closed.is_set():
-                    return
-                if level is not None:
-                    frame = level.apply(frame)
-                if started is None:
-                    if not self._tell(owner, "audio", self.adapter.begin_reply, speech):
-                        return
-                    started = time.monotonic()
-                    with self.lock:
-                        self.speaking, self.speaking_since = owner, started
-                    if self.barge_ready():
-                        # Off this thread: the first frame does not wait for a process to start.
-                        threading.Thread(target=self.barge_warm_up, args=(owner,), daemon=True).start()
-                    self.reply_playing(owner, True)
-                    next_frame = started
-                if cancel.wait(max(0, next_frame - time.monotonic())):
-                    return
-                # A delayed send/chunk must not trigger a burst to catch up.
-                next_frame = max(next_frame, time.monotonic()) + 0.02
-                encoded = self.adapter.encode_reply_frame(speech, sequence, frame)
-                held = False
-                while (sent := self.send_speech(speech, encoded)) is None:
-                    # The reply is paused for a barge-in: the rest waits.
-                    if keep and kept and not held:
-                        recording.reply_mark(speech, "held")
-                    held = True
-                    if not self.hold_speech(owner, cancel):
-                        return
-                    next_frame = time.monotonic() + 0.02
-                if not sent:
-                    return
-                if keep:
-                    if held and kept:
-                        recording.reply_mark(speech, "released")
-                    kept = keep(speech, frame) or kept
-                # This frame is heard until about one output latency after it was sent.
-                self.audible_until = time.monotonic() + 0.02 + self.output_latency_s
-                sequence += 1
-                self.play_frames += 1
-            if started is not None and not cancel.is_set():
-                cancel.wait(max(0, next_frame - time.monotonic()))
-            if started is not None and not cancel.is_set() and not self.end_speech(owner, cancel):
-                return
-            if started is not None and not cancel.is_set():
-                self._tell(
-                    owner,
-                    "audio",
-                    self.adapter.end_reply,
-                    speech,
-                    follow_up=bool(follow_up) and not intermediate,
-                    listen_ms=listening,
-                )
-                ended = True
-                if waiter is not None:
-                    deadline = time.monotonic() + 5
-                    while not waiter.wait(0.05):
-                        if cancel.is_set() or self.closed.is_set():
-                            break
-                        if time.monotonic() > deadline:
-                            raise TimeoutError("Interim playback did not drain")
-        finally:
-            with self.lock:
-                if self.speaking == owner:
-                    self.speaking = None
-            self.barge_cool(owner)
-            if self.held(owner):
-                # The reply ended while paused (cancelled): there is nothing to resume.
-                self.barge_end("reply_ended")
-            if started is not None:
-                self.reply_playing(owner, False)
-            if level is not None and level.samples:
-                self.log("tts.playback.levels", session=owner, speech_id=speech.speech_id, **level.stats())
-            if callable(getattr(chunks, "close", None)):
-                chunks.close()
-            if started is not None and not ended and not self.closed.is_set():
-                # Failed/cancelled synthesis must not leave the device awaiting
-                # more audio or open a follow-up microphone on a partial reply.
-                try:
-                    self._tell(owner, "audio", self.adapter.end_reply, speech, follow_up=False)
-                except OSError:
-                    pass
-            if kept:
-                recording.reply_mark(speech, "end" if ended else "cut")
-            self.adapter.release_reply(speech)
-            if waiter is not None:
-                with self.lock:
-                    self.speech_waiters.pop(speech.speech_id, None)
+        self.playback.play(chunks, owner, cancel, follow_up, intermediate, listen_ms or None)
 
     # What the device tells the session. A device adapter calls these one at a time
     # (under packet_lock), in the order its signals arrive.
@@ -1194,7 +1052,7 @@ class TurnEngine:
             self.stream_base = self.fed
             # A new trigger interrupts the reply: the device drops what it was playing, so
             # the request after the wake word is heard at once.
-            self.audible_until = 0.0
+            self.playback.audible_until = 0.0
         self.endpoint_offset = origin
         self.continuation_pending = None
         self.recording_origin = origin
@@ -1235,7 +1093,7 @@ class TurnEngine:
         self.frames = []
         self.capture_stopped = threading.Event()
         if self.recording_store:
-            self._tell(None, "audio", self.adapter.recording_enabled, turn, self.recording is not None)
+            self.tell(None, "audio", self.adapter.recording_enabled, turn, self.recording is not None)
         if not self.recognisers:
             return
         with self.lock:
@@ -1273,7 +1131,7 @@ class TurnEngine:
             if tentative:
                 data["tentative"] = True
             try:
-                if not self._tell(turn, "asr", self.adapter.show_transcript, turn, data):
+                if not self.tell(turn, "asr", self.adapter.show_transcript, turn, data):
                     return
             except OSError:
                 self.recognisers.cancel(turn)
@@ -1293,7 +1151,7 @@ class TurnEngine:
 
         def complete(owner):
             try:
-                self._tell(owner, "asr", self.adapter.transcript_done, owner)
+                self.tell(owner, "asr", self.adapter.transcript_done, owner)
             except OSError:
                 return
             self.asr_turn = None
@@ -1390,22 +1248,11 @@ class TurnEngine:
             return stream == carrier.stream and bool(self.session or self.monitor_owner)
         return stream in {self.session, self.monitor_owner}
 
-    # Without echo cancellation, how long after the last reply frame was handed to the
-    # device the reply may still be heard (the device's output buffer and the room). A
-    # device with a longer output buffer sets more. A smart speaker measured its playback ending
-    # 0.3 to 0.6 s after the last frame (endpoint.PLAYBACK_TAIL).
-    output_latency_s = 0.6
-
-    def reply_audible(self):
-        """Whether the reply may be in the microphone now: being sent, or within
-        output_latency_s of its last frame."""
-        return self.speaking is not None or time.monotonic() < self.audible_until
-
     def feed_frame(self, stream, frame):
         """One frame (FRAME samples, int16) of the capture stream `stream`. Without echo
         cancellation the frames heard while the reply may be audible reach nothing as
         sound: they are kept as silence, so every clock stays in step."""
-        if not self.echo_cancellation and self.reply_audible():
+        if not self.echo_cancellation and self.playback.audible():
             frame = np.zeros_like(frame)
         carrier = self.capture_continuity
         if carrier:
@@ -1421,7 +1268,7 @@ class TurnEngine:
                 return self.capture_unused()
             if self.recording and not self.recording.closed:
                 if not self.recording.write(frame):
-                    self._tell(None, "audio", self.adapter.recording_enabled, self.asr_owner, False)
+                    self.tell(None, "audio", self.adapter.recording_enabled, self.asr_owner, False)
             asr_turn = self.asr_turn
             if asr_turn:
                 # Also after an end-of-speech proposal: new words are evidence that the
@@ -1435,7 +1282,7 @@ class TurnEngine:
         session closes it, and what was heard is answered like any request."""
         turn = self.session
         self.log("capture.limit", session=turn)
-        self._tell(
+        self.tell(
             turn,
             "asr",
             self.adapter.close_mic,
@@ -1457,7 +1304,7 @@ class TurnEngine:
         """Nobody spoke: the capture and its turn end in silence."""
         turn = self.session
         self.log("capture.nothing_said", session=turn)
-        self._tell(turn, "asr", self.adapter.stop_turn, turn)
+        self.tell(turn, "asr", self.adapter.stop_turn, turn)
         self.turn_cancelled(turn, {"session": turn, "reason": "nothing_said"})
 
     def turn_cancelled(self, turn, data=None):
@@ -1492,11 +1339,7 @@ class TurnEngine:
             # physical stream and its decoder must remain untouched between them.
             return
         if name == "playback.complete" and data.get("intermediate") is True:
-            with self.lock:
-                waiter = self.speech_waiters.get(data.get("speech_id")) if turn == self.reply_owner else None
-                if waiter:
-                    waiter.set()
-            return
+            return self.playback.drained(turn, data.get("speech_id"))
         if (
             name == "playback.complete"
             and turn == self.asr_owner
@@ -1590,7 +1433,7 @@ class TurnEngine:
                 self.barge_end("continuation_rejected", verdict="ignore")
                 return
             owner = self.asr_owner
-            self._tell(owner, "asr", self.adapter.stop_turn, owner)
+            self.tell(owner, "asr", self.adapter.stop_turn, owner)
 
     def pause_answered(self, turn, paused):
         """The device answered a pause request: whether it had something playing to pause."""
@@ -1603,7 +1446,7 @@ class TurnEngine:
         """The device cannot resume a paused reply (it no longer holds it)."""
         if turn == self.asr_owner and self.brain_turn and self.brain_turn.owner == turn:
             self.brain_turn.cancel("speech_barge_in")
-            self._tell(turn, "asr", self.adapter.stop_turn, turn)
+            self.tell(turn, "asr", self.adapter.stop_turn, turn)
 
     def close_turns(self):
         """The connection is gone: end every turn, endpoint, recording and pause."""

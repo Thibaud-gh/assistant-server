@@ -443,7 +443,7 @@ class ComputerSessionTests(unittest.TestCase):
         # Played: the window after the reply is open, and the screen says it listens.
         self.assertTrue(wait(lambda: s.interactive_waiting), self.problems)
         self.assertTrue(wait(lambda: front.states()[-1] == "listening"), front.states())
-        self.assertTrue(wait(lambda: not s.reply_audible()))
+        self.assertTrue(wait(lambda: not s.playback.audible()))
         self.say(20)
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.problems)
         self.assertEqual(self.assistant.sources, ["wakeword", "followup"])
