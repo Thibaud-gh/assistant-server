@@ -136,6 +136,17 @@ assistant on another.
 adapter. A device whose protocol must follow the engine frame by frame (its own framing of
 the reply audio, its own capture state, its own pause) can instead implement the engine's
 callbacks itself: `assistant_server.session.adapter.DeviceAdapter` lists them. Most devices
-never need this. Such a device sets `gateway` on its engine (its state and actions), declares its page libraries with
-`assistant_server.skills.pages.declare_libraries(...)` and sets `page_libraries = True` on its
-engine for the planner to read their notes.
+never need this.
+
+The engine is also the session the assistant's turns run on, and
+`assistant_server.session.TurnSession` lists everything a turn asks of one. The engine answers
+most of it. What a device may have or lack is an attribute with a default, set on the engine by
+the device that has it:
+
+| On the engine | Default | What |
+| --- | --- | --- |
+| `gateway` | none | `dispatch(request)`: the device's state ("skills.state") and its own actions |
+| `skill_update(screen, owner=None)` | none | draws a skill's, a picture's or a card's screen |
+| `memory_changed(changes, owner)` | none | names what was just remembered or forgotten |
+| `page_libraries` | `False` | the device serves the libraries declared with `assistant_server.skills.pages.declare_libraries(...)`: the planner reads their notes |
+| `skill_hearing`, `skill_heard(name, value, words, owner=None, ms=None)` | `False` | the open page takes the values its skill's listener hears |

@@ -43,8 +43,8 @@ class Confirmation:
         not after it (a second plan would cost 1.6 to 3.3 s).
         The answer arrives in `result` like any transcript of this capture."""
         turn = self.turn
-        refresh = getattr(turn.session, "refresh_input", None)
-        if not callable(refresh) or turn.assistant.primary_asr != "qwen":
+        refresh = turn.session.refresh_input
+        if refresh is None or turn.assistant.primary_asr != "qwen":
             return
         with turn.lock:
             if (
@@ -112,7 +112,7 @@ class Confirmation:
     def ready(self, child):
         turn = self.turn
         child.wait_barge()
-        refresh = getattr(turn.session, "refresh_input", None)
+        refresh = turn.session.refresh_input
         while True:
             turn.judging.wait(child)
             while turn.judging.ask_unheard(child):
@@ -123,7 +123,7 @@ class Confirmation:
             outcome = "answer"
             # A plan the judge went back to is not confirmed against the longer hearing:
             # the words after it were judged to add nothing.
-            if callable(refresh) and turn.assistant.primary_asr == "qwen" and not turn.judging.kept_first:
+            if refresh is not None and turn.assistant.primary_asr == "qwen" and not turn.judging.kept_first:
                 with turn.lock:
                     if turn.cancelled.is_set() or child.cancelled.is_set():
                         raise Cancelled()

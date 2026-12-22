@@ -6,7 +6,7 @@
 Assistant(
     planner=...,   # ask(text, state, cancel, progress=, effort=, timeout=) -> (plan, metrics)
     rules=[...],   # the rules tried before the planner (default: default_rules())
-    asr=...,       # the recogniser the sessions share (begin(turn, publish, complete))
+    asr=...,       # the recogniser the sessions share (assistant_server.asr.Recogniser)
     tts=...,       # the voice: chunks(text, cancel, ...) yields int16 audio at 16 kHz
     memory=...,    # memories and preferences (False: none)
     skills=...,    # the saved skills

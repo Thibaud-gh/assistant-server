@@ -685,7 +685,7 @@ class Store:
 class ScreenTests(SessionTest):
     def test_without_a_screen_nothing_is_drawn(self):
         self.make()
-        self.assertFalse(hasattr(self.engine, "skill_update"))
+        self.assertIsNone(self.engine.skill_update)
 
     def test_pages_are_shown_and_taps_come_back(self):
         self.make(screen=self.device.pages.append)

@@ -11,9 +11,7 @@ turns (`assistant.begin(engine, turn_id)`) call it to commit, refresh and speak.
 Use it directly only for a device with its own wire that must follow it frame by frame;
 `DeviceSession` is this engine with a built-in adapter, for every other device.
 
-Collaborators are passed in: the recogniser (`asr`: begin(turn, publish, complete) -> a
-streaming turn with feed, count, condition, request_snapshot, finish; optionally
-keep_speech(turn): a paused reply's voice may go on beside the next capture), the assistant, an
+Collaborators are passed in: the recogniser (`asr`: an asr.Recogniser), the assistant, an
 optional recording store (`begin(turn, connection)` -> a turn's recording: see "Recordings"
 below), and optionally the end-of-speech and resume detector
 (`endpoint`: a pair (Endpoint class, ResumeRules class)). Without one the engine builds
@@ -72,6 +70,7 @@ from .adapter import FRAME, RATE, Trigger
 from .capture import Capture, Voice
 from .pause import ReplyPause
 from .playback import Playback
+from .turn_session import TurnSession
 
 
 def audio_levels(frames):
@@ -94,13 +93,10 @@ def audio_levels(frames):
     )
 
 
-class TurnEngine:
-    """The turn state machine for one device connection (see the module docstring)."""
-
-    # The device's state and actions for the assistant's turns: an object whose
-    # dispatch(request) answers "skills.state" and carries out the device's own actions.
-    # Whoever builds the engine sets it (DeviceSession does).
-    gateway = None
+class TurnEngine(TurnSession):
+    """The turn state machine for one device connection (see the module docstring), and the
+    session its assistant's turns run on (TurnSession). Whoever builds the engine sets what the
+    device has of a TurnSession: its `gateway`, `skill_update`, `page_libraries`, ..."""
 
     # (Endpoint class, ResumeRules class), when the engine decides end of speech itself.
     endpoint_types = None
@@ -227,7 +223,6 @@ class TurnEngine:
             return call(*args, **kwargs)
 
     def event(self, name, data=None, owner=None, scope="audio"):
-        """What an assistant turn sends its device: its progress and its end."""
         data = dict(data or {})
         turn = data.get("session", owner)
         call = {"assistant.done": self.adapter.end_turn, "assistant.event": self.adapter.show_progress}[name]
@@ -348,6 +343,8 @@ class TurnEngine:
     def endpoint_offset(self):
         """Where on the capture stream the endpoint listening now begins."""
         return self.capture.offset
+
+    # What the assistant's turns ask of their session (TurnSession).
 
     def refresh_input(self, owner, revision):
         with self.lock:

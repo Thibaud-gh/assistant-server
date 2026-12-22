@@ -91,7 +91,7 @@ class AssistantTurn:
         self.second_text = ""
         self.second_source = None
         self.endpoint_at = None
-        self.capture_source = getattr(session, "capture_source", "wakeword")
+        self.capture_source = session.capture_source
         self.tool_uses = []
         self.progress_voice = ProgressSpeech(self)
         self.final_speech_started = False
@@ -188,7 +188,7 @@ class AssistantTurn:
                 arguments["expected_revision"] = store.revision()
             self.skill_actions += 1
             screen = store.apply(action, arguments, str(identity))
-            publish = getattr(self.session, "skill_update", None)
+            publish = self.session.skill_update
             if publish:
                 publish(screen, self.owner)
                 # The new screen carries no "working on it" sign.
@@ -226,12 +226,7 @@ class AssistantTurn:
 
     def speaker(self):
         """The person this request's voice was recognised as ({"id", "name"}), or None."""
-        ask = getattr(self.session, "speaker", None)
-        try:
-            who = ask() if callable(ask) else None
-        except Exception:
-            return None
-        return self.assistant.speaker_heard(self, who)
+        return self.assistant.speaker_heard(self, self.session.speaker())
 
     def people(self):
         """The people as the session knows them ([{"id", "name"}])."""
@@ -282,7 +277,7 @@ class AssistantTurn:
             state["custom_skill"], wanted = self.assistant.custom_skills.context(
                 self.request_text, getattr(self, "asr_alternatives", ())
             )
-            if getattr(self.session, "page_libraries", False) and (
+            if self.session.page_libraries and (
                 wanted or (state["custom_skill"] or {}).get("status") in ("open", "building")
             ):
                 # The device serves page libraries: their notes go to this skill turn

@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from assistant_server import Assistant, DeviceSession  # noqa: E402
 from assistant_server.config import Config  # noqa: E402
 from assistant_server.rules import Decision, default_rules  # noqa: E402
+from assistant_server.session import TurnSession  # noqa: E402
 from assistant_server.skills import install as installer  # noqa: E402
 from assistant_server.skills.hearing import check, first_number  # noqa: E402
 from assistant_server.skills.pages import page  # noqa: E402
@@ -159,7 +160,7 @@ class InstallTests(unittest.TestCase):
             self.assertIsNone(store.listener())
 
 
-class HeardSession:
+class HeardSession(TurnSession):
     def __init__(self, hearing=True):
         self.skill_hearing = hearing
         self.heard = []
@@ -225,7 +226,7 @@ class PlanningTests(unittest.TestCase):
             Planning(turn).plan("Twelve.", state, routed())
             self.assertEqual((turn.session.heard, len(turn.assistant.asked)), ([], 1))
         plain = planning_stand_ins.Turn()
-        plain.session = SimpleNamespace()
+        plain.session = TurnSession()
         Planning(plain).plan("Twelve.", dict(OPEN), routed())
         self.assertEqual(len(plain.assistant.asked), 1, "a session that knows nothing of numbers")
 

@@ -188,7 +188,7 @@ class Reply:
             return
         # "The chart is saved" -> a following "open it" means that skill.
         store.note_reply(speech)
-        publish = getattr(turn.session, "skill_update", None)
+        publish = turn.session.skill_update
         if publish:
             publish(screen, turn.owner)
         turn.mark("skill.closed", reason="saved")
