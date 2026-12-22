@@ -47,7 +47,8 @@ class Resampler:
         frac = where - index
         out = buffer[index] * (1 - frac) + buffer[index + 1] * frac
         following = self.position + self.step * count
-        drop = int(math.floor(following))
+        # Going down, the next position may lie past what has come: what is left to skip stays.
+        drop = min(int(math.floor(following)), len(buffer))
         self.pending = buffer[drop:]
         self.position = following - drop
         return np.clip(np.round(out), -32768, 32767).astype(np.int16)

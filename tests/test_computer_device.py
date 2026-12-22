@@ -72,6 +72,17 @@ class ResamplerTests(unittest.TestCase):
         pcm = tone(0.1)
         self.assertTrue(np.array_equal(Resampler(RATE, RATE).process(pcm), pcm))
 
+    def test_blocks_of_any_length_come_out_as_the_whole(self):
+        # 48 kHz in blocks of 512 came out 0.2 % too long, with a jump at every block.
+        for rate, block in ((48000, 512), (48000, 1024), (48000, 1), (44100, 512), (32000, 333)):
+            pcm = (8000 * np.sin(2 * np.pi * 440 * np.arange(rate) / rate)).astype(np.int16)
+            resampler = Resampler(rate, RATE)
+            pieces = [resampler.process(pcm[i : i + block]) for i in range(0, len(pcm), block)]
+            whole = Resampler(rate, RATE).process(pcm)
+            joined = np.concatenate(pieces)
+            self.assertEqual(len(joined), len(whole), (rate, block))
+            self.assertLessEqual(int(np.abs(joined.astype(int) - whole).max()), 1, (rate, block))
+
 
 class PlaybackBufferTests(unittest.TestCase):
     def setUp(self):
