@@ -26,6 +26,8 @@ said over the reply.
   enough. **Without one**, a small learned model decides from the streaming end-of-turn
   model's score (one every 20 ms), the silence, loudness and a voice check of the latest
   sound. Either way, 2 s of silence always proposes an end.
+- A request in which nobody says anything for its first 8 s ends in silence (a button pressed
+  by mistake). One that never seems to end is closed after 61 s and answered on what was heard.
 - When more speech follows a proposed end (2), the resume rule merges the device's score
   (or, without one, the server's own measure of a speech onset), how long the new sound is
   voiced and the streaming recogniser's new words, and asks the speaker model whether it is
@@ -50,7 +52,9 @@ said over the reply.
   Claude account, made only when there is something to judge. Where a judge cannot run (no
   `claude` command, a process that fails or answers late) the turn goes on as described
   above: "continue". Pausing also needs a device that can pause its speaker (`pause=`,
-  `resume=` and `echo_cancelled=True`); on any other device speech over the reply cuts it.
+  `resume=` and `echo_cancelled=True`), and, while the reply is still being made, a voice that
+  stays on the GPU beside the recognisers (the default does); otherwise speech over the reply
+  cuts it.
   To turn them off, set `assistant.resume_judge = False` (a resume then drops the plan in
   progress) and `assistant.barge_pause = False` (speech over the reply then cuts it).
   Tests give stand-ins instead (`assistant.judge_factory`, `assistant.barge_judge_factory`,

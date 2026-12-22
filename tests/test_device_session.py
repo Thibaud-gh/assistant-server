@@ -8,6 +8,7 @@ import unittest
 
 import numpy as np
 
+from assistant_server.asr.limits import MAX_SAMPLES
 from assistant_server.judges.barge import Barge
 from assistant_server.planner.actions import CATALOG
 from assistant_server.session import DeviceSession
@@ -114,6 +115,57 @@ class SimpleCaseTests(SessionTest):
         self.engine.endpoint_boundary = 30 * 320
         self.say(20)
         self.assertEqual(turn.count, (30 + 12 + 20) * 320)
+
+    def ended(self):
+        return self.engine.session is None and self.device.states()[-1] == "idle"
+
+    def test_a_capture_in_which_nobody_speaks_ends_by_itself(self):
+        self.make()
+        self.session.start_turn()
+        self.say(7 * 50, QUIET)
+        self.assertIsNotNone(self.engine.session)
+        self.say(2 * 50, QUIET)
+        self.assertTrue(self.ended(), self.device.states())
+        self.assertIn("cancel:nothing_said", self.assistant.turns[0].calls)
+        # Speech, or a word the detector missed, keeps it open.
+        self.session.start_turn()
+        self.say(5)
+        self.engine.turn_endpoint.proposed = True  # no end of speech in this test
+        self.say(10 * 50, QUIET)
+        self.assertIsNotNone(self.engine.session)
+        self.session.start_turn()
+        self.say(1, QUIET)
+        self.asr.turns[self.engine.session].request_snapshot(0, 320)
+        self.assertTrue(wait(lambda: self.engine.words_heard))
+        self.say(10 * 50, QUIET)
+        self.assertIsNotNone(self.engine.session)
+
+    def test_a_capture_with_no_end_of_speech_is_answered_at_its_limit(self):
+        self.make(listen_ms=0)
+        self.session.start_turn()
+        for _ in range(65):
+            self.say(50)
+        turn = self.assistant.turns[0]
+        self.assertIsNone(self.engine.session)
+        self.assertEqual(self.device.states(), ["listening", "thinking"])
+        self.assertTrue(wait(lambda: turn.heard), self.logged)
+        self.assertEqual(turn.calls, ["end_audio"])
+        self.assertEqual(self.asr.turns[turn.owner].count, MAX_SAMPLES)
+        self.assertNotIn("session.error", [event for event, _ in self.logged])
+
+    def test_a_turn_the_assistant_cannot_begin_leaves_nothing_open(self):
+        self.make()
+
+        def begin(session, owner):
+            raise RuntimeError("no planner")
+
+        self.assistant.begin = begin
+        self.session.start_turn()
+        self.say(20)
+        self.assertIsNone(self.engine.session)
+        self.assertIsNone(self.engine.stream_id())
+        self.assertEqual([f["detail"] for e, f in self.logged if e == "session.error"], ["no planner"])
+        self.assertEqual(self.device.states()[-1:], ["idle"])
 
     def test_what_is_needed_is_said(self):
         assistant = ScriptedAssistant()

@@ -58,7 +58,7 @@ import uuid
 import numpy as np
 
 from ..asr.limits import MAX_FRAMES, MAX_SAMPLES
-from .adapter import FRAME, Speech, Trigger
+from .adapter import FRAME, RATE, Speech, Trigger
 
 
 def audio_levels(frames):
@@ -119,6 +119,8 @@ class TurnEngine:
     # Samples of audio before a speech onset a handed-over turn starts with (0.2 s): a
     # device may keep this much lead-in before the onset it is given (continue_turn).
     LEAD_IN = 3200
+    # A capture in which nothing was said for this long ends (a button pressed by mistake).
+    NOTHING_SAID_S = 8
 
     def __init__(
         self,
@@ -212,6 +214,8 @@ class TurnEngine:
         self.turn_endpoint = None
         self.monitor_owner = None
         self.endpoint_boundary = None
+        # Whether a recogniser has written any word of the open capture (nothing_said).
+        self.words_heard = False
         self.pending_resume = None
         self.inherited_reference = None
         self.resume_sent = False
@@ -1291,6 +1295,7 @@ class TurnEngine:
             self.turn_endpoint = None
         self.monitor_owner = None
         self.endpoint_boundary = None
+        self.words_heard = False
         self.pending_resume = None
         self.resume_sent = False
         self.speculative_eou = bool(
@@ -1343,6 +1348,8 @@ class TurnEngine:
         def publish(data):
             data = dict(data)
             full_text = data.pop("full_text", data["text"])
+            if full_text.strip() and not data["error"]:
+                self.words_heard = True
             if data["model"] != getattr(self.recognisers, "primary", data["model"]) and not data["error"]:
                 # The second (streaming) recogniser: word evidence for the resume
                 # rule and a second hearing for the planner. Never planned on.
@@ -1511,8 +1518,10 @@ class TurnEngine:
         if self.session is not None:
             # Retain at most the current bounded utterance, never an idle-room stream.
             if len(self.frames) >= MAX_FRAMES:
-                raise ValueError("Utterance exceeded duration bound")
+                return self.capture_limit()
             self.frames.append(frame)
+            if len(self.frames) == self.NOTHING_SAID_S * RATE // FRAME and self.nothing_said():
+                return self.capture_unused()
             if self.recording and not self.recording.closed:
                 if not self.recording.write(frame):
                     self._tell(None, "audio", self.adapter.recording_enabled, self.asr_owner, False)
@@ -1523,6 +1532,36 @@ class TurnEngine:
                 asr_turn.feed(frame)
         elif self.monitor_owner and (carrier or stream == self.monitor_owner) and self.recording:
             self.recording.monitor_write(frame)
+
+    def capture_limit(self):
+        """The open capture is as long as one may be (asr.limits), with no end of speech: the
+        session closes it, and what was heard is answered like any request."""
+        turn = self.session
+        self.log("capture.limit", session=turn)
+        self._tell(
+            turn,
+            "asr",
+            self.adapter.close_mic,
+            turn,
+            barge_in=self.barge_in_allowed(),
+            keep_monitoring=False,
+        )
+        self.capture_ended(turn, {"session": turn, "reason": "duration_limit"})
+
+    def nothing_said(self):
+        """Whether no speech and no word was heard since the open capture began. Never for a
+        capture another tool took (claim_capture): it records whatever there is."""
+        endpoint = self.turn_endpoint
+        if self.words_heard or endpoint is None or self.brain_turn is None:
+            return False
+        return not endpoint.heard()
+
+    def capture_unused(self):
+        """Nobody spoke: the capture and its turn end in silence."""
+        turn = self.session
+        self.log("capture.nothing_said", session=turn)
+        self._tell(turn, "asr", self.adapter.stop_turn, turn)
+        self.turn_cancelled(turn, {"session": turn, "reason": "nothing_said"})
 
     def device_endpoint(self, name, data):
         """The device's own end-of-speech proposals, when the session does not decide them
@@ -1739,7 +1778,12 @@ class TurnEngine:
         """Start a turn now; returns its id."""
         turn = turn_id or str(uuid.uuid4())
         with self.packet_lock:
-            self.start_turn(turn, source=Trigger(trigger).value, speculative_eou=True)
+            try:
+                self.start_turn(turn, source=Trigger(trigger).value, speculative_eou=True)
+            except Exception:
+                # The assistant could not begin (no planner, say): no capture stays open.
+                self.turn_cancelled(turn, {"session": turn, "reason": "failed"})
+                raise
         return turn
 
     def stream_id(self):

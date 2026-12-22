@@ -450,11 +450,13 @@ class DeviceSession:
         if self._refused(trigger.value):
             return
         self._own(turn)
-        self.engine.begin(trigger, turn)
-        # A new turn cuts the reply (the engine sends no more of it): what is still
-        # playing is dropped at once.
-        self._out("stop")
-        self._set_state("listening")
+        try:
+            self.engine.begin(trigger, turn)
+        finally:
+            # A new turn cuts the reply (the engine sends no more of it): what is still
+            # playing is dropped at once.
+            self._out("stop")
+            self._settle()
 
     def _hand_over(self, turn, next_turn, source, pause):
         """The engine heard more speech on the stream: a barge-in or a request in the window

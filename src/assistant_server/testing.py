@@ -114,7 +114,7 @@ class Endpoint:
         return np.array([1.0, 0.0], dtype=np.float32)
 
     def heard(self):
-        return None
+        return self.voiced or None
 
     def cross_talk(self):
         return False

@@ -22,6 +22,7 @@ import threading
 import time
 
 from . import defaults
+from .asr.limits import MAX_CAPTURE_SECONDS
 from .config import current
 from .judges import resume as resume_rules
 from .memory.lists import RECENT_INTERACTION_LIMIT
@@ -91,8 +92,9 @@ class Assistant:
     commands_beside_skills = ()
     # Whether the recognisers are told the names the users chose (expected_words).
     favour_names = True
-    # The device's own capture limit in seconds: a capture this long ran into it.
-    capture_limit_s = None
+    # The capture limit in seconds (the session's, or the device's own when it is shorter): a
+    # capture this long ran into it, and the planner is told.
+    capture_limit_s = MAX_CAPTURE_SECONDS
     # The wake word, left out when a request it cut short is joined to what follows.
     wake_word = None
     # The progress label of the planner's catalog lookups.
