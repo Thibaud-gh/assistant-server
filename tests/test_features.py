@@ -16,6 +16,7 @@ from assistant_server.config import Config
 from assistant_server.planner.actions import CATALOG
 from assistant_server.planner.claude_cli import ClaudeCLIPlanner, Key
 from assistant_server.services import services
+from assistant_server.session import TurnSession
 from assistant_server.testing import Commands, Voice
 from assistant_server.turn import AssistantTurn, Lane
 
@@ -28,7 +29,7 @@ def example(document, title):
     return re.search(r"```python\n(.*?)```", text, re.S)[1]
 
 
-class Engine:
+class Engine(TurnSession):
     """A device's session that only keeps what it is told."""
 
     recording = None
