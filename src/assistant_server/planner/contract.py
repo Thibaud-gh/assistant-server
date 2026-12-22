@@ -137,6 +137,12 @@ TURN_NOTES = {
         "plainly a fresh start that replaces the first. Anything in already_done was carried "
         "out for the first part: do not repeat it."
     ),
+    "request_corrected": (
+        "observed_device_state.request_corrected: first_heard was a mishearing of this request, "
+        "acted on before the recogniser was sure. Answer request only. Anything in already_done "
+        "was carried out for the mishearing: put it right where it is not what request asks for, "
+        "and do not repeat it where it is."
+    ),
 }
 
 

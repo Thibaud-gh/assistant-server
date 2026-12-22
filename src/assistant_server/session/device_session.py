@@ -187,6 +187,12 @@ class DeviceSession:
         if int(output_rate) <= 0:
             raise ValueError("output_rate must be a positive sample rate")
         tuning = dict(tuning or {})
+        config = getattr(assistant, "config", None)
+        if config is not None and "voice_people" not in tuning:
+            # Who may be speaking: the people enrolled in the assistant's data folder.
+            from ..voice_profile import People
+
+            tuning["voice_people"] = People(config.people, log or (lambda *a, **kw: None))
         if endpoint is None and models is None:
             models = _shared_models(tuning.get("data"))
 
@@ -288,7 +294,7 @@ class DeviceSession:
         self._queue(self._screen_closed)
 
     def cancel(self, reason="device"):
-        """End the open turn now (its capture, its plan and its reply)."""
+        """End the open turn now (its capture, its plan, its reply and the listening after it)."""
         self._queue(self._cancel, str(reason))
 
     @property
@@ -351,7 +357,8 @@ class DeviceSession:
                 return
             call, args = item
             try:
-                call(*args)
+                if not self._closed.is_set():
+                    call(*args)
             except Exception as error:  # one bad call must not stop the session
                 self._problem("session", error)
             finally:
@@ -441,14 +448,16 @@ class DeviceSession:
         return reason
 
     def _begin(self, trigger, turn):
-        if self._refused(trigger.value):
+        if self._refused(trigger.value) or self._closed.is_set():
             return
         self._own(turn)
-        self.engine.begin(trigger, turn)
-        # A new turn cuts the reply (the engine sends no more of it): what is still
-        # playing is dropped at once.
-        self._out("stop")
-        self._set_state("listening")
+        try:
+            self.engine.begin(trigger, turn)
+        finally:
+            # A new turn cuts the reply (the engine sends no more of it): what is still
+            # playing is dropped at once.
+            self._out("stop")
+            self._settle()
 
     def _hand_over(self, turn, next_turn, source, pause):
         """The engine heard more speech on the stream: a barge-in or a request in the window
@@ -478,9 +487,16 @@ class DeviceSession:
     def _cancel(self, reason):
         engine = self.engine
         owner, brain = engine.asr_owner, engine.brain_turn
-        active = engine.session is not None or _working(brain)
+        active = (
+            engine.session is not None
+            or _working(brain)
+            # The end of the reply is still being heard, or the window after it is open.
+            or owner in self._unplayed
+            or (engine.interactive_waiting and engine.monitor_owner == owner)
+        )
         if not active or owner is None:
             return
+        self._unplayed.discard(owner)
         with engine.packet_lock:
             engine.turn_cancelled(owner, {"session": owner, "reason": reason})
         self._out("stop")
@@ -539,10 +555,12 @@ class DeviceSession:
                 with self.engine.packet_lock:
                     self.engine.playback_done(turn, data)
             if turn in self._questions:
-                # The reply asked something: listen again, as for a new turn.
+                # The reply asked something: listen again, as for a new turn (unless it was
+                # cancelled, or the person has started one meanwhile).
                 self._questions.discard(turn)
-                self._begin(Trigger.FOLLOW_UP, str(uuid.uuid4()))
-                return
+                if turn == self.engine.asr_owner:
+                    self._begin(Trigger.FOLLOW_UP, str(uuid.uuid4()))
+                    return
         self._settle()
 
     # The screen.
@@ -580,9 +598,10 @@ class _Engine(TurnEngine):
     session_owner = None
 
     def barge_ready(self):
-        # The device's pause= is the switch (no assistant flag), with echo cancellation.
+        # Only with echo cancellation: the session listens over a held reply.
         return bool(
             self.can_pause_playback
+            and getattr(self.assistant, "barge_pause", True)
             and self.echo_cancellation
             and self.capture_continuity
             and self.capture_source != "replay"
@@ -642,6 +661,7 @@ class _Adapter:
         if self.session._resume is None:
             return False
         self.session._out("resume")
+        self.session._queue(self.session._speaking)
         return True
 
     def stop_reply(self, turn_id, reason):

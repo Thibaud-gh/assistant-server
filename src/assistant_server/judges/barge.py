@@ -121,13 +121,23 @@ class Barge:
         self.timers = []
 
     def start(self):
-        if self.judge is None and self.factory is not None:
+        judge = None
+        if self.judge is None and self.factory is not None and self.verdict is None:
             try:
-                self.judge = self.factory()
+                judge = self.factory()
             except Exception as error:
                 self.log(
                     "barge.error", session=self.owner, error=type(error).__name__, detail=str(error)[:200]
                 )
+        with self.lock:
+            decided = self.verdict is not None
+            if judge is not None and not decided:
+                self.judge = judge
+        if decided:
+            # Something ended the pause before it had started (a wake word): no question.
+            if judge is not None:
+                judge.close()
+            return
         for seconds, action in ((AFTER_S, self._no_end), (CAP_S, self._cap)):
             timer = threading.Timer(seconds, action)
             timer.daemon = True

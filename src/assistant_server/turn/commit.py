@@ -26,6 +26,8 @@ from .text import echo_of
 # Below this likeness the voice is not the assistant's: measured, the users' follow-ups
 # and interruptions scored at most 0.21 against its voice, its own echo 0.23 to 0.46.
 OWN_VOICE = 0.22
+# What a device says of an action it has carried out or begun.
+DONE = frozenset({"accepted", "requested", "completed"})
 
 
 class Commit:
@@ -195,7 +197,7 @@ class Commit:
             result = turn.dispatch(action["action"], action["arguments"], index)
             result = turn.assistant.retry_action(turn, action, index, result)
             turn.mark("action.done", action=action["action"], status=result.get("status"))
-            if result.get("status") not in {"accepted", "requested", "completed"}:
+            if result.get("status") not in DONE:
                 okay = False
                 break
             turn.assistant.action_applied(turn, action, result)

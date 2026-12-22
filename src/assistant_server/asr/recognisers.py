@@ -179,6 +179,12 @@ class Recognisers:
         """Configure before serving captures; backend exposes park()/activate(cancel)."""
         self.gpu.set_backend(speech, offload_aux=offload_aux, overlap=overlap)
 
+    def keep_speech(self, owner):
+        """The reply of turn `owner` is paused: the next capture (begin) lets its speech go on
+        being made. False when the GPU cannot hold both (GpuHandoff.keep_speech): the session
+        then cuts the reply instead of pausing it."""
+        return self.gpu.keep_speech(owner)
+
     def speech_lease(self, owner, cancel):
         """Use from the TTS producer, never a final-result/completion callback."""
         return self.gpu.speech_lease(owner, cancel)

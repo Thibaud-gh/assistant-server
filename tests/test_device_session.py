@@ -8,6 +8,8 @@ import unittest
 
 import numpy as np
 
+from assistant_server.asr.limits import MAX_SAMPLES
+from assistant_server.judges.barge import Barge
 from assistant_server.planner.actions import CATALOG
 from assistant_server.session import DeviceSession
 from assistant_server.testing import (
@@ -17,6 +19,7 @@ from assistant_server.testing import (
     Recogniser,
     Rules,
     ScriptedAssistant,
+    ScriptedTurn,
     speech,
     wait,
 )
@@ -104,6 +107,123 @@ class SimpleCaseTests(SessionTest):
         self.assertEqual({len(pcm) for pcm in self.device.played}, {320}, "20 ms pieces at 16 kHz")
         self.assertTrue(wait(lambda: self.device.states()[-1:] == ["idle"], 2), self.device.states())
         self.assertEqual(self.device.states(), ["listening", "thinking", "speaking", "idle"])
+
+    def test_the_recognisers_go_on_hearing_after_an_end_of_speech_proposal(self):
+        self.make()
+        self.assistant.begin = lambda session, owner: None  # nobody commits the capture
+        self.request(30)
+        turn = self.asr.turns[self.engine.session]
+        self.engine.endpoint_boundary = 30 * 320
+        self.say(20)
+        self.assertEqual(turn.count, (30 + 12 + 20) * 320)
+
+    def ended(self):
+        return self.engine.session is None and self.device.states()[-1] == "idle"
+
+    def test_a_capture_in_which_nobody_speaks_ends_by_itself(self):
+        self.make()
+        self.session.start_turn()
+        self.say(7 * 50, QUIET)
+        self.assertIsNotNone(self.engine.session)
+        self.say(2 * 50, QUIET)
+        self.assertTrue(self.ended(), self.device.states())
+        self.assertIn("cancel:nothing_said", self.assistant.turns[0].calls)
+        # Speech, or a word the detector missed, keeps it open.
+        self.session.start_turn()
+        self.say(5)
+        self.engine.turn_endpoint.proposed = True  # no end of speech in this test
+        self.say(10 * 50, QUIET)
+        self.assertIsNotNone(self.engine.session)
+        self.session.start_turn()
+        self.say(1, QUIET)
+        self.asr.turns[self.engine.session].request_snapshot(0, 320)
+        self.assertTrue(wait(lambda: self.engine.words_heard))
+        self.say(10 * 50, QUIET)
+        self.assertIsNotNone(self.engine.session)
+
+    def test_a_capture_with_no_end_of_speech_is_answered_at_its_limit(self):
+        self.make(listen_ms=0)
+        self.session.start_turn()
+        for _ in range(65):
+            self.say(50)
+        turn = self.assistant.turns[0]
+        self.assertIsNone(self.engine.session)
+        self.assertEqual(self.device.states(), ["listening", "thinking"])
+        self.assertTrue(wait(lambda: turn.heard), self.logged)
+        self.assertEqual(turn.calls, ["end_audio"])
+        self.assertEqual(self.asr.turns[turn.owner].count, MAX_SAMPLES)
+        self.assertNotIn("session.error", [event for event, _ in self.logged])
+
+    def test_a_turn_the_assistant_cannot_begin_leaves_nothing_open(self):
+        self.make()
+
+        def begin(session, owner):
+            raise RuntimeError("no planner")
+
+        self.assistant.begin = begin
+        self.session.start_turn()
+        self.say(20)
+        self.assertIsNone(self.engine.session)
+        self.assertIsNone(self.engine.stream_id())
+        self.assertEqual([f["detail"] for e, f in self.logged if e == "session.error"], ["no planner"])
+        self.assertEqual(self.device.states()[-1:], ["idle"])
+
+    def test_nothing_starts_once_the_session_is_closed(self):
+        entered, go = threading.Event(), threading.Event()
+        self.make(gate=lambda trigger: entered.set() or go.wait(5) and None)
+        self.session.start_turn()  # under way when the session is closed
+        self.assertTrue(entered.wait(5))
+        self.session.start_turn()  # still queued
+        closing = threading.Thread(target=self.session.close)
+        closing.start()
+        self.assertTrue(wait(self.engine.closed.is_set))
+        go.set()
+        closing.join(5)
+        self.assertFalse(any(thread.is_alive() for thread in self.session._threads))
+        self.assertEqual((self.assistant.turns, self.asr.turns, Endpoint.made), ([], {}, []))
+
+    def test_a_turn_that_starts_as_the_session_closes_is_ended_with_it(self):
+        self.make()
+        begin, entered, go = self.assistant.begin, threading.Event(), threading.Event()
+
+        def slow(session, owner):
+            entered.set()
+            go.wait(5)
+            return begin(session, owner)
+
+        self.assistant.begin = slow
+        self.session.start_turn()
+        self.assertTrue(entered.wait(5))
+        closing = threading.Thread(target=self.session.close)
+        closing.start()
+        self.assertTrue(wait(self.engine.closed.is_set))
+        go.set()
+        closing.join(5)
+        self.assertIn("cancel:disconnect", self.assistant.turns[0].calls)
+        self.assertTrue(all(turn.cancelled for turn in self.asr.turns.values()))
+        self.assertTrue(all(endpoint.closed for endpoint in Endpoint.made))
+
+    def test_a_replay_is_a_turn_like_any_other(self):
+        self.make()
+        self.session.start_turn("replay")
+        self.say(30)
+        self.say(12, QUIET)
+        self.assertTrue(wait(lambda: self.assistant.turns and self.assistant.turns[0].finished.is_set()))
+        self.assertEqual(self.assistant.sources, ["replay"])
+        self.session.close()
+
+    def test_a_turn_given_to_another_assistant_uses_its_stores(self):
+        self.make()
+        self.assistant.custom_skills = "live"
+        other = ScriptedAssistant()
+        other.custom_skills = "apart"
+        self.assertEqual(self.engine.custom_skill_store(), "live")
+        self.assistant.begin = other.begin
+        self.session.start_turn("replay")
+        self.session.idle()
+        self.assertEqual(self.engine.custom_skill_store(), "apart")
+        self.assertIsNone(self.engine.interaction_store())
+        other.custom_skills = None  # a stand-in store: nothing to ask at the end
 
     def test_what_is_needed_is_said(self):
         assistant = ScriptedAssistant()
@@ -198,6 +318,74 @@ class SimpleCaseTests(SessionTest):
         self.assertEqual(self.stops, ["stop", "stop"])
 
 
+class QuestionTurn(ScriptedTurn):
+    """Answers with a question: the device listens again once it has been heard."""
+
+    def _answer(self):
+        self.session.refresh_input(self.owner, self.revision)
+        wait(lambda: self.heard is not None)
+        self.session.commit_input(self.owner, self.cancelled)
+        self.session.stream_speech(iter([speech(5, 50)]), self.owner, self.cancelled, follow_up=True)
+        self.session.event("assistant.done", {"session": self.owner}, owner=self.owner)
+        self.finished.set()
+
+
+class QuestionTests(SessionTest):
+    def ask(self):
+        """A question was said, and its last 0.4 s are still being heard."""
+        self.make(output_latency_s=0.4, stop=lambda: self.stops.append("stop"))
+        begin = self.assistant.begin
+
+        def first(session, owner):
+            self.assistant.begin = begin
+            self.assistant.sources.append(session.capture_source)
+            self.assistant.turns.append(QuestionTurn(self.assistant, session, owner))
+            return self.assistant.turns[-1]
+
+        self.assistant.begin = first
+        self.request()
+        turn = self.assistant.turns[0]
+        self.assertTrue(wait(turn.finished.is_set), self.logged)
+        self.session.idle()
+        self.assertIn(turn.owner, self.session._questions)
+        return turn
+
+    def test_the_device_listens_for_the_answer(self):
+        self.ask()
+        self.assertTrue(wait(lambda: len(self.assistant.turns) == 2))
+        self.assertEqual(self.assistant.sources, ["button", "followup"])
+
+    def test_a_turn_the_person_starts_first_is_kept(self):
+        self.ask()
+        mine = self.session.start_turn("wake_word")
+        time.sleep(0.7)
+        self.session.idle()
+        self.assertEqual(self.assistant.sources, ["button", "wakeword"])
+        self.assertEqual(self.engine.session, mine)
+        self.assertEqual(self.assistant.turns[1].calls, [])
+
+    def test_a_cancel_while_the_question_ends_opens_nothing(self):
+        turn = self.ask()
+        self.session.cancel("user")
+        self.session.idle()
+        self.assertEqual(self.stops, ["stop", "stop"])
+        self.assertEqual(self.device.states()[-1], "idle")
+        self.assertIn({"event": "cancelled", "turn_id": turn.owner, "reason": "user"}, self.device.events)
+        time.sleep(0.7)
+        self.session.idle()
+        self.assertEqual(len(self.assistant.turns), 1)
+
+    def test_a_cancel_closes_the_window_after_a_reply(self):
+        self.make()
+        self.request()
+        self.assertTrue(wait(lambda: self.engine.interactive_waiting))
+        self.session.cancel()
+        self.session.idle()
+        self.assertEqual(self.device.states()[-1], "idle")
+        self.say(20)
+        self.assertEqual(len(self.assistant.turns), 1)
+
+
 class EchoTests(SessionTest):
     """echo_cancelled: listened to over its replies, or not at all while one may be heard."""
 
@@ -255,7 +443,9 @@ class EchoTests(SessionTest):
 class PauseTests(SessionTest):
     """pause= and resume=: speech over a reply holds it while a judge decides."""
 
-    def barge(self, verdict):
+    def hold(self, verdict):
+        """A reply held for speech over it: (its turn, the pause, the event that lets the
+        judge answer `verdict` once it is asked)."""
         self.make(
             listen_ms=0,
             reply_frames=150,
@@ -277,6 +467,10 @@ class PauseTests(SessionTest):
         self.assertTrue(wait(lambda: "pause" in self.device.calls))
         barge = self.engine.barge
         self.assertIsNotNone(barge, "the reply is held")
+        return turn, barge, decide
+
+    def barge(self, verdict):
+        turn, barge, decide = self.hold(verdict)
         held = len(self.device.played)
         time.sleep(0.1)
         self.session.idle()
@@ -295,6 +489,7 @@ class PauseTests(SessionTest):
         self.assertEqual(self.device.calls, ["stop", "pause", "resume"], "the first stop: the trigger")
         self.assertNotIn("cancel:speech_barge_in", turn.calls)
         self.assertIn("cancel:barge_ignored", self.assistant.turns[1].calls)
+        self.assertEqual(self.device.states()[-2:], ["listening", "speaking"])
         self.assertTrue(wait(turn.finished.is_set, 6), "the reply went on to its end")
 
     def test_a_request_over_the_reply_stops_it(self):
@@ -305,6 +500,60 @@ class PauseTests(SessionTest):
     def test_without_echo_cancellation_nothing_pauses(self):
         self.make(pause=self.device.pause, resume=self.device.resume)
         self.assertFalse(self.engine.barge_ready())
+
+
+class PauseEdgeTests(SessionTest):
+    hold, reply_out = PauseTests.hold, PauseTests.reply_out
+
+    def test_a_wake_word_handled_before_an_ignore_is_acted_on_keeps_its_turn(self):
+        turn, barge, decide = self.hold("ignore")
+        barge.heard("um", ended=True)
+        with self.engine.packet_lock:
+            # The verdict is there and waits for the packet being handled: a wake word.
+            decide.set()
+            self.assertTrue(wait(lambda: barge.verdict == "ignore"))
+            new = self.engine.begin("wakeword")
+        self.assertTrue(wait(barge.decided.is_set), self.logged)
+        self.session.idle()
+        self.assertEqual((self.engine.session, self.engine.asr_owner), (new, new))
+        self.assertIs(self.engine.brain_turn, self.assistant.turns[2])
+        self.assertEqual(self.assistant.turns[2].calls, [])
+        self.assertIn("cancel:speech_barge_in", turn.calls)
+        self.assertNotIn("resume", self.device.calls)
+
+    def test_the_assistant_s_switch_turns_the_pause_off(self):
+        self.make(
+            listen_ms=0,
+            reply_frames=150,
+            echo_cancelled=True,
+            pause=self.device.pause,
+            resume=self.device.resume,
+        )
+        self.assistant.barge_pause = False
+        self.request()
+        self.assertTrue(wait(lambda: self.device.played), self.logged)
+        turn = self.assistant.turns[0]
+        self.resume_over_the_reply(turn)
+        self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
+        self.assertIn("cancel:speech_barge_in", turn.calls)
+        self.assertNotIn("pause", self.device.calls)
+
+    def test_a_pause_that_ended_before_it_started_leaves_no_judge(self):
+        for during in (False, True):
+            judges = []
+
+            def factory():
+                judges.append(Judge())
+                if during:
+                    barge.abandon("new_wake")
+                return judges[-1]
+
+            barge = Barge("turn", None, "Hi.", lambda *a: None, lambda *a, **k: None, factory=factory)
+            if not during:
+                barge.abandon("new_wake")
+            barge.start()
+            self.assertEqual([judge.closed for judge in judges], [True] * during)
+            self.assertEqual(barge.timers, [])
 
 
 class Recordings:

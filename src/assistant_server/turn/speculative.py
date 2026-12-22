@@ -279,6 +279,7 @@ class SpeculativeTurn(AssistantTurn):
         child.asr_alternatives = list(alternatives or [])
         child.second_source = self
         child.carry, child.taken_back = self.carry, self.taken_back
+        child.corrects = previous if previous is not None and previous.early else None
         child.endpoint_at = self.endpoint_at
         self.mark("attempt", number=self.attempts + 1, committed=committed, text=text[:200])
         box.append(child)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -51,6 +52,9 @@ class AssistantTurn:
         self.cloud_pending = False
         self.second_sent = None
         self.speech_over = threading.Event()
+        # The attempt whose early answer the final transcript did not bear out, when this one
+        # replaces it (SpeculativeTurn._start).
+        self.corrects = None
         # Actions sent to the device, including one not yet acknowledged.
         self.actions_begun = []
         # How long the device listens on after this turn's reply (0: not at all).
@@ -192,7 +196,11 @@ class AssistantTurn:
         identity = (
             uuid.uuid4()
             if action == "skills.state"
-            else uuid.uuid5(uuid.UUID(self.owner), "assistant:" + str(index))
+            # The same action of the same turn keeps its id, so a device that is sent it twice
+            # carries it out once; a corrected one (another attempt of this turn) has its own.
+            else uuid.uuid5(
+                uuid.UUID(self.owner), "assistant:%s:%s" % (index, json.dumps(value, sort_keys=True))
+            )
         )
         request = {
             "version": 1,
