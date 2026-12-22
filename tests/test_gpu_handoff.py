@@ -10,14 +10,6 @@ class Model:
     def __init__(self, name, events):
         self.name = name
         self.events = events
-        self.device = "cuda:0"
-        self.fail_cpu = False
-
-    def move_to(self, device):
-        self.events.append((self.name, device))
-        self.device = device
-        if device == "cpu" and self.fail_cpu:
-            raise RuntimeError("partly moved fixture")
 
 
 class Backend:
@@ -35,16 +27,16 @@ class Backend:
 
 
 class GpuHandoffTests(unittest.TestCase):
-    def create(self, offload_aux=True):
+    def create(self):
         events = []
         models = {name: Model(name, events) for name in ("qwen", "other", "nemotron")}
         handoff = GpuHandoff(models)
         backend = Backend(events)
-        handoff.set_backend(backend, offload_aux=offload_aux)
+        handoff.set_backend(backend)
         return handoff, models, backend, events
 
     def test_resident_mode_keeps_all_model_weights_in_place_for_speech_and_asr(self):
-        handoff, models, backend, events = self.create(offload_aux=False)
+        handoff, models, backend, events = self.create()
 
         class Cuda:
             def synchronize(self):
@@ -55,7 +47,7 @@ class GpuHandoffTests(unittest.TestCase):
 
         models["qwen"].torch = type("Torch", (), {"cuda": Cuda()})()
         with handoff.speech_lease(None, threading.Event()):
-            self.assertTrue(all(model.device == "cuda:0" for model in models.values()))
+            pass
         generation = handoff.new_turn("capture")
         with handoff.asr_lease(generation, threading.Event()):
             pass
@@ -71,7 +63,7 @@ class GpuHandoffTests(unittest.TestCase):
         )
 
     def test_resident_mode_new_capture_cancels_speech_but_waits_for_backend_park(self):
-        handoff, models, backend, events = self.create(offload_aux=False)
+        handoff, models, backend, events = self.create()
         active = threading.Event()
         release = threading.Event()
         asr = threading.Event()
@@ -99,14 +91,13 @@ class GpuHandoffTests(unittest.TestCase):
         self.assertTrue(asr.wait(1))
         speaker.join()
         recognizer.join()
-        self.assertFalse(any(name in models for name, device in events))
         self.assertEqual(events, [("speech", "active"), ("speech", "parked"), ("speech", "parked")])
 
     def test_overlap_lets_speech_start_beside_the_turns_last_recognition_pass(self):
         events = []
         models = {name: Model(name, events) for name in ("qwen", "nemotron")}
         handoff = GpuHandoff(models)
-        handoff.set_backend(Backend(events), offload_aux=False, overlap=True)
+        handoff.set_backend(Backend(events), overlap=True)
 
         class Cuda:
             def synchronize(self):
@@ -153,7 +144,7 @@ class GpuHandoffTests(unittest.TestCase):
 
     def test_a_paused_reply_goes_on_being_made_beside_the_next_capture_only(self):
         handoff, events = GpuHandoff({"qwen": Model("qwen", [])}), []
-        handoff.set_backend(Backend(events), offload_aux=False, overlap=True)
+        handoff.set_backend(Backend(events), overlap=True)
         handoff.new_turn("reply")
         cancel = threading.Event()
         with handoff.speech_lease("reply", cancel):
@@ -172,14 +163,14 @@ class GpuHandoffTests(unittest.TestCase):
         self.assertIsNone(handoff.phase)
 
     def test_without_overlap_a_reply_still_being_made_cannot_be_kept(self):
-        handoff, models, backend, events = self.create(offload_aux=False)
+        handoff, models, backend, events = self.create()
         handoff.new_turn("reply")
         with handoff.speech_lease("reply", threading.Event()):
             self.assertFalse(handoff.keep_speech("reply"))
         self.assertTrue(handoff.keep_speech("reply"), "made whole: nothing of it needs the GPU")
 
     def test_without_overlap_speech_waits_for_recognition(self):
-        handoff, models, backend, events = self.create(offload_aux=False)
+        handoff, models, backend, events = self.create()
         generation = handoff.new_turn("turn")
         spoke = threading.Event()
 
@@ -194,50 +185,19 @@ class GpuHandoffTests(unittest.TestCase):
         self.assertTrue(spoke.wait(1))
         speaker.join()
 
-    def test_overlap_is_refused_when_models_are_moved(self):
-        handoff = GpuHandoff({"qwen": Model("qwen", [])})
-        with self.assertRaises(ValueError):
-            handoff.set_backend(Backend([]), offload_aux=True, overlap=True)
-
-    def test_startup_parks_aux_and_restores_only_after_speech_park(self):
+    def test_a_startup_lease_is_refused_after_a_capture(self):
         handoff, models, backend, events = self.create()
-        with handoff.speech_lease(None, threading.Event()):
-            self.assertEqual(models["other"].device, "cpu")
-            self.assertEqual(models["nemotron"].device, "cpu")
-            self.assertEqual(models["qwen"].device, "cuda:0")
-        self.assertEqual(
-            events,
-            [
-                ("other", "cpu"),
-                ("nemotron", "cpu"),
-                ("speech", "active"),
-                ("speech", "parked"),
-                ("other", "cuda:0"),
-                ("nemotron", "cuda:0"),
-            ],
-        )
         handoff.new_turn("capture")
         with self.assertRaises(HandoffCancelled):
             with handoff.speech_lease(None, threading.Event()):
                 self.fail("stale startup entered")
 
-    def test_partial_offload_failure_recovers_both_auxiliary_models(self):
-        handoff, models, backend, events = self.create()
-        models["nemotron"].fail_cpu = True
-        with self.assertRaisesRegex(RuntimeError, "partly moved"):
-            with handoff.speech_lease(None, threading.Event()):
-                self.fail("failed transfer entered")
-        self.assertTrue(all(model.device == "cuda:0" for model in models.values()))
-        self.assertNotIn(("speech", "active"), events)
-        self.assertEqual(events[-3:], [("speech", "parked"), ("other", "cuda:0"), ("nemotron", "cuda:0")])
-
-    def test_failed_speech_parking_does_not_restore_asrs_into_unknown_gpu_budget(self):
+    def test_after_a_failed_parking_nothing_uses_the_gpu(self):
         handoff, models, backend, events = self.create()
         backend.fail_park = True
         with self.assertRaisesRegex(RuntimeError, "recovery failed"):
             with handoff.speech_lease(None, threading.Event()):
                 pass
-        self.assertEqual(models["other"].device, "cpu")
         generation = handoff.new_turn("capture")
         with self.assertRaisesRegex(RuntimeError, "recovery failed"):
             with handoff.asr_lease(generation, threading.Event()):
@@ -262,7 +222,6 @@ class GpuHandoffTests(unittest.TestCase):
         self.assertTrue(cancel.is_set())
         self.assertTrue(finished.wait(1))
         thread.join()
-        self.assertTrue(all(model.device == "cuda:0" for model in models.values()))
 
 
 if __name__ == "__main__":

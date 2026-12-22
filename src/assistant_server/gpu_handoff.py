@@ -1,4 +1,4 @@
-"""Turn-owned GPU phases; model copies and worker callbacks never hold a condition lock."""
+"""Turn-owned GPU phases; the voice's worker is never called under the condition lock."""
 
 from __future__ import annotations
 from contextlib import contextmanager
@@ -15,7 +15,6 @@ class GpuHandoff:
         self.models = models
         self.log = log
         self.backend = None
-        self.offload_aux = True
         self.condition = threading.Condition()
         # Speech may start while the turn's own recognition pass is still running
         # (set_backend(overlap=True)): with every model resident nothing moves, and
@@ -43,11 +42,9 @@ class GpuHandoff:
             return ("asr", self.asr_token)
         return None
 
-    def set_backend(self, backend, offload_aux=True, overlap=False):
-        if type(offload_aux) is not bool or type(overlap) is not bool:
-            raise ValueError("offload_aux and overlap must be booleans")
-        if overlap and offload_aux:
-            raise ValueError("Speech can only overlap recognition when no model is moved")
+    def set_backend(self, backend, overlap=False):
+        if type(overlap) is not bool:
+            raise ValueError("overlap must be a boolean")
         with self.condition:
             if self.phase is not None:
                 raise RuntimeError("Cannot change speech backend during GPU work")
@@ -56,7 +53,6 @@ class GpuHandoff:
             if self.backend is not None and self.backend is not backend:
                 raise RuntimeError("Speech backend is already configured")
             self.backend = backend
-            self.offload_aux = offload_aux
             self.overlap = overlap
 
     def keep_speech(self, owner):
@@ -95,17 +91,9 @@ class GpuHandoff:
         if startup and self.generation:
             raise HandoffCancelled("Startup speech lease cannot follow a capture")
 
-    def _aux(self, device):
-        if not self.offload_aux:
-            return
-        # Every recogniser but the main one (Nemotron live) may be parked.
-        for name, model in self.models.items():
-            if name != "qwen":
-                model.move_to(device)
-
     def _release_cuda_cache(self):
-        # The resident path keeps all weights in place. Only unused allocator
-        # blocks left by completed ASR turns are returned before worker activation.
+        # The recognisers' weights stay in place. Only unused allocator blocks
+        # left by completed ASR turns are returned before worker activation.
         # No import or CUDA initialization is needed for model-free test adapters.
         torch = getattr(self.models.get("qwen", next(iter(self.models.values()))), "torch", None)
         if torch is not None:
@@ -129,7 +117,6 @@ class GpuHandoff:
             # Not beside a paused reply still being made: it parks when it has ended.
             if self.backend is not None and not beside_speech:
                 self.backend.park()
-                self._aux("cuda:0")
             with self.condition:
                 self._check(cancel, generation=generation)
             yield
@@ -158,10 +145,8 @@ class GpuHandoff:
             beside_asr = self.asr_token is not None
         started = time.perf_counter()
         try:
-            # Include even a partly moved model in recovery if a transfer fails.
-            self._aux("cpu")
             # Not while recognition runs: synchronize would wait for its kernels.
-            if not self.offload_aux and not beside_asr:
+            if not beside_asr:
                 self._release_cuda_cache()
             with self.condition:
                 self._check(cancel, generation=generation, owner=owner, startup=startup)
@@ -172,24 +157,17 @@ class GpuHandoff:
                 "gpu.speech.ready",
                 session=owner,
                 prepare_ms=round((time.perf_counter() - started) * 1000, 2),
-                offload_aux=self.offload_aux,
                 beside_asr=beside_asr,
             )
             yield
         finally:
             recovery_error = None
-            # The voice parks (backend.park: what can leave the GPU leaves) before the
-            # auxiliary recognisers come back to it, so they never overlap on a card too small
-            # to hold both at once.
+            # The voice parks before recognition goes on (backend.park: what can leave the GPU
+            # leaves).
             try:
                 self.backend.park()
             except Exception as error:
                 recovery_error = error
-            if recovery_error is None:
-                try:
-                    self._aux("cuda:0")
-                except Exception as error:
-                    recovery_error = error
             with self.condition:
                 if recovery_error is not None:
                     self.fault = recovery_error

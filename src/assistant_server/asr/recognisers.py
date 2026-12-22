@@ -175,9 +175,9 @@ class Recognisers:
             if callable(getattr(model, "expect", None)):
                 model.expect(words, active=active)
 
-    def set_speech_backend(self, speech, offload_aux=True, overlap=False):
+    def set_speech_backend(self, speech, overlap=False):
         """Configure before serving captures; backend exposes park()/activate(cancel)."""
-        self.gpu.set_backend(speech, offload_aux=offload_aux, overlap=overlap)
+        self.gpu.set_backend(speech, overlap=overlap)
 
     def keep_speech(self, owner):
         """The reply of turn `owner` is paused: the next capture (begin) lets its speech go on

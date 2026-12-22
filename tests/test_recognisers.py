@@ -44,7 +44,7 @@ class ComparisonTests(unittest.TestCase):
         new_done = threading.Event()
         speech_finished = threading.Event()
 
-        class Movable(Model):
+        class Slow(Model):
             first = True
 
             def transcribe(self, audio):
@@ -55,9 +55,6 @@ class ComparisonTests(unittest.TestCase):
                     release.wait(3)
                 return super().transcribe(audio)
 
-            def move_to(self, device):
-                movements.append((self.name, device))
-
         class Backend:
             def activate(self, cancel):
                 movements.append(("speech", "active"))
@@ -65,7 +62,7 @@ class ComparisonTests(unittest.TestCase):
             def park(self):
                 movements.append(("speech", "parked"))
 
-        service = TestRecognisers({name: Movable(name) for name in MODELS})
+        service = TestRecognisers({name: Slow(name) for name in MODELS})
         service.set_speech_backend(Backend())
         rows = []
 
@@ -90,7 +87,7 @@ class ComparisonTests(unittest.TestCase):
         thread = threading.Thread(target=speech)
         thread.start()
         self.assertFalse(entered.wait(0.05))
-        self.assertNotIn(("nemotron", "cpu"), movements)
+        self.assertNotIn(("speech", "active"), movements)
         release.set()
         self.assertTrue(entered.wait(1))
         boundary = len(rows)
@@ -107,20 +104,17 @@ class ComparisonTests(unittest.TestCase):
         thread.join()
         self.assertEqual({row["model"] for row in rows[boundary:] if row["final"]}, set(MODELS))
         self.assertEqual({name for name, count in seen if count == 640}, set(MODELS))
-        self.assertFalse(any(name == "qwen" for name, device in movements))
         activate = movements.index(("speech", "active"))
-        self.assertEqual(
-            movements[activate + 1 : activate + 3], [("speech", "parked"), ("nemotron", "cuda:0")]
-        )
+        self.assertEqual(movements[activate + 1], ("speech", "parked"))
 
-    def test_superseded_pending_speech_never_moves_models_or_activates_backend(self):
+    def test_superseded_pending_speech_never_activates_backend(self):
         blocked = threading.Event()
         release = threading.Event()
         finished = threading.Event()
         cancelled = threading.Event()
         moves = []
 
-        class SlowMovable(Model):
+        class Slow(Model):
             first = True
 
             def transcribe(self, audio):
@@ -130,9 +124,6 @@ class ComparisonTests(unittest.TestCase):
                     release.wait(3)
                 return super().transcribe(audio)
 
-            def move_to(self, device):
-                moves.append((self.name, device))
-
         class Backend:
             def activate(self, cancel):
                 moves.append(("speech", "active"))
@@ -140,7 +131,7 @@ class ComparisonTests(unittest.TestCase):
             def park(self):
                 moves.append(("speech", "parked"))
 
-        service = TestRecognisers({name: SlowMovable(name) for name in MODELS})
+        service = TestRecognisers({name: Slow(name) for name in MODELS})
         service.set_speech_backend(Backend())
         first = service.begin(OLD, lambda row: None, lambda owner: None)
         first.feed(np.zeros(16000, dtype=np.int16))
@@ -164,7 +155,6 @@ class ComparisonTests(unittest.TestCase):
         service.close()
         thread.join()
         self.assertNotIn(("speech", "active"), moves)
-        self.assertFalse(any(device == "cpu" for name, device in moves))
 
     def test_eof_silence_flush_is_virtual_bounded_and_cancelable(self):
         turn = AudioTurn(OLD)
