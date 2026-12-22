@@ -10,6 +10,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
 from unittest import mock
 import wave
@@ -30,11 +31,17 @@ from assistant_server.tts.breeze import __main__ as command
 FAKE_WORKER = textwrap.dedent(
     """
     import sys
+    import time
     import numpy as np
     from assistant_server.tts.breeze.worker import serve
 
+    LOAD_S = 0
+
     class Engine:
         active = False
+
+        def __init__(self):
+            time.sleep(LOAD_S)
 
         def activate(self):
             self.active = True
@@ -61,9 +68,12 @@ FAKE_WORKER = textwrap.dedent(
 
 
 class StandInVoice(BreezeVoice):
+    load_s = 0
+
     def worker(self):
         work = Path(self.work)
-        return [sys.executable, "-c", FAKE_WORKER], work, self.environment(), work / "worker.log"
+        program = FAKE_WORKER.replace("LOAD_S = 0", "LOAD_S = %g" % self.load_s)
+        return [sys.executable, "-c", program], work, self.environment(), work / "worker.log"
 
 
 class Recognisers:
@@ -80,8 +90,8 @@ class Recognisers:
     @contextmanager
     def speech_lease(self, owner, cancel):
         self.calls.append(("lease", owner))
-        self.backend.activate(cancel)
         try:
+            self.backend.activate(cancel)
             yield
         finally:
             self.backend.park()
@@ -214,6 +224,46 @@ class WorkerTests(unittest.TestCase):
             cancel.set()
         # The worker is still usable afterwards.
         self.assertEqual(len(np.concatenate(list(voice.chunks("Again.", threading.Event())))), 8000)
+
+    def test_alone_on_the_gpu_a_worker_that_died_between_replies_is_replaced(self):
+        voice, events = self.voice()
+        list(voice.chunks("Hello.", threading.Event()))
+        voice.process.kill()
+        voice.process.wait()
+        self.assertEqual(len(np.concatenate(list(voice.chunks("Again.", threading.Event())))), 8000)
+
+    def test_a_reply_cancelled_while_the_voice_loads_leaves_it_loading(self):
+        recognisers = Recognisers()
+        voice, events = self.voice(recognisers)
+        voice.load_s = 1.5
+        cancel = threading.Event()
+        threading.Timer(0.3, cancel.set).start()
+        started = time.monotonic()
+        self.assertEqual(list(voice.chunks("Hello.", cancel, owner="turn-1")), [])
+        self.assertLess(time.monotonic() - started, 1.2, "the next request does not wait for the load")
+        self.assertEqual(recognisers.calls[-1], ("released", "turn-1"))
+        loading = voice.process
+        spoken = np.concatenate(list(voice.chunks("Again.", threading.Event(), owner="turn-2")))
+        self.assertEqual(len(spoken), 8000)
+        self.assertIs(voice.process, loading, "one load")
+
+    def test_a_voice_that_leaves_the_gpu_does_not_load_beside_the_recognisers(self):
+        voice, events = self.voice(Recognisers())
+        voice.resident, voice.load_s = False, 5
+        cancel = threading.Event()
+        threading.Timer(0.3, cancel.set).start()
+        self.assertEqual(list(voice.chunks("Hello.", cancel, owner="turn-1")), [])
+        self.assertIsNone(voice.process)
+
+    def test_too_long_a_text_is_refused_and_the_worker_lives(self):
+        voice, events = self.voice()
+        list(voice.chunks("Hello.", threading.Event()))
+        worker = voice.process
+        for text in ("", "a " * 801):
+            with self.assertRaisesRegex(ValueError, "1 to 1600 characters"):
+                list(voice.chunks(text, threading.Event()))
+        self.assertIs(voice.process, worker)
+        self.assertIsNone(worker.poll())
 
 
 class CommandTests(unittest.TestCase):

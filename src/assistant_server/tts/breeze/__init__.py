@@ -32,8 +32,9 @@ import numpy as np
 
 from ... import models
 from ...config import current
+from ...gpu_handoff import HandoffCancelled
 from .. import styles
-from .worker import PREFIX
+from .worker import MAX_TEXT, PREFIX
 
 # The voices that come with the package.
 VOICES = Path(__file__).with_name("voices")
@@ -101,6 +102,8 @@ class BreezeVoice:
         self.write_lock = threading.Lock()
         self.closed = False
         self.loaded = False
+        # The id of the activate command that is loading the model, until it is answered.
+        self.loading = None
         self.lifecycle_lock = threading.Lock()
         self.process_lock = threading.RLock()
         self.closing = False
@@ -254,6 +257,18 @@ class BreezeVoice:
                         pass
             self.process = None
             self.loaded = False
+            self.loading = None
+
+    @staticmethod
+    def _done(response, identity):
+        """The stats of the worker's answer to command `identity`; None while it has not come."""
+        if response is None or response.get("event") == "boot":
+            return None
+        if response.get("id") != identity:
+            raise RuntimeError("Unexpected worker response")
+        if response.get("event") == "error":
+            raise RuntimeError("Breeze " + response.get("error", "error"))
+        return response.get("stats", {}) if response.get("event") == "done" else None
 
     def _rpc(self, op, cancel=None, timeout=30):
         with self.rpc_lock:
@@ -270,20 +285,35 @@ class BreezeVoice:
                         self._send({"op": "cancel", "id": identity})
                         sent_cancel = True
                         deadline = min(deadline, time.monotonic() + 10)
-                    response = self._poll(deadline)
-                    if response is None:
-                        continue
-                    if response.get("event") == "boot":
-                        continue
-                    if response.get("id") != identity:
-                        raise RuntimeError("Unexpected worker response")
-                    if response.get("event") == "error":
-                        raise RuntimeError("Breeze " + response.get("error", "error"))
-                    if response.get("event") == "done":
-                        return response.get("stats", {})
+                    stats = self._done(self._poll(deadline), identity)
+                    if stats is not None:
+                        return stats
             except Exception:
                 self._terminate()
                 raise
+
+    def _load(self, cancel):
+        """The first activate of a worker, which loads the model: minutes. A reply cancelled
+        meanwhile stops waiting, not the load: the next one waits for the same load."""
+        with self.rpc_lock:
+            if self.closing:
+                raise RuntimeError("TTS backend is closing")
+            self.start()
+            if self.loading is None:
+                identity = uuid.uuid4().hex
+                self._send({"op": "activate", "id": identity})
+                self.loading = identity
+            deadline = time.monotonic() + FIRST_LOAD_S
+            try:
+                while not cancel.is_set():
+                    stats = self._done(self._poll(deadline), self.loading)
+                    if stats is not None:
+                        self.loading = None
+                        return stats
+            except Exception:
+                self._terminate()
+                raise
+        raise HandoffCancelled("Reply cancelled while the voice loads")
 
     # ---- the GPU -----------------------------------------------------------------------
 
@@ -305,13 +335,18 @@ class BreezeVoice:
             with self.gpu.speech_lease(owner, cancel):
                 yield
         else:
-            # Alone on the GPU: it activates once and stays.
-            if not self.loaded:
+            # Alone on the GPU: it activates once and stays, for as long as its worker lives.
+            if not self.ready():
                 self.activate(cancel)
             yield
 
+    def ready(self):
+        """Whether the worker is running with the model loaded."""
+        process = self.process
+        return self.loaded and process is not None and process.poll() is None
+
     def activate(self, cancel):
-        stats = self._rpc("activate", cancel, timeout=FIRST_LOAD_S if not self.loaded else 30)
+        stats = self._rpc("activate", cancel) if self.ready() else self._load(cancel)
         self.loaded = True
         self.log("tts.breeze.active", **stats)
         return stats
@@ -321,6 +356,13 @@ class BreezeVoice:
             if self.process is None:
                 return {}
             if self.process.poll() is not None:
+                self._terminate()
+                return {"worker_reset": True}
+            if self.loading is not None:
+                # A reply was cancelled during the load. A voice that stays on the GPU goes on
+                # loading; one that must leave it to the recognisers starts again later.
+                if self.resident:
+                    return {}
                 self._terminate()
                 return {"worker_reset": True}
             try:
@@ -409,6 +451,8 @@ class BreezeVoice:
     def chunks(self, text, cancel, on_chunk=None, owner=None, style=None):
         """int16 audio at 16 kHz for `text` in `style` (tts.styles.STYLES, or None for the
         voice as described), made ahead of playback in a thread of its own."""
+        if not 0 < len(text) <= MAX_TEXT:
+            raise ValueError("Speech is 1 to %d characters at a time, not %d" % (MAX_TEXT, len(text)))
         ready = queue.Queue(maxsize=32)
         stop = threading.Event()
         finished = threading.Event()
@@ -501,7 +545,7 @@ class BreezeVoice:
                 return
             try:
                 try:
-                    if self.process is not None and self.process.poll() is None:
+                    if self.ready():
                         self._rpc("close", timeout=5)
                 except Exception:
                     pass
