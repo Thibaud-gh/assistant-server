@@ -43,7 +43,8 @@ def hide_harmless_warnings():
 def planner(config=None, log=None):
     """The Claude CLI planner (Sonnet, medium effort) on the `claude` command's own sign-in,
     with the services that are set up (assistant_server.services)."""
-    from .planner.claude_cli import ClaudeCLIPlanner, claude_env, claude_executable
+    from .planner.claude_cli import ClaudeCLIPlanner
+    from .planner.claude_process import claude_env, claude_executable
 
     config = config or current()
     executable = claude_executable()

@@ -10,7 +10,7 @@ is the guide.
 import sys
 
 from ..config import current
-from ..planner.claude_cli import claude_executable, list_connectors
+from ..planner.claude_process import claude_executable, list_connectors
 from . import status
 
 
