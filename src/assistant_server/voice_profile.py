@@ -458,25 +458,16 @@ def load(path, log=lambda *a, **kw: None):
         return None
 
 
-def load_people(path, log=lambda *a, **kw: None):
-    """The household's people: [{"id", "name", "vector" (unit, or None: no voice yet), "turns"}].
-    A file made with another speaker model keeps its people, with no voice yet."""
-    tag = model_tag()
+def read_people(path):
+    """(people, model tag) as the people file holds them (load_people's rows). A file that
+    cannot be read raises: whoever writes it back would erase the voices in it."""
     try:
         value = json.loads(Path(path).read_text())
         if not isinstance(value.get("people"), list):
             raise ValueError("Invalid voice profiles")
-        other = value.get("model") != tag
-        if other:
-            log(
-                "endpoint.voice_profile_error",
-                reason="other_speaker_model",
-                model=value.get("model"),
-                using=tag,
-            )
         people = []
-        for row in value["people"][:PEOPLE_LIMIT]:
-            vector = None if other else row.get("vector")
+        for row in value["people"]:
+            vector = row.get("vector")
             if vector is not None:
                 vector = np.asarray(vector, dtype=np.float32)
                 norm = float(np.linalg.norm(vector))
@@ -490,15 +481,35 @@ def load_people(path, log=lambda *a, **kw: None):
                     "id": row["id"],
                     "name": row["name"],
                     "vector": vector,
-                    "turns": 0 if other else int(row.get("turns") or 0),
+                    "turns": int(row.get("turns") or 0),
                 }
             )
-        return people
+        return people, value.get("model")
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ValueError("%s is not a valid people file: %s" % (path, error)) from error
+
+
+def without_voices(people):
+    """The same people with no voice yet."""
+    return [{**person, "vector": None, "turns": 0} for person in people]
+
+
+def load_people(path, log=lambda *a, **kw: None):
+    """The household's people: [{"id", "name", "vector" (unit, or None: no voice yet), "turns"}].
+    A file made with another speaker model keeps its people, with no voice yet. To listen
+    with, not to write back (read_people)."""
+    tag = model_tag()
+    try:
+        people, model = read_people(path)
     except FileNotFoundError:
         return []
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError):
         log("endpoint.voice_profile_error", reason="ignoring_invalid_people")
         return []
+    if model != tag:
+        log("endpoint.voice_profile_error", reason="other_speaker_model", model=model, using=tag)
+        people = without_voices(people)
+    return people[:PEOPLE_LIMIT]
 
 
 def save_people(path, people):
