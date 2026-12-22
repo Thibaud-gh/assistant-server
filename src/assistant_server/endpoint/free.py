@@ -36,6 +36,8 @@ import math
 
 import numpy as np
 
+from .ends import End
+
 RATE = 16000
 BLOCK = 512
 SPEECH = 0.5  # the voice detector's probability that counts as speech
@@ -149,14 +151,6 @@ LEARNED_MODEL = LearnedEnd(
 )
 
 
-@dataclass
-class Proposal:
-    samples: int  # where speech is taken to have ended (start of the silence)
-    silence: float
-    completion: float | None
-    reason: str
-
-
 class _LearnedState:
     """What the learned end of speech remembers about the stream (SpeechEnd.block)."""
 
@@ -171,13 +165,9 @@ class _LearnedState:
 
 
 class SpeechEnd:
-    """Proposes the end of speech from the audio, on a buffer and voice detector it shares
-    with its caller (SpeechEndpoint): share(audio) once, then turn_audio(pcm) with each chunk
-    and block() per voice detector block.
-
-    block() returns a Proposal once per silence that ends the request, else None.
-    After a proposal it keeps listening: when speech comes back (a resume), the next
-    silence can be proposed again. `turn` is the streaming end-of-turn model.
+    """The learned end of speech, for a capture without a device's score: a decider of
+    ends.py. block() proposes once per silence that ends the request; when speech comes back (a
+    resume), the next silence can be proposed again. `turn` is the streaming end-of-turn model.
     """
 
     def __init__(self, models, turn, learned=LEARNED_MODEL):
@@ -185,6 +175,8 @@ class SpeechEnd:
         self.turn = turn
         self.model = learned
         self.audio = None
+        # Where the request last went on from: its start, or a resume.
+        self.since = 0
         self.silence_blocks = 0
         self.run = 0  # speech blocks in a row inside a silence
         self.silence_start = None
@@ -193,17 +185,22 @@ class SpeechEnd:
         self.learned = _LearnedState()
 
     def share(self, audio):
-        """The buffer that holds the audio (its positions are the blocks')."""
         self.audio = audio
 
-    def turn_audio(self, pcm):
-        """Push one chunk to the streaming end-of-turn model."""
+    def heard(self, pcm):
         self.turn_scores = (self.turn_scores + list(self.turn.push(pcm)))[-64:]
 
-    def resumed(self):
+    def device_began(self, sample):
+        pass
+
+    def device_ended(self, sample, count):
+        return None
+
+    def resumed(self, count, speech):
         """The person went on after the proposal (the resume rule's word), so the silence after
         that is proposed in its turn. Speech the voice detector heard has seen to it; after
         speech it missed (the second recogniser's words alone) a new silence starts here."""
+        self.since = count
         if not self.proposed:
             return
         self.proposed = False
@@ -221,9 +218,9 @@ class SpeechEnd:
                 best = score
         return best
 
-    def block(self, samples, probability, propose=True):
-        """One voice detector block; a Proposal or None. With `propose` False the block only
-        updates what the decision remembers."""
+    def block(self, samples, probability, voiced, listening):
+        # Read also while no end may be proposed: it updates what the decision remembers.
+        propose = listening and samples >= self.since
         st = self.learned
         block = self.audio[samples - BLOCK : samples]
         index = samples // BLOCK - 1
@@ -302,7 +299,15 @@ class SpeechEnd:
         if not finished and silence + 1e-9 < model.cap:
             return None
         self.proposed = True
-        return Proposal(self.silence_start, round(silence, 3), completion, "learned_end")
+        return End(
+            samples,
+            {
+                "score": round(completion, 4),
+                "silence_s": round(silence, 3),
+                "rule": "learned_end",
+                "device_weight": 0.0,
+            },
+        )
 
 
 # ---------------------------------------------------------------------------------------

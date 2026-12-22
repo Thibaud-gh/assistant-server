@@ -50,8 +50,8 @@ def run(detector, audio, step=320):
     detector.share(audio)
     for offset in range(0, len(audio), step):
         pcm = audio[offset : offset + step]
-        detector.turn_audio(pcm)
-        found += [detector.block(samples, probability) for samples, probability in vad.feed(pcm)]
+        detector.heard(pcm)
+        found += [detector.block(samples, p, p >= 0.6, True) for samples, p in vad.feed(pcm)]
     return [proposal for proposal in found if proposal is not None]
 
 
@@ -99,28 +99,28 @@ class LearnedEndTests(unittest.TestCase):
         audio = np.concatenate([tone(1.0), quiet(2.0)])
         found = run(SpeechEnd(VoiceModels(), FakeTurn(0.9), TOY), audio)
         self.assertEqual(len(found), 1)
-        self.assertEqual(found[0].reason, "learned_end")
-        self.assertAlmostEqual(found[0].samples / RATE, 1.0, delta=0.04)
-        self.assertLess(found[0].silence, 0.2)
-        self.assertGreaterEqual(found[0].completion, TOY.threshold)
+        self.assertEqual(found[0].evidence["rule"], "learned_end")
+        self.assertAlmostEqual(found[0].samples / RATE - found[0].evidence["silence_s"], 1.0, delta=0.04)
+        self.assertLess(found[0].evidence["silence_s"], 0.2)
+        self.assertGreaterEqual(found[0].evidence["score"], TOY.threshold)
 
     def test_an_unfinished_sounding_request_waits_for_the_model(self):
         audio = np.concatenate([tone(1.0), quiet(2.5)])
         found = run(SpeechEnd(VoiceModels(), FakeTurn(0.0), TOY), audio)
         # 10 * silence - 6 crosses logit(0.58) at about 0.63 s of silence.
-        self.assertAlmostEqual(found[0].silence, 0.63, delta=0.05)
+        self.assertAlmostEqual(found[0].evidence["silence_s"], 0.63, delta=0.05)
 
     def test_the_minimum_silence_comes_first(self):
         model = LearnedEnd(TOY.names, TOY.mean, TOY.scale, TOY.weights, TOY.bias, min_silence=0.3)
         audio = np.concatenate([tone(1.0), quiet(2.0)])
         found = run(SpeechEnd(VoiceModels(), FakeTurn(0.9), model), audio)
-        self.assertAlmostEqual(found[0].silence, 0.3, delta=0.04)
+        self.assertAlmostEqual(found[0].evidence["silence_s"], 0.3, delta=0.04)
 
     def test_the_cap_ends_any_silence(self):
         never = LearnedEnd(names=("silence",), mean=(0.0,), scale=(1.0,), weights=(0.0,), bias=-10.0)
         audio = np.concatenate([tone(1.0), quiet(3.0)])
         found = run(SpeechEnd(VoiceModels(), FakeTurn(0.0), never), audio)
-        self.assertAlmostEqual(found[0].silence, never.cap, delta=0.04)
+        self.assertAlmostEqual(found[0].evidence["silence_s"], never.cap, delta=0.04)
 
     def test_speech_after_a_proposal_allows_a_second_one(self):
         audio = np.concatenate([tone(0.8), quiet(1.0), tone(0.8), quiet(1.0)])

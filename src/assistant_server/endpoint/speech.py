@@ -21,6 +21,7 @@ import threading
 import numpy as np
 
 from .device import Continuation
+from .ends import DeviceEnd
 from .free import LEARNED_MODEL, OnsetTracker, ResumeEvidence, SpeechEnd
 from .rules import EndRules, ResumeRules
 
@@ -191,33 +192,24 @@ class SpeechEndpoint:
         self.last_reason = None
         self.cpu_probability = 0
         self.resumed = False
-        # The end-of-speech rule's view of the request since listening began or last
-        # resumed (EndRules): its last speech, its unvoiced blocks since, the turn-end
-        # model's latest answer in this silence, and the device's end of speech and onset.
-        self.end_from = 0
-        self.end_last_voiced = None
-        self.end_last_active = None
-        self.end_quiet = 0
-        self.end_turn = None
-        self.end_device_ended = None
-        self.end_device_begun = None
-        self.end_voiced = 0
-        # Without device signals: the learned end of speech, and the server's own onset
-        # measurements for the resume rule's acoustic part.
-        self.free_end = None
+        # What decides that the request is over (ends.py): the device's score with the silence
+        # and the turn-end model, or without a device the learned end of speech; and, without
+        # one, the server's own onset measurements for the resume rule's acoustic part.
         self.onsets = None
-        if not self.device_on():
+        if self.device_on():
+            self.ending = DeviceEnd(models, detector, self.end_rules)
+        else:
             if turn_stream is None:
                 raise ValueError(
                     "Without a device score the end of speech needs the streaming end-of-turn model"
                 )
-            self.free_end = SpeechEnd(models, turn_stream, learned or LEARNED_MODEL)
-            self.free_end.share(self.audio)
+            self.ending = SpeechEnd(models, turn_stream, learned or LEARNED_MODEL)
             if self.rules.weight_acoustic > 0:
                 self.onsets = OnsetTracker(speech=self.rules.cpu_speech)
                 self.acoustic = ResumeEvidence()
                 if monitor:
                     self.onsets.ended(0)
+        self.ending.share(self.audio)
         self.thread = threading.Thread(target=self._run, name="speech-endpoint", daemon=True)
         self.thread.start()
 
@@ -566,83 +558,15 @@ class SpeechEndpoint:
             self.first_words = pieces
             self._record("speaker_reference_unknown", voice_samples=len(voiced), wake_samples=wake_samples)
 
-    def _end_check(self, at, device_sample=None):
-        """The end-of-speech rule (EndRules) at sample `at`; proposes the end
-        when it is met. `device_sample`: the check follows the device's end of speech there."""
-        if self.waiting or self.monitoring:
-            return
-        rules = self.end_rules
-        # A device with a detector of its own, and a weight above 0 (one number per device).
-        device = self.detector is not None and rules.device_weight > 0
-        if self.end_last_voiced is None and not (device and self.end_device_ended is not None):
-            # The CPU detector has heard no voice yet: only the device's own end of speech
-            # can end the request (a voice the CPU detector misses), never a silence.
-            return
-        reference = self.end_last_active if self.end_last_active is not None else self.end_device_begun or 0
-        silence = max(0, at - reference) / RATE
-        score = None
-        if device:
-            score = 1.0 if self.end_device_ended is not None else self.detector.finished(at)
-        since = None if self.end_device_ended is None else max(0, at - self.end_device_ended) / RATE
-        propose, merged, parts = rules.decide(
-            silence_s=silence,
-            turn=self.end_turn,
-            device=score,
-            device_since_s=since,
-            voiced_s=self.end_voiced / RATE,
-        )
-        if propose:
-            evidence = {
-                "score": round(merged, 4),
-                "parts": {k: (None if v is None else round(v, 3)) for k, v in parts.items()},
-                "silence_s": round(silence, 3),
-                "device_weight": rules.device_weight,
-            }
-            source = "device" if device_sample is not None else "desktop"
-            self._endpoint(device_sample if device_sample is not None else at, source, evidence)
-
-    def _end_block(self, samples, voiced):
-        """One CPU speech detector block for the end-of-speech rule."""
-        if voiced:
-            self.end_last_voiced = self.end_last_active = samples
-            self.end_quiet, self.end_turn = 0, None
-            self.end_voiced += 512
-        else:
-            self.end_quiet += 1
-            if self.end_last_voiced is not None and self.end_quiet in self.end_rules.TURN_CHECKS:
-                self.end_turn, elapsed = self.models.end(self.audio[:samples])
-        self._end_check(samples)
-
-    def _free_block(self, free_end, samples, probability):
-        """One block for the learned end of speech (no device signals); proposes when it does."""
-        open_ = not self.waiting and not self.monitoring and samples >= self.end_from
-        proposal = free_end.block(samples, probability, propose=open_)
-        if proposal is not None and open_:
-            evidence = {
-                "score": round(proposal.completion, 4),
-                "silence_s": proposal.silence,
-                "rule": proposal.reason,
-                "device_weight": 0.0,
-            }
-            self._endpoint(samples, "desktop", evidence)
+    def _propose(self, end):
+        """The end of speech, when a decider has one (ends.End)."""
+        if end is not None:
+            self._endpoint(end.samples, end.source, end.evidence)
 
     def _device_end(self, sample):
         """The device proposed the end of speech at `sample`: one more signal."""
-        if self.waiting or self.monitoring or sample < self.end_from or self.end_rules.device_weight <= 0:
-            return
-        self.end_device_ended = sample
-        self.end_turn, elapsed = self.models.end(self.audio[: self.count])
-        self._end_check(self.count, sample)
-
-    def _end_resumed(self, start):
-        """After an accepted resume the rule starts again from the speech that reopened."""
-        self.end_from = self.count
-        self.end_last_voiced = self.end_last_active = max(self.last_voiced, start)
-        self.end_quiet = max(0, self.count - self.end_last_voiced) // 512
-        self.end_turn = None
-        self.end_device_ended = None
-        if self.free_end is not None:
-            self.free_end.resumed()
+        if not self.waiting and not self.monitoring:
+            self._propose(self.ending.device_ended(sample, self.count))
 
     def _device_input(self, item):
         """One device input, through its detector, into the end-of-speech rule's signals."""
@@ -660,8 +584,8 @@ class SpeechEndpoint:
                 # (At a device weight of 0 the device's onsets are no evidence either.)
                 self.device_onsets.append(sample)
                 self.device_onsets = self.device_onsets[-16:]
-                if sample >= self.end_from and not self.waiting:
-                    self.end_device_begun = sample
+                if not self.waiting:
+                    self.ending.device_began(sample)
 
     def _playback(self, playing):
         self.playing = playing
@@ -933,7 +857,7 @@ class SpeechEndpoint:
             self.waiting = False
             self.resumed = True
             if not self.monitoring:
-                self._end_resumed(start)
+                self.ending.resumed(self.count, max(self.last_voiced, start))
             self.callback(
                 "resume",
                 {
@@ -960,13 +884,10 @@ class SpeechEndpoint:
             # Listening over a reply, however long it is: the limit is the capture's.
             room = np.zeros(len(self.audio) + len(pcm), dtype=np.int16)
             self.audio = np.concatenate([self.audio, room])
-            if self.free_end is not None:
-                self.free_end.share(self.audio)
+            self.ending.share(self.audio)
         self.audio[self.count : self.count + len(pcm)] = pcm
         self.count += len(pcm)
-        free_end = self.free_end
-        if free_end is not None:
-            free_end.turn_audio(pcm)
+        self.ending.heard(pcm)
         for samples, probability in self.vad.feed(pcm):
             self.cpu_probability = probability
             self._record("cpu_vad", model_samples=samples, probability=probability)
@@ -1007,10 +928,8 @@ class SpeechEndpoint:
                     self.candidate_start = None
                     self.candidate_voice = []
                     self.voice_samples = 0
-            if free_end is not None:
-                self._free_block(free_end, samples, probability)
-            elif not self.waiting and not self.monitoring:
-                self._end_block(samples, voiced)
+            listening = not self.waiting and not self.monitoring
+            self._propose(self.ending.block(samples, probability, voiced, listening))
             self._evaluate()
         if self.pending_end is not None and self.pending_end <= self.count:
             sample, self.pending_end = self.pending_end, None
