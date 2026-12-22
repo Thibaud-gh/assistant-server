@@ -7,7 +7,6 @@ import unittest
 
 import numpy as np
 
-from assistant_server import text_norm
 from assistant_server.testing import wait
 from assistant_server.asr.local import TokenProbabilities, collapse_loops, loop_kept, word_confidence
 from assistant_server.asr.recognisers import AudioTurn, Recognisers
@@ -70,20 +69,14 @@ class TokenProbabilityTests(unittest.TestCase):
 
 
 class Hearer:
-    """A main recogniser that tells its words' probabilities; the wake word written first
-    when it hears the wake word's audio in front."""
+    """A main recogniser that tells its words' probabilities."""
 
-    def __init__(self, lead=False):
-        self.lead, self.known, self.asked = lead, [], []
+    def __init__(self):
+        self.known, self.asked = [], []
 
     def transcribe_prefix(self, audio, previous, index, cancel, known=None):
         self.known.append(known)
-        text, each = (
-            ("Computer, set a timer.", [0.99, 0.9, 0.2, 0.3])
-            if self.lead
-            else ("Set a timer.", [0.9, 0.2, 0.3])
-        )
-        return {"text": text, "total_ms": 1.0, "word_confidence": each}
+        return {"text": "Set a timer.", "total_ms": 1.0, "word_confidence": [0.9, 0.2, 0.3]}
 
     def hypotheses(self, audio, text):
         self.asked.append(text)
@@ -98,19 +91,12 @@ class Plain:
 
 
 class RecognitionTests(unittest.TestCase):
-    def setUp(self):
-        before = text_norm.WAKE_WORDS
-        text_norm.set_wake_words(("computer",))
-        self.addCleanup(text_norm.set_wake_words, before)
-
-    def hear(self, model, lead=False):
+    def hear(self, model):
         turn = AudioTurn("t")
         turn.feed(np.zeros(2 * RATE, dtype=np.int16))
-        if lead:
-            turn.lead_in(np.zeros(RATE // 2, dtype=np.int16))
         turn.finish()
         rows = []
-        text = Recognisers._periodic(turn, model, lambda text, **kw: rows.append(kw), "qwen", "qwen")
+        text = Recognisers._periodic(turn, model, lambda text, **kw: rows.append(kw))
         return text, turn
 
     def test_the_final_hearing_tells_how_likely_each_word_was(self):
@@ -118,11 +104,6 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(text, "Set a timer.")
         self.assertEqual(turn.final_extra["word_confidence"], [0.9, 0.2, 0.3])
         self.assertEqual(turn.final_extra["asr_confidence"], 0.2)
-
-    def test_the_wake_word_s_probability_goes_with_its_word(self):
-        text, turn = self.hear(Hearer(lead=True), lead=True)
-        self.assertEqual(text, "Set a timer.")
-        self.assertEqual(turn.final_extra["word_confidence"], [0.9, 0.2, 0.3])
 
     def test_the_teacher_forced_final_probabilities_win(self):
         model = Hearer()
@@ -136,7 +117,7 @@ class RecognitionTests(unittest.TestCase):
         turn.feed(np.zeros(RATE, dtype=np.int16))
         worker = threading.Thread(
             target=Recognisers._periodic,
-            args=(turn, model, lambda text, **kw: rows.append(kw), "qwen", "qwen"),
+            args=(turn, model, lambda text, **kw: rows.append(kw)),
         )
         worker.start()
         self.assertTrue(wait(lambda: rows))

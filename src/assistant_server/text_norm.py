@@ -33,19 +33,6 @@ def strip_polite(text):
     return POLITE_PREFIX.sub("", text)
 
 
-def strip_lead_in(text):
-    """The request in a hearing that had the wake word's audio in front of it: without its
-    first word when that is a wake word, nor the punctuation after it ("<wake word>, no." ->
-    "No.", "<wake word>." -> ""). Otherwise unchanged, so nothing of the request is ever
-    lost: a wake word elsewhere is left to the rules, which ignore it (FILLERS)."""
-    text = str(text)
-    first = re.match(r"\s*(\S+)", text)
-    if not first or re.sub(r"[^\w']", "", first.group(1).lower()) not in WAKE_WORDS:
-        return text
-    rest = re.sub(r"^[\s\W_]+", "", text[first.end() :])
-    return rest[:1].upper() + rest[1:]
-
-
 def hearing_key(text):
     """Words of a transcript for comparing two recognisers: case, punctuation and fillers ignored."""
     words = re.sub(r"[^a-z0-9' ]", " ", str(text).lower().replace("’", "'")).split()

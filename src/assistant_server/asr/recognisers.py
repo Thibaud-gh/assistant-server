@@ -42,20 +42,6 @@ class AudioTurn:
         # so an unsure hearing is caught before the plan is accepted.
         self.hypotheses_target = None
         self.hypotheses_cache = None
-        # The wake word's audio, heard in front of the request by the main recogniser
-        # (lead_in), None until it has come.
-        self.lead = None
-
-    def lead_in(self, pcm):
-        """The wake word's audio (16 kHz int16 mono, ending where this audio begins): the
-        main recogniser's hearings computed from now on have it in front. Positions stay
-        those of this audio; the second recogniser never hears it."""
-        values = np.asarray(pcm, dtype=np.int16).reshape(-1).astype(np.float32) / 32768
-        with self.condition:
-            if self.cancelled.is_set() or not len(values):
-                return False
-            self.lead = values
-            return True
 
     def feed(self, pcm):
         values = np.asarray(pcm, dtype=np.int16).reshape(-1).astype(np.float32) / 32768
@@ -80,18 +66,6 @@ class AudioTurn:
         with self.condition:
             self.cancelled.set()
             self.condition.notify_all()
-
-    def snapshot(self, minimum):
-        with self.condition:
-            self.condition.wait_for(lambda: self.count >= minimum or self.ended or self.cancelled.is_set())
-            if self.cancelled.is_set():
-                return None, False
-            count = (
-                min(self.count, self.final_limit)
-                if self.ended and self.final_limit is not None
-                else self.count
-            )
-            return self.audio[:count].copy(), self.ended
 
     def request_snapshot(self, revision, target=0, force=False, limit=None):
         with self.condition:
@@ -155,10 +129,12 @@ class AudioTurn:
 class Recognisers:
     """One bounded live turn, three workers. Superseded work never publishes."""
 
-    def __init__(self, models, log=lambda *a, **kw: None, primary="qwen"):
-        if primary not in models or not set(models) <= set(MODELS):
+    # The main recogniser: its hearings answer the end-of-speech proposals and are planned.
+    primary = "qwen"
+
+    def __init__(self, models, log=lambda *a, **kw: None):
+        if self.primary not in models or not set(models) <= set(MODELS):
             raise ValueError("Invalid ASR selection")
-        self.primary = primary
         self.models = models
         self.log = log
         self.lock = threading.RLock()
@@ -194,7 +170,6 @@ class Recognisers:
         cls,
         log=lambda *a, **kw: None,
         names=MODELS,
-        primary="qwen",
         compact_cache=False,
         model_root=None,
     ):
@@ -216,8 +191,8 @@ class Recognisers:
             if compact_cache:
                 models[name].torch.cuda.empty_cache()
             log("asr.loaded", model=name)
-        log("asr.ready", models=list(models), primary=primary, precision="bf16")
-        return cls(models, log, primary=primary)
+        log("asr.ready", models=list(models), primary=cls.primary, precision="bf16")
+        return cls(models, log)
 
     def begin(self, owner, publish, complete):
         with self.lock:
@@ -273,8 +248,6 @@ class Recognisers:
                             turn,
                             self.models[name],
                             lambda text, **kw: result(name, text, **kw),
-                            name,
-                            self.primary,
                         )
                     if text is not None:
                         extra = getattr(turn, "final_extra", None) or {} if name == self.primary else {}
@@ -358,86 +331,48 @@ class Recognisers:
         return extra
 
     @staticmethod
-    def _periodic(turn, model, publish, name, primary="qwen"):
-        """The main recogniser (`primary`) hears the wake word's audio in front of the
-        request once it has come (AudioTurn.lead_in): the wake word it writes as the
-        hearing's first word is removed (text_norm.strip_lead_in) before anyone reads the
-        text, and the positions
-        it reports (audio_samples) are the request's own. Its confidence and alternatives
-        are still those of the request's own audio. Each hearing says how likely each of its
-        words is (word_confidence) when the recogniser can tell, at no extra pass."""
-        from ..text_norm import strip_lead_in
-
-        previous = ""
-        # What each update heard (with the wake word's audio in front or not), in how much
-        # of the request's audio, and how likely each of its words was.
+    def _periodic(turn, model, publish):
+        """The main recogniser's updates: the whole request heard again every second, at an
+        end-of-speech proposal and at the end. Each says how likely each of its words is
+        (word_confidence) when the recogniser can tell, at no extra pass."""
+        # Each update's text, in how much of the request's audio, and how likely each word was.
         heard = []
         index = 0
         minimum = RATE
         while not turn.cancelled.is_set():
-            if name == primary:
-                audio, final, revision, count = turn.qwen_snapshot(minimum)
-            else:
-                audio, final = turn.snapshot(minimum)
+            audio, final, revision, count = turn.qwen_snapshot(minimum)
             if audio is None:
                 return None
             if not len(audio):
                 return ""
-            lead = turn.lead if name == primary else None
-            if lead is not None and len(lead) + len(audio) > MAX_SAMPLES:
-                lead = None
-            hearing = audio if lead is None else np.concatenate((lead, audio))
-            if name == "qwen":
-                # The text an update starts from must have been heard in audio this
-                # update has too. A snapshot cut at the end-of-speech proposal used to
-                # start from the text of the longer audio heard since, so words said
-                # after the end of a request came back as part of it and the plan was
-                # made again each time (a two-word request once grew by 20 s of other
-                # talk, 13 plans, never answered). With the wake word's audio in front,
-                # only a text heard that way too.
-                previous, known = next(
-                    (
-                        (text, each)
-                        for extent, text, led, each in reversed(heard)
-                        if extent <= len(audio) and led == (lead is not None)
-                    ),
-                    ("", None),
-                )
-                # `known` only from a recogniser that tells its words' probabilities.
-                extra = {} if known is None else {"known": known}
-                result = model.transcribe_prefix(hearing, previous, index, turn.cancelled, **extra)
-            else:
-                result = model.transcribe(hearing)
+            # The text an update starts from must have been heard in audio this update has
+            # too. A snapshot cut at the end-of-speech proposal used to start from the text of
+            # the longer audio heard since, so words said after the end of a request came back
+            # as part of it and the plan was made again each time (a two-word request once grew
+            # by 20 s of other talk, 13 plans, never answered).
+            previous, known = next(
+                ((text, each) for extent, text, each in reversed(heard) if extent <= len(audio)),
+                ("", None),
+            )
+            # `known` only from a recogniser that tells its words' probabilities.
+            extra = {} if known is None else {"known": known}
+            result = model.transcribe_prefix(audio, previous, index, turn.cancelled, **extra)
             if turn.cancelled.is_set():
                 return None
-            each = result.get("word_confidence")
-            heard.append((len(audio), result["text"], lead is not None, each))
-            previous = result["text"] if lead is None else strip_lead_in(result["text"])
-            if each is not None:
-                # Without the wake word's words when strip_lead_in took them off.
-                kept = len(previous.split())
-                each = each[len(each) - kept :] if kept <= len(each) else None
+            text, each = result["text"], result.get("word_confidence")
+            heard.append((len(audio), text, each))
             index += 1
             if final:
-                if name == primary:
-                    turn.final_extra = Recognisers._hypotheses(turn, model, audio, previous)
-                    if each is not None and "word_confidence" not in turn.final_extra:
-                        turn.final_extra["word_confidence"] = each
-                    if lead is not None:
-                        turn.final_extra.update(lead_in_samples=len(lead), lead_in_text=result["text"])
-                return previous
+                turn.final_extra = Recognisers._hypotheses(turn, model, audio, text)
+                if each is not None and "word_confidence" not in turn.final_extra:
+                    turn.final_extra["word_confidence"] = each
+                return text
             metrics = {"compute_ms": result["total_ms"]} if "total_ms" in result else {}
             if each is not None:
                 metrics["word_confidence"] = each
-            if lead is not None:
-                # What was heard with the wake word in front, for a review.
-                metrics.update(lead_in_samples=len(lead), lead_in_text=result["text"])
-            if name == primary:
-                if turn.wants_hypotheses(count):
-                    metrics.update(Recognisers._hypotheses(turn, model, audio, previous))
-                publish(previous, endpoint_revision=revision, audio_samples=count, **metrics)
-            else:
-                publish(previous, **metrics)
+            if turn.wants_hypotheses(count):
+                metrics.update(Recognisers._hypotheses(turn, model, audio, text))
+            publish(text, endpoint_revision=revision, audio_samples=count, **metrics)
             minimum = len(audio) + RATE
         return None
 

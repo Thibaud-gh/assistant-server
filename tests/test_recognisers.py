@@ -29,8 +29,8 @@ class Model:
 class TestRecognisers(Recognisers):
     @staticmethod
     def _native(turn, model, publish):
-        audio, final = turn.snapshot(MAX_SAMPLES)
-        return None if audio is None else model.transcribe(audio)["text"]
+        audio = turn.feature_chunk(0, MAX_SAMPLES)  # waits for the end
+        return None if audio is None else model.transcribe(audio[: turn.count])["text"]
 
 
 class ComparisonTests(unittest.TestCase):
@@ -191,7 +191,7 @@ class ComparisonTests(unittest.TestCase):
         class Streaming(TestRecognisers):
             @staticmethod
             def _native(turn, model, publish):
-                audio, final = turn.snapshot(MAX_SAMPLES)
+                turn.feature_chunk(0, MAX_SAMPLES)  # waits for the end
                 publish("first words", audio_samples=turn.count)
                 return "first words here"
 
@@ -243,7 +243,7 @@ class ComparisonTests(unittest.TestCase):
         turn = AudioTurn(OLD)
         returned = threading.Event()
         thread = threading.Thread(
-            target=lambda: (self.assertEqual(turn.snapshot(16000), (None, False)), returned.set())
+            target=lambda: (self.assertEqual(turn.qwen_snapshot(16000)[:2], (None, False)), returned.set())
         )
         thread.start()
         turn.cancel()
