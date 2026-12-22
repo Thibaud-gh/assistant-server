@@ -761,7 +761,8 @@ class TurnEngine(TurnSession):
             if time.monotonic() > deadline:
                 self.tell(owner, "audio", self.adapter.stop_turn, owner)
                 raise TimeoutError("Device did not close capture")
-        if capture.pending_resume is not None and owner == self.asr_owner:
+        # (Not once a new turn has begun: its capture is another one.)
+        if capture.pending_resume is not None and capture is self.capture and owner == self.asr_owner:
             data, capture.pending_resume = capture.pending_resume, None
             self._endpoint_barge(owner, data)
 
