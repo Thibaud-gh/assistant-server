@@ -357,7 +357,8 @@ class DeviceSession:
                 return
             call, args = item
             try:
-                call(*args)
+                if not self._closed.is_set():
+                    call(*args)
             except Exception as error:  # one bad call must not stop the session
                 self._problem("session", error)
             finally:
@@ -447,7 +448,7 @@ class DeviceSession:
         return reason
 
     def _begin(self, trigger, turn):
-        if self._refused(trigger.value):
+        if self._refused(trigger.value) or self._closed.is_set():
             return
         self._own(turn)
         try:

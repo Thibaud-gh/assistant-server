@@ -1239,6 +1239,8 @@ class TurnEngine:
         stream to the turn the session asked for in continue_turn. `check` is called
         before the capture opens and may raise to refuse the turn. `resume_asr_override` is
         accepted and ignored (see __init__)."""
+        if self.closed.is_set():
+            raise OSError("Connection closed")
         prefix = None
         origin = 0
         # The request heard over a paused reply; any other start of a request ends the
@@ -1743,32 +1745,34 @@ class TurnEngine:
     def close_turns(self):
         """The connection is gone: end every turn, endpoint, recording and pause."""
         self.closed.set()
-        store = self.interaction_store()
-        if store:
-            store.pause("disconnect")
-        self.capture_continuity = None
-        self.continuation_pending = None
-        if self.turn_endpoint:
-            self.turn_endpoint.close()
-            self.turn_endpoint = None
-        self.monitor_owner = None
-        # A paused reply cannot resume without the device.
-        self.barge_end("disconnect")
-        warm, self.barge_warm = self.barge_warm, None
-        if warm is not None:
-            warm[1].close()
-        if self.brain_turn:
-            self.brain_turn.cancel("disconnect")
-        if self.recording:
-            self.recording.finish("disconnect")
-            self.recording.close_monitor()
-        if self.recognisers and self.asr_turn:
-            self.recognisers.cancel(self.asr_turn.owner)
-        self.asr_turn = None
-        self.session = None
-        self.frames = []
-        self.reply_owner = None
-        self.asr_owner = None
+        # Not in the middle of a packet or a turn that starts (start_turn refuses from now on).
+        with self.packet_lock:
+            store = self.interaction_store()
+            if store:
+                store.pause("disconnect")
+            self.capture_continuity = None
+            self.continuation_pending = None
+            if self.turn_endpoint:
+                self.turn_endpoint.close()
+                self.turn_endpoint = None
+            self.monitor_owner = None
+            # A paused reply cannot resume without the device.
+            self.barge_end("disconnect")
+            warm, self.barge_warm = self.barge_warm, None
+            if warm is not None:
+                warm[1].close()
+            if self.brain_turn:
+                self.brain_turn.cancel("disconnect")
+            if self.recording:
+                self.recording.finish("disconnect")
+                self.recording.close_monitor()
+            if self.recognisers and self.asr_turn:
+                self.recognisers.cancel(self.asr_turn.owner)
+            self.asr_turn = None
+            self.session = None
+            self.frames = []
+            self.reply_owner = None
+            self.asr_owner = None
 
     # Conveniences for an adapter without its own framing (DeviceSession uses them).
 

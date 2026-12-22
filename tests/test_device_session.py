@@ -168,6 +168,41 @@ class SimpleCaseTests(SessionTest):
         self.assertEqual([f["detail"] for e, f in self.logged if e == "session.error"], ["no planner"])
         self.assertEqual(self.device.states()[-1:], ["idle"])
 
+    def test_nothing_starts_once_the_session_is_closed(self):
+        entered, go = threading.Event(), threading.Event()
+        self.make(gate=lambda trigger: entered.set() or go.wait(5) and None)
+        self.session.start_turn()  # under way when the session is closed
+        self.assertTrue(entered.wait(5))
+        self.session.start_turn()  # still queued
+        closing = threading.Thread(target=self.session.close)
+        closing.start()
+        self.assertTrue(wait(self.engine.closed.is_set))
+        go.set()
+        closing.join(5)
+        self.assertFalse(any(thread.is_alive() for thread in self.session._threads))
+        self.assertEqual((self.assistant.turns, self.asr.turns, Endpoint.made), ([], {}, []))
+
+    def test_a_turn_that_starts_as_the_session_closes_is_ended_with_it(self):
+        self.make()
+        begin, entered, go = self.assistant.begin, threading.Event(), threading.Event()
+
+        def slow(session, owner):
+            entered.set()
+            go.wait(5)
+            return begin(session, owner)
+
+        self.assistant.begin = slow
+        self.session.start_turn()
+        self.assertTrue(entered.wait(5))
+        closing = threading.Thread(target=self.session.close)
+        closing.start()
+        self.assertTrue(wait(self.engine.closed.is_set))
+        go.set()
+        closing.join(5)
+        self.assertIn("cancel:disconnect", self.assistant.turns[0].calls)
+        self.assertTrue(all(turn.cancelled for turn in self.asr.turns.values()))
+        self.assertTrue(all(endpoint.closed for endpoint in Endpoint.made))
+
     def test_what_is_needed_is_said(self):
         assistant = ScriptedAssistant()
         with self.assertRaisesRegex(ValueError, "asr="):
