@@ -54,6 +54,7 @@ class SpeechEndpoint:
     `detector` is the device's own detector read as one score (device.DeviceScore), None
     when the device has none; `device_score()` creates a plain ScoreStream on first use.
     `device_weight` is that device's weight in both rules (None: the rules' own).
+    `max_samples` bounds the capture; listening over its reply goes on past it.
 
     Without device signals (no detector, or a device weight of 0) the end of speech is
     free.SpeechEnd's learned decision, which needs `turn_stream` (a fresh
@@ -959,7 +960,13 @@ class SpeechEndpoint:
 
     def _audio(self, pcm):
         if self.count + len(pcm) > len(self.audio):
-            raise ValueError("Desktop monitoring audio limit exceeded")
+            if not self.monitoring:
+                raise ValueError("Capture audio limit exceeded")
+            # Listening over a reply, however long it is: the limit is the capture's.
+            room = np.zeros(len(self.audio) + len(pcm), dtype=np.int16)
+            self.audio = np.concatenate([self.audio, room])
+            if self.free_end is not None:
+                self.free_end.share(self.audio)
         self.audio[self.count : self.count + len(pcm)] = pcm
         self.count += len(pcm)
         free_end = self.free_end

@@ -244,6 +244,23 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual([kind for kind, _ in found], ["endpoint", "resume", "endpoint"])
         self.assertLess(found[2][1] - found[1][1], 2.1 * RATE)
 
+    def test_a_reply_longer_than_the_capture_s_limit_is_listened_over_to_its_end(self):
+        for options in ({"detector": ScoreStream()}, {"device_weight": 0.0, "turn_stream": TurnStream()}):
+            told = []
+            endpoint = SpeechEndpoint(
+                TurnModels(), lambda kind, data: told.append(kind), max_samples=2 * RATE, **options
+            )
+            self.addCleanup(endpoint.close)
+            endpoint.feed(speech(40))
+            endpoint.feed(speech(40, 0))
+            endpoint.committed()
+            endpoint.feed(speech(300, 0))
+            self.assertTrue(wait(lambda: endpoint.queue.empty() and endpoint.count == 380 * 320))
+            self.assertEqual(told, ["endpoint", "speaker"])
+            endpoint.feed(speech(60))
+            self.assertTrue(wait(lambda: "resume" in told), "speech over the reply is still heard")
+            self.assertNotIn("error", told)
+
     def test_an_endpoint_that_fails_says_why(self):
         told = []
 
