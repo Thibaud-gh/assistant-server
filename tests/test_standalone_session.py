@@ -261,6 +261,24 @@ class ReviewFixTests(unittest.TestCase):
             self.assertTrue(wait(lambda: "resume" in told), "speech over the reply is still heard")
             self.assertNotIn("error", told)
 
+    def test_a_score_from_a_device_with_no_detector_leaves_the_learned_end_in_charge(self):
+        # It used to change the rule in the middle of a request, from the caller's thread: one
+        # whose words were over by then never ended.
+        told = []
+        endpoint = SpeechEndpoint(
+            TurnModels(),
+            lambda kind, data: told.append(kind),
+            device_weight=1.0,
+            turn_stream=TurnStream(),
+        )
+        self.addCleanup(endpoint.close)
+        endpoint.feed(speech(60))
+        endpoint.feed(speech(5, 0))
+        self.assertTrue(wait(lambda: endpoint.queue.empty() and endpoint.count == 65 * 320))
+        self.assertFalse(endpoint.device_score(endpoint.count, 0.6))
+        endpoint.feed(speech(150, 0))
+        self.assertTrue(wait(lambda: "endpoint" in told))
+
     def test_an_endpoint_that_fails_says_why(self):
         told = []
 

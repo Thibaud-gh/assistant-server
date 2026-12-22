@@ -21,7 +21,7 @@ import threading
 
 import numpy as np
 
-from .device import Continuation, ScoreStream
+from .device import Continuation
 from .free import LEARNED, OnsetTracker, ResumeEvidence, SpeechEnd
 from .rules import EndRules, ResumeRules
 
@@ -52,7 +52,7 @@ class SpeechEndpoint:
 
     `models` gives `vad_stream()`, `end(pcm)` and `speaker(pcm)` (turn_models.TurnModels).
     `detector` is the device's own detector read as one score (device.DeviceScore), None
-    when the device has none; `device_score()` creates a plain ScoreStream on first use.
+    when the device has none (a plain ScoreStream reads `device_score()` calls).
     `device_weight` is that device's weight in both rules (None: the rules' own).
     `max_samples` bounds the capture; listening over its reply goes on past it.
 
@@ -243,13 +243,10 @@ class SpeechEndpoint:
 
     def device_score(self, sample, probability):
         """The device's score at `sample` that the person has finished (device.ScoreStream).
-        Ignored at a device weight of 0: the device-free decisions stand."""
-        if self.rules.device_weight <= 0 or self.end_rules.device_weight <= 0:
+        Ignored without a detector or at a device weight of 0: the device-free decisions
+        stand."""
+        if not self.device_on():
             return False
-        if self.detector is None:
-            # A device that sends scores has a detector: the device-free decisions stand down.
-            self.detector = ScoreStream()
-            self.free_end = self.onsets = None
         return self._put("device", (sample, probability))
 
     def device_event(self, item):
