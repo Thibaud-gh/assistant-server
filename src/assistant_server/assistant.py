@@ -542,6 +542,10 @@ class Assistant:
         """A turn starts on `session` (a DeviceSession): the turn that will hear and answer it."""
         for feature in self.features:
             feature.begin(session)
+        return self.new_turn(session, owner)
+
+    def new_turn(self, session, owner):
+        """The turn itself, once every feature knows that a request begins."""
         self.expect_words(session)
         # Planner processes are started when listening starts, not kept idle between turns,
         # for the kind of request the device's state makes likely (expected_custom).

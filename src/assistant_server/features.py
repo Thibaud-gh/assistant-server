@@ -167,7 +167,8 @@ class Feature:
     def applied(self, turn, action, arguments, result):
         """One of its actions was accepted."""
 
-    # Its screen, if it has one: whether it covers a saved skill's, and taking it down.
+    # Its screen, if it has one (put up in `perform` with turn.show_screen): whether it covers
+    # a saved skill's now, and taking it down.
 
     covers_screen = False
 

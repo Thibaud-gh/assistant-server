@@ -221,16 +221,9 @@ class AssistantTurn:
                 # from the same observed revision; the first one is the guard.
                 arguments["expected_revision"] = store.revision()
             self.skill_actions += 1
-            screen = store.apply(action, arguments, str(identity))
-            publish = getattr(self.session, "skill_update", None)
-            if publish:
-                publish(screen, self.owner)
-                # The new screen carries no "working on it" sign.
-                (self.root or self).record.sign_shown = False
-            result = {
-                "status": "completed",
-                "state": {k: screen.get(k) for k in ("status", "revision", "name")},
-            }
+            result = self.show_screen(store.apply(action, arguments, str(identity)))
+            # The new screen carries no "working on it" sign.
+            (self.root or self).record.sign_shown = False
         elif result is None:
             result = self.session.gateway.dispatch(request)
         if action != "skills.state":
@@ -246,6 +239,14 @@ class AssistantTurn:
                 state="error" if result.get("status") in {"error", "unknown", "unavailable"} else "complete",
             )
         return result
+
+    def show_screen(self, screen):
+        """Put a screen on the device, when it has one ({"status", "revision", "name", "page",
+        "data"}, as the skill store gives them); returns the result of the action that did."""
+        publish = getattr(self.session, "skill_update", None)
+        if publish:
+            publish(screen, self.owner)
+        return {"status": "completed", "state": {k: screen.get(k) for k in ("status", "revision", "name")}}
 
     def note_asr_confidence(self, data):
         for key in (
