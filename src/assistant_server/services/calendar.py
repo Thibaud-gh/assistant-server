@@ -13,6 +13,7 @@ data folder (Config.planner) names at most three (a file with a slip in it is an
 With it, every call must name one of those calendars (a call that reads another is refused
 before its answer is spoken), and the two tools that cannot be pointed at one calendar
 (search_events searches the primary calendar, list_calendars lists them all) are refused.
+The same file names the calendar of the reminders (services/reminders.py).
 """
 
 from __future__ import annotations
@@ -41,7 +42,11 @@ def chosen_calendars(path):
     if not path.exists():
         return []
     try:
-        chosen = [(entry["name"], entry["id"]) for entry in json.loads(path.read_text())["calendars"]]
+        written = json.loads(path.read_text())
+        if isinstance(written, dict) and set(written) == {"reminders"}:
+            # Only the calendar of the reminders is named (services/reminders.py).
+            return []
+        chosen = [(entry["name"], entry["id"]) for entry in written["calendars"]]
         good = all(CALENDAR_NAME.fullmatch(name) and CALENDAR_ID.fullmatch(i) for name, i in chosen)
     except (ValueError, KeyError, TypeError) as error:
         raise ValueError("%s cannot be read: %s" % (path.name, error)) from None

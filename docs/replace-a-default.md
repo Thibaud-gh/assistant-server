@@ -24,7 +24,7 @@ Assistant(
 - **tts**: the voice Breeze TTS 2 on the GPU (`tts.breeze.BreezeVoice`; [`voices.md`](voices.md)).
 - **memory** and **skills**: memories, preferences and saved skills in the data folder.
 - **rules**: the built-in rules answer thanks, "say that again" and the time.
-- **features**: the calendar, travel times and music of your own accounts
+- **features**: the calendar, reminders, travel times and music of your own accounts
   ([`services.md`](services.md)). `features=[*services(), Lamp()]` adds one of your own (the
   README's "Add a feature"), `features=[]` leaves them all out. A planner of your own is given
   the list as its `features`, when it has that attribute.

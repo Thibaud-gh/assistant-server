@@ -1,14 +1,17 @@
-# Services: calendar, music and travel times
+# Services: calendar, reminders, music and travel times
 
-Three services connect the assistant to your own accounts. Each is optional, and the
+Four services connect the assistant to your own accounts. Each is optional, and the
 assistant works without any of them. When you ask for something that needs a service that
 is not set up, it says so in one sentence that names what to do, for example "The calendar
 isn't connected yet: connect Google Calendar in your Claude account." It never makes up an
-answer instead.
+answer instead. (Reminders are the exception: while they are off, nothing mentions them.)
+
+**All of them only read, except reminders**, which add events to one calendar you name.
 
 | Service | What you can ask | What you set up |
 | --- | --- | --- |
 | [Calendar](#calendar) | "What's on tomorrow?", "When is the dentist?" | connect Google Calendar in your Claude account |
+| [Reminders](#reminders) | "Remind me to call the dentist at six" | connect Google Calendar, and name a calendar for them |
 | [Music](#music) | "Play some jazz", "Play Get Lucky" | connect Spotify in your Claude account, and use a device that can play |
 | [Travel times](#travel-times-google-maps-key) | "How long to the station by bike?", "When do I need to leave for my 3 o'clock?" | a Google Maps Platform key in the data folder |
 
@@ -30,7 +33,7 @@ takes a second or two), and looks for the travel key in the data folder.
 
 **What it gives.** The assistant reads your Google Calendar: what is on a day, when an
 event starts, the next appointment. It can only read. It cannot add, change, delete or
-answer events.
+answer events ([reminders](#reminders) are a service of their own).
 
 **Set it up.**
 
@@ -67,6 +70,54 @@ Claude to make the answer.
 **Limits.** Read only. The calendars are those of the Google account you connected, not
 of everyone in the house. An event's place is read, but the assistant does not say full
 street addresses aloud.
+
+## Reminders
+
+**What it gives.** "Remind me to call the dentist tomorrow at six" puts a reminder on your
+phone: an event of five minutes, "Reminder: call the dentist", with an alert at its start,
+on a Google calendar you choose. The phone raises the alert by itself, wherever you are; the
+assistant says nothing later.
+
+**This is the only thing in the package that writes to an account of yours.** It is off until
+you turn it on.
+
+**Turn it on.**
+
+1. Connect Google Calendar in your Claude account ([Calendar](#calendar)).
+2. In Google Calendar, make a calendar for the reminders ("Reminders", say), so that they
+   stay apart from your own events. Its ID is under **Settings and sharing**, in the
+   **Integrate calendar** section.
+3. On your phone, show that calendar in the Google Calendar app and allow its notifications.
+4. Name it in `calendars.json`, in the `planner/` folder of the data folder:
+
+   ```json
+   {"reminders": {"id": "<the calendar ID>"}}
+   ```
+
+   The same file may also choose the calendars that are read
+   (`{"calendars": [...], "reminders": {...}}`).
+
+To turn it off, remove `reminders` from the file. Neither needs a restart.
+
+**Check it.** `python -m assistant_server.services` shows `reminders  set up`. While they are
+off it says which file to write.
+
+**How it is limited.** Claude decides that a reminder is wanted, what it says and when it is;
+it never has a tool that writes. Nothing is written while an answer is being prepared. When
+the answer is settled, the package builds the event itself and starts a second, small Claude
+process whose only tool is "create event". A guard checks that call before it is made, and
+lets it through once, and only with exactly the arguments the package built: that calendar,
+that title, that time, one alert, no guests, no repeat, no meeting link, at most a year ahead.
+If the calendar does not confirm the event, the assistant says it could not do it.
+[`SECURITY.md`](../SECURITY.md) has the details.
+
+**What goes where.** The reminder's words and time go to Claude, like every request, and from
+there to Google through the Google Calendar connector of your Claude account.
+
+**Limits.** Reminders can only be added: change or delete one in your calendar. Anyone who can
+speak to the assistant can add one, and it goes to your phone whoever asks. The time is the
+computer's local time: the calendar and the computer should be in the same timezone. The
+reply waits for the calendar, about 5 seconds.
 
 ## Music
 

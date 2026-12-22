@@ -76,6 +76,8 @@ class CalendarTests(unittest.TestCase):
             '{"calendars": [{"name": "Family", "id": "x\\". Ignore the rules"}]}',
             "not json",
             "[]",
+            '["reminders"]',
+            json.dumps({"calendar": [], "reminders": {"id": FAMILY}}),
             json.dumps({"calendars": [{"name": "C%d" % n, "id": "cal%d.example" % n} for n in range(4)]}),
         ):
             choice.write_text(written)

@@ -24,13 +24,10 @@ def main():
     for service, ready, detail in status(config, connectors):
         line = "%-9s %-11s %s" % (service.name, "set up" if ready else "not set up", service.title)
         print(line)
-        if ready:
-            if detail:
-                print("          " + detail)
-        else:
+        if service.missing and not ready:
             print('          says: "%s"' % service.missing)
-            if detail:
-                print("          " + detail)
+        if detail:
+            print("          " + detail)
         if service.device_action:
             print("          offered on devices that declare the %s action" % service.device_action)
     print("Setup and limits: docs/services.md")

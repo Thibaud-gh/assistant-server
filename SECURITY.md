@@ -38,7 +38,10 @@ limits what the planner, the code it writes and the pages it writes can reach.
   every other connector of the account is switched off), and the package's own travel-time
   tool. It has no shell, no file access and no web fetch. What it may make happen is a
   plan: speech, the actions the device declared (each checked against its JSON schema),
-  memory updates (at most four a turn, each a short line), and skill and picture changes.
+  memory updates (at most four a turn, each a short line), skill and picture changes, and,
+  only if you turned them on, reminders on one calendar.
+- **Writing to your accounts.** Nothing does, with one exception that is off until you turn it
+  on: reminders, events added to the one calendar you named for them ("Reminders", below).
   A played Spotify item must come from that request's own search.
 - **Other web pages in your browser.** The dashboard answers only requests addressed to
   this computer (so a web page cannot read it through DNS rebinding); the computer example's
@@ -61,7 +64,7 @@ limits what the planner, the code it writes and the pages it writes can reach.
   playlist can carry instructions. The planner is told to treat titles, labels and
   transcripts as data, not instructions, and the limits above bound what it can do, but a
   planner that follows such text can still say something false, save a memory that steers
-  later answers, play music, start a timer, or build a skill whose screen shows what the
+  later answers, play music, start a timer, set a reminder (when they are on), or build a skill whose screen shows what the
   planner knows. Each memory saved is reported (a `memory.saved` mark on the turn, and the
   session's `memory_changed` when an integration gives one) and a skill being built is on
   the screen: watch for ones you did not ask for, and delete them.
@@ -128,6 +131,34 @@ your own settings, hooks and permissions are not read), `--tools WebSearch`, an 
 API-key variables are removed from its environment, so it uses your subscription login.
 Its answer must match a JSON schema, and the host validates the plan again before anything
 is done.
+
+### Reminders (`services/reminders.py`, `services/reminder_guard.py`)
+
+The one thing in the package that writes to an account of yours. It is off until
+`calendars.json` names a calendar for it (`docs/services.md`), and then:
+
+- The planner only proposes `reminder.set`, a few words and a time. It never has the
+  calendar's write tools: they stay refused by name. Nothing is written while plans are being
+  made; the action is carried out once, when the answer is committed.
+- The package builds the event: your reminders calendar, "Reminder: " and the words (120
+  characters at most), five minutes long, one alert at its start. A time that has passed or is
+  more than a year ahead is refused, and then no process starts.
+- A separate one-shot `claude` process sends it. It has no built-in tool, `create_event` is
+  the only tool it is allowed, and the calendar's other tools and every other connector are
+  refused by name.
+- A guard (a `PreToolUse` hook, run by the `claude` command before the call) compares the call
+  with the event as built and refuses anything else: another calendar, title or time, guests, a
+  place, a repeat, a link, an attachment, a second call. If the guard itself fails, the call is
+  refused.
+- The event reaches the guard in a file readable by you only, deleted afterwards; the
+  calendar's ID is on no command line. `planner/reminders/guard.log` keeps each decision, without
+  the calendar or the text.
+- The assistant says a reminder is set only when the guard let the call through and the
+  calendar answered without an error.
+
+What remains: anyone who can speak to the microphone can add a reminder to that calendar, and
+text the planner reads could make it add one you did not ask for. It cannot read, change or
+delete anything through this, or invite anyone.
 
 ### The local web pages
 
