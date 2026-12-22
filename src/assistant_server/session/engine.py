@@ -140,7 +140,6 @@ class TurnEngine:
         voice_profile=None,
         voice_people=None,
         speech_levels=None,
-        resume_asr=None,
         no_speculative_eou=False,
         data=None,
     ):
@@ -153,8 +152,6 @@ class TurnEngine:
         (`turn_models`, `resume_settings`, `voice_profile`, `voice_people`, `speech_levels`:
         objects with snapshot()) default to the package's own; without `voice_people` nobody
         is named (DeviceSession gives the people enrolled in the assistant's data folder).
-        `resume_asr` is accepted and ignored: the recognisers always go on hearing after an
-        end-of-speech proposal.
 
         The engine starts with the mechanics of a device that streams one capture across
         turns: interim speech (`progress_speech`), an early commit (`ready_response`), its
@@ -827,11 +824,6 @@ class TurnEngine:
         if not callable(carries) or not hasattr(turn, "barge") or carries("speech_barge_in"):
             # An early answer whose request is still settling: the speaker goes on with it.
             return False
-        try:
-            # The handoff must be possible before anything is held (as checked below).
-            self.capture_continuity.prefix(max(self.endpoint_offset, onset - self.LEAD_IN))
-        except ValueError:
-            return False
         child = getattr(turn, "accepted", None) or turn
         reply = getattr(child, "planned_speech", "") or ""
         request = getattr(child, "request_text", "") or getattr(turn, "candidate_text", "") or ""
@@ -1231,14 +1223,12 @@ class TurnEngine:
         transport=None,
         stream_samples=None,
         resume_from=None,
-        resume_asr_override=None,
         speculative_eou=False,
         check=None,
     ):
         """A turn begins: a wake word, a button, or (`continuous`) the handoff of the
         stream to the turn the session asked for in continue_turn. `check` is called
-        before the capture opens and may raise to refuse the turn. `resume_asr_override` is
-        accepted and ignored (see __init__)."""
+        before the capture opens and may raise to refuse the turn."""
         if self.closed.is_set():
             raise OSError("Connection closed")
         prefix = None
