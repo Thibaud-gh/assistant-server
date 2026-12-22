@@ -20,7 +20,7 @@ from unittest import mock
 
 
 from assistant_server.planner import claude_cli, sessions
-from assistant_server.planner.claude_cli import ClaudeCLIPlanner
+from assistant_server.planner.claude_cli import ClaudeCLIPlanner, Key
 from assistant_server.planner.contract import Cancelled
 from assistant_server.planner.sessions import exchange_key
 
@@ -64,8 +64,8 @@ class FakeWorker:
 
 
 class Planner(ClaudeCLIPlanner):
-    def _command(self, key, variant=None):
-        return ["claude", "-p", "--no-session-persistence", "--key", json.dumps(key)]
+    def _command(self, setup):
+        return ["claude", "-p", "--no-session-persistence", "--key", str((setup.mode, setup.custom))]
 
 
 class SessionTests(unittest.TestCase):
@@ -94,7 +94,7 @@ class SessionTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertFalse(self.planner.saved.building)
 
-    def core(self, stable=None, key=(False, False)):
+    def core(self, stable=None, key=Key()):
         worker = self.planner._worker(key)
         self.planner._end(worker)
         self.planner._refresh_core(worker.command, stable or {"user_profile": {"memories": {}}})
@@ -110,7 +110,7 @@ class SessionTests(unittest.TestCase):
     # ---- what is deleted ---------------------------------------------------------------
     def test_a_fork_saves_under_an_id_chosen_by_the_planner(self):
         core = self.core()
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.assertEqual(worker.resumed(), core.id)
         self.assertEqual(worker.command_line[-2:], ["--session-id", worker.session])
         self.assertNotIn("--no-session-persistence", worker.command_line)
@@ -127,13 +127,13 @@ class SessionTests(unittest.TestCase):
 
     def test_a_process_that_failed_leaves_no_session(self):
         core = self.core()
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.planner._end(worker, kill=True)
         self.assertEqual(self.saved(), [core.id])
 
     def test_an_answer_that_was_not_used_is_deleted(self):
         core = self.core()
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.answer(worker)
         self.planner._end(worker)
         self.assertIn(worker.session, self.saved(), "kept while its answer may still be used")
@@ -143,7 +143,7 @@ class SessionTests(unittest.TestCase):
 
     def test_another_speech_used_deletes_the_answer(self):
         core = self.core()
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.answer(worker, speech="Hi!")
         self.planner._end(worker)
         self.planner.committed(session=worker.session, at=100, speech="Something else")
@@ -152,13 +152,13 @@ class SessionTests(unittest.TestCase):
 
     def test_a_superseded_conversation_goes_once_nothing_reads_it(self):
         core = self.core()
-        first = self.planner._worker((False, False))
+        first = self.planner._worker(Key())
         self.answer(first)
         self.planner._end(first)
         self.planner.committed(session=first.session, at=100, speech="Hi!")
-        second = self.planner._worker((False, False))
+        second = self.planner._worker(Key())
         self.assertEqual(second.resumed(), first.session)
-        reader = self.planner._worker((False, False))
+        reader = self.planner._worker(Key())
         self.answer(second, history=[{"at": 100, "reply": "Hi!"}])
         self.planner._end(second)
         self.planner.committed(session=second.session, at=200, speech="Hi!")
@@ -168,7 +168,7 @@ class SessionTests(unittest.TestCase):
 
     def test_a_replaced_core_goes_once_its_forks_have_exited(self):
         old = self.core({"user_profile": {"memories": {}}})
-        fork = self.planner._worker((False, False))
+        fork = self.planner._worker(Key())
         new = self.core({"user_profile": {"memories": {"car": "No car."}}})
         self.assertIsNot(new, old)
         self.assertIn(old.id, self.saved())
@@ -177,7 +177,7 @@ class SessionTests(unittest.TestCase):
         self.assertIn(new.id, self.saved())
 
     def test_a_core_made_for_an_older_context_never_replaces_a_newer_one(self):
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         command = worker.command
         older = sessions.Core(command, {"v": 1})
         newer = sessions.Core(command, {"v": 2})
@@ -188,11 +188,11 @@ class SessionTests(unittest.TestCase):
 
     def test_close_deletes_every_session_it_kept(self):
         self.core()
-        first = self.planner._worker((False, False))
+        first = self.planner._worker(Key())
         self.answer(first)
         self.planner._end(first)
         self.planner.committed(session=first.session, at=100, speech="Hi!")
-        waiting = self.planner._worker((False, False))
+        waiting = self.planner._worker(Key())
         self.answer(waiting, speech="Unused")
         self.planner._end(waiting)
         self.planner.close()
@@ -202,7 +202,7 @@ class SessionTests(unittest.TestCase):
     def test_a_core_swept_by_another_planner_is_made_again(self):
         core = self.core()
         (SESSIONS / (core.id + ".jsonl")).unlink()
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.assertIsNone(worker.resumed(), "never --resume a session that is gone")
         self.wait_core()
         self.assertNotEqual(self.planner.saved.cores[core.fingerprint].id, core.id)
@@ -211,7 +211,7 @@ class SessionTests(unittest.TestCase):
         core = self.core()
         path = SESSIONS / (core.id + ".jsonl")
         os.utime(path, (time.time() - 7200, time.time() - 7200))
-        self.planner._worker((False, False))
+        self.planner._worker(Key())
         self.assertLess(time.time() - path.stat().st_mtime, 60)
 
     # ---- the sweep at start ------------------------------------------------------------
@@ -281,11 +281,11 @@ class SessionTests(unittest.TestCase):
 
     def test_two_exchanges_of_the_same_second_stay_apart(self):
         self.core()
-        first = self.planner._worker((False, False))
+        first = self.planner._worker(Key())
         self.answer(first)
         self.planner._end(first)
         self.planner.committed(session=first.session, at=100, speech="Hi!")
-        thread = self.planner._worker((False, False)).thread
+        thread = self.planner._worker(Key()).thread
         rule = {"request": "thanks", "reply": "You're welcome!", "at": 100}
         history = [{"request": "hello", "reply": "Hi!", "at": 100}, rule]
         covered = {tuple(k) for k in thread["covered"]}
@@ -293,7 +293,7 @@ class SessionTests(unittest.TestCase):
 
     def test_an_answer_used_without_its_time_is_not_forked_from(self):
         self.core()
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.answer(worker)
         self.planner._end(worker)
         self.planner.committed(session=worker.session, at=None, speech="Hi!")
@@ -348,23 +348,23 @@ class SessionTests(unittest.TestCase):
 
     def test_an_expired_conversation_is_deleted_when_the_next_request_starts_afresh(self):
         core = self.core()
-        first = self.planner._worker((False, False))
+        first = self.planner._worker(Key())
         self.answer(first)
         self.planner._end(first)
         self.planner.committed(session=first.session, at=100, speech="Hi!")
         self.planner.saved.threads[core.fingerprint]["at"] -= sessions.SavedSessions.THREAD_IDLE_S
-        worker = self.planner._worker((False, False))
+        worker = self.planner._worker(Key())
         self.assertEqual(worker.resumed(), core.id)
         self.assertNotIn(first.session, self.saved())
 
     def test_a_used_answer_replaces_only_the_processes_of_its_own_command(self):
         self.core()
-        self.core(key=(True, False))
+        self.core(key=Key(True))
         self.planner.listening()
-        other = self.planner._worker((True, False))
+        other = self.planner._worker(Key(True))
         self.assertIsNotNone(other.core)
         self.planner.pool.append(other)
-        first = self.planner._worker((False, False))
+        first = self.planner._worker(Key())
         self.answer(first)
         self.planner._end(first)
         self.planner.committed(session=first.session, at=100, speech="Hi!")

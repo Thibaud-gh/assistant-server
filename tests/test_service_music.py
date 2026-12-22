@@ -34,7 +34,7 @@ class MusicTests(unittest.TestCase):
     def system(self, connectors):
         planner = claude_cli.ClaudeCLIPlanner(directory=self.config.planner, config=self.config)
         planner.connectors = connectors
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         return command, command[command.index("--system-prompt") + 1]
 
     def declare(self, actions):

@@ -9,7 +9,8 @@ check. The planner may only propose offered actions, and the host validates ever
 of a plan against the whole catalog before anything is carried out.
 
 A plan is {speech, actions (at most four), memory_updates, follow_up, voice}. Actions named
-in Catalog.riders (an integration's reply card, say) ride along and do not count.
+in Catalog.riders (an integration's reply card, say, made from a field of its own) are never
+offered as actions: they ride along and do not count.
 """
 
 from __future__ import annotations
@@ -84,12 +85,13 @@ class Catalog:
 
     def offered(self, active=(), typed=None):
         """{name: action} offered to a request whose mode names `active` optional sets, in
-        catalog order; `typed` True or False keeps only those sets."""
+        catalog order, without the riders; `typed` True or False keeps only those sets."""
         return {
             name: action
             for s in self.sets
             if s.offered and self._active(s, active) and (typed is None or s.typed == typed)
             for name, action in s.actions.items()
+            if name not in self.riders
         }
 
     def everything(self):

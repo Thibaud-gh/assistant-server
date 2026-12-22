@@ -26,7 +26,7 @@ class CalendarTests(unittest.TestCase):
     def command(self, connectors):
         planner = claude_cli.ClaudeCLIPlanner(directory=self.config.planner, config=self.config)
         planner.connectors = connectors
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         allowed = command[command.index("--allowedTools") + 1 : command.index("--disallowedTools")]
         refused = command[command.index("--disallowedTools") + 1 : command.index("--system-prompt")]
         return allowed, refused, command[command.index("--system-prompt") + 1]

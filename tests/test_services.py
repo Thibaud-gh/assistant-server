@@ -148,7 +148,7 @@ class PlannerTests(ServicesTestCase):
         return planner
 
     def command(self, planner):
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         return command, command[command.index("--system-prompt") + 1]
 
     def test_the_default_planner_tells_the_model_which_services_are_not_set_up(self):
@@ -235,15 +235,16 @@ class PlannerTests(ServicesTestCase):
             planner._on_block("assistant", refused, timing, open_tools, {}, lambda *a, **k: None, request)
 
     def test_a_fresh_process_waits_for_the_connectors_only_while_they_are_in_use(self):
-        worker = mock.Mock(started=claude_cli.time.monotonic())
         cancel = claude_cli.threading.Event()
         planner = self.planner([])
+        worker = mock.Mock(started=claude_cli.time.monotonic(), setup=planner.setup())
         planner.CONNECTOR_SETTLE_S = 0.3
         started = claude_cli.time.monotonic()
         planner._before_send(worker, {}, cancel, {})
         self.assertLess(claude_cli.time.monotonic() - started, 0.1)
         planner = self.planner(["Agenda"])
         planner.CONNECTOR_SETTLE_S = 0.3
+        worker.setup = planner.setup()
         planner._before_send(worker, {}, cancel, {})
         self.assertGreaterEqual(claude_cli.time.monotonic() - worker.started, 0.3)
 

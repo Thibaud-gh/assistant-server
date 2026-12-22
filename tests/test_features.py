@@ -84,7 +84,7 @@ class ExampleTests(FeatureTestCase):
         planner = ClaudeCLIPlanner(
             directory=self.config.planner, config=self.config, features=names["assistant"].features
         )
-        command = " ".join(planner._command(Key()))
+        command = " ".join(planner._command(planner.setup(Key())))
         self.assertIn("Turn the desk lamp on or off", command)
         self.assertIn('"enum": ["lamp.set"]', command)
         plan = {"speech": "There you are.", "actions": [{"action": "lamp.set", "arguments": {"on": True}}]}
@@ -105,9 +105,9 @@ class ExampleTests(FeatureTestCase):
         planner = ClaudeCLIPlanner(
             directory=self.config.planner, config=self.config, features=[ferry.Ferry()]
         )
-        self.assertIn(ferry.Ferry.missing, " ".join(planner._command(Key())))
+        self.assertIn(ferry.Ferry.missing, " ".join(planner._command(planner.setup(Key()))))
         (self.config.planner / "ferry.key").write_text("k")
-        self.assertIn("mcp__services", planner._command(Key()))
+        self.assertIn("mcp__services", planner._command(planner.setup(Key())))
         server = planner.tool_servers()["services"]
         call = '{"id": 1, "method": "tools/call", "params": {"name": "next_ferry", "arguments": {}}}\n'
         done = subprocess.run(
@@ -154,8 +154,8 @@ class SeveralFeaturesTests(FeatureTestCase):
                 return "The shed is at the back."
 
         planner = ClaudeCLIPlanner(directory=self.config.planner, config=self.config, features=[Shed()])
-        self.assertNotIn("shed", " ".join(planner._command(Key())))
-        command = " ".join(planner._command(Key(mode="garden")))
+        self.assertNotIn("shed", " ".join(planner._command(planner.setup(Key()))))
+        command = " ".join(planner._command(planner.setup(Key(mode="garden"))))
         for told in ("Open the shed", "The shed is at the back.", "shed.open"):
             self.assertIn(told, command)
 

@@ -60,6 +60,12 @@ class Setup:
         self.ready = [f for f in self.features if f.ready(self)]
         return self
 
+    @property
+    def active(self):
+        """The names of the catalog's sets offered to these requests: the ready features', and
+        the saved skills'."""
+        return {f.name for f in self.ready} | ({"custom"} if self.custom else set())
+
 
 class Feature:
     name = ""

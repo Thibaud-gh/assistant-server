@@ -129,14 +129,14 @@ class TravelTests(unittest.TestCase):
 
     def test_the_planner_gets_the_tool_server_or_the_sentence(self):
         planner = claude_cli.ClaudeCLIPlanner(directory=self.config.planner, config=self.config)
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         system = command[command.index("--system-prompt") + 1]
         self.assertIn(TRAVEL.missing, system)
         self.assertNotIn("mcp__services", command)
         (self.config.planner / "google-maps.key").write_text(FAKE_KEY)
         servers = planner.tool_servers()
         self.assertNotIn(FAKE_KEY, json.dumps(servers))
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         system = command[command.index("--system-prompt") + 1]
         self.assertIn("mcp__services__travel_options", system)
         self.assertNotIn(TRAVEL.missing, system)
