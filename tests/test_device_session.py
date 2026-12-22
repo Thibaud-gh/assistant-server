@@ -106,6 +106,15 @@ class SimpleCaseTests(SessionTest):
         self.assertTrue(wait(lambda: self.device.states()[-1:] == ["idle"], 2), self.device.states())
         self.assertEqual(self.device.states(), ["listening", "thinking", "speaking", "idle"])
 
+    def test_the_recognisers_go_on_hearing_after_an_end_of_speech_proposal(self):
+        self.make()
+        self.assistant.begin = lambda session, owner: None  # nobody commits the capture
+        self.request(30)
+        turn = self.asr.turns[self.engine.session]
+        self.engine.endpoint_boundary = 30 * 320
+        self.say(20)
+        self.assertEqual(turn.count, (30 + 12 + 20) * 320)
+
     def test_what_is_needed_is_said(self):
         assistant = ScriptedAssistant()
         with self.assertRaisesRegex(ValueError, "asr="):

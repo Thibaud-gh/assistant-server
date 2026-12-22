@@ -138,7 +138,7 @@ class TurnEngine:
         voice_profile=None,
         voice_people=None,
         speech_levels=None,
-        resume_asr="buffered",
+        resume_asr=None,
         no_speculative_eou=False,
         data=None,
     ):
@@ -149,9 +149,9 @@ class TurnEngine:
         engine decides alone); `can_pause_playback`: the device pauses and resumes its
         speaker (the barge-in pause, with echo cancellation). The tuned settings
         (`turn_models`, `resume_settings`, `voice_profile`, `voice_people`, `speech_levels`:
-        objects with snapshot(); `resume_asr`: "buffered" or "continuous") default to the
-        package's own; without `voice_people` nobody is named (DeviceSession gives those
-        enrolled in the assistant's data folder).
+        objects with snapshot()) default to the package's own; without `voice_people` nobody is named (DeviceSession gives those
+        enrolled in the assistant's data folder). `resume_asr` is accepted and ignored: the
+        recognisers always go on hearing after an end-of-speech proposal.
 
         The engine starts with the mechanics of a device that streams one capture across
         turns: interim speech (`progress_speech`), an early commit (`ready_response`), its
@@ -164,7 +164,6 @@ class TurnEngine:
             voice_profile=voice_profile,
             voice_people=voice_people,
             speech_levels=speech_levels,
-            resume_asr=resume_asr,
             no_speculative_eou=no_speculative_eou,
             data=data,
         )
@@ -213,9 +212,6 @@ class TurnEngine:
         self.turn_endpoint = None
         self.monitor_owner = None
         self.endpoint_boundary = None
-        self.asr_buffer = []
-        self.asr_feed_lock = threading.RLock()
-        self.resume_asr = getattr(self.config, "resume_asr", "buffered")
         self.pending_resume = None
         self.inherited_reference = None
         self.resume_sent = False
@@ -681,8 +677,7 @@ class TurnEngine:
             if getattr(self.brain_turn, "accepted", None) is not None:
                 return
             samples = data["stream_samples"]
-            with self.asr_feed_lock:
-                self.endpoint_boundary = samples
+            self.endpoint_boundary = samples
             revision = self.brain_turn.endpoint()
             if revision is not None:
                 self.asr_turn.request_snapshot(revision, samples, limit=samples)
@@ -704,12 +699,7 @@ class TurnEngine:
                 # The voice check's word on this sound goes to the judge of resumes as a hint.
                 needed = getattr(getattr(self.turn_endpoint, "rules", None), "speaker_precommit", None)
                 self.brain_turn.resume(voice=self.voice_hint(data.get("speaker_adjusted"), needed))
-                with self.asr_feed_lock:
-                    self.endpoint_boundary = None
-                    pending, self.asr_buffer = self.asr_buffer, []
-                    for frame in pending:
-                        if self.asr_turn:
-                            self.asr_turn.feed(frame)
+                self.endpoint_boundary = None
                 self.brain_turn.metrics["resume_confirmation_ms"] = round(data["confirmation_ms"], 2)
         elif kind == "error":
             self.log("endpoint.error", session=owner, **data)
@@ -965,7 +955,6 @@ class TurnEngine:
         self.pending_resume = None
         self.continuation_pending = None
         self.endpoint_boundary = None
-        self.asr_buffer = []
         carrier = self.capture_continuity
         if carrier is not None:
             self.endpoint_offset = carrier.count
@@ -1244,7 +1233,8 @@ class TurnEngine:
     ):
         """A turn begins: a wake word, a button, or (`continuous`) the handoff of the
         stream to the turn the session asked for in continue_turn. `check` is called
-        before the capture opens and may raise to refuse the turn."""
+        before the capture opens and may raise to refuse the turn. `resume_asr_override` is
+        accepted and ignored (see __init__)."""
         prefix = None
         origin = 0
         # The request heard over a paused reply; any other start of a request ends the
@@ -1291,12 +1281,6 @@ class TurnEngine:
         self.continuation_pending = None
         self.recording_origin = origin
         self.interactive_waiting = False
-        override = resume_asr_override
-        self.resume_asr = (
-            override
-            if source == "replay" and override in {"buffered", "continuous"}
-            else getattr(self.config, "resume_asr", "buffered")
-        )
         reference = inherited_who = inherited_heard = inherited_samples = None
         if self.inherited_reference and interrupted == self.inherited_reference[0]:
             reference, inherited_who, inherited_heard, inherited_samples = self.inherited_reference[1:5]
@@ -1307,7 +1291,6 @@ class TurnEngine:
             self.turn_endpoint = None
         self.monitor_owner = None
         self.endpoint_boundary = None
-        self.asr_buffer = []
         self.pending_resume = None
         self.resume_sent = False
         self.speculative_eou = bool(
@@ -1415,7 +1398,6 @@ class TurnEngine:
             )
             if recording:
                 recording.data["desktop_endpointing"] = True
-                recording.data["resume_asr"] = self.resume_asr
                 recording.data["resume_speaker_min"] = rules.speaker
         if continuous:
             if recording:
@@ -1534,17 +1516,11 @@ class TurnEngine:
             if self.recording and not self.recording.closed:
                 if not self.recording.write(frame):
                     self._tell(None, "audio", self.adapter.recording_enabled, self.asr_owner, False)
-            with self.asr_feed_lock:
-                if self.asr_turn:
-                    if (
-                        self.session_endpointing
-                        and self.resume_asr == "buffered"
-                        and self.endpoint_boundary is not None
-                        and self.asr_turn.count >= self.endpoint_boundary
-                    ):
-                        self.asr_buffer.append(frame.copy())
-                    else:
-                        self.asr_turn.feed(frame)
+            asr_turn = self.asr_turn
+            if asr_turn:
+                # Also after an end-of-speech proposal: new words are evidence that the
+                # speaker went on. Until then what they add is tentative (start_turn: publish).
+                asr_turn.feed(frame)
         elif self.monitor_owner and (carrier or stream == self.monitor_owner) and self.recording:
             self.recording.monitor_write(frame)
 
