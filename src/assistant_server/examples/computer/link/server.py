@@ -1,5 +1,6 @@
-"""The computer device on a laptop, served by the assistant on this machine: the laptop gets a
-DeviceSession of its own on the running Assistant and recognisers.
+"""The computer device on a laptop, served by the assistant on this machine:
+
+    link = ComputerLink(assistant).start()
 
 The laptop runs the device's parts (microphone, echo canceller, wake word, speaker, screen)
 through client.py. Here the example's session (../device.computer_session) runs on a proxy of
@@ -7,20 +8,22 @@ those parts, `RemoteFrontEnd`, so the laptop's microphone feeds a session here a
 session's replies, states, transcripts and screens go back. The wire format and
 authentication are in wire.py.
 
-**One recogniser, two devices.** The recognisers (asr.recognisers.Recognisers) and the GPU
-handoff serve one turn at a time: a new turn cancels the recognition and the speech of the
-one before, whichever device it belongs to. So the two devices take turns:
+It listens on the addresses of the link file only, which `prepare` made
+(`python -m assistant_server.examples.computer.link prepare ADDRESS`).
 
-- the laptop may start a turn only while no other device's turn is open on the shared
-  Assistant (seen from its events, `TurnWatch`); otherwise its screen says the assistant
-  is busy and nothing starts;
+**Several devices.** The recognisers and the voice serve one turn at a time: a new turn
+cancels the recognition and the speech of the one before, whichever device it belongs to.
+When the Assistant also serves other devices, `others_first=True` lets them win:
+
+- the laptop may start a turn only while no other device's turn is open on the Assistant
+  (seen from its events, `TurnWatch`); otherwise its screen says the assistant is busy and
+  nothing starts;
 - when another device starts a turn while the laptop's is open, the laptop's turn is
-  cancelled cleanly and its screen says why: the other device wins.
+  cancelled cleanly and its screen says why.
 """
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 import queue
 import secrets
@@ -28,15 +31,30 @@ import socket
 import ssl
 import threading
 import time
-from types import SimpleNamespace
 
 import numpy as np
 
+from ....config import current
+from ....endpoint.models import shared
 from ..device import computer_session
 from . import wire
 
+PREPARE = "python -m assistant_server.examples.computer.link prepare ADDRESS"
 BUSY = "The assistant is busy with another device. Try again in a moment."
 TAKEN = "Another device started talking, so this request was stopped."
+
+
+def link_folder():
+    """Where the link file, the certificate and its key are kept: in the data folder."""
+    return current().data / "computer-link"
+
+
+def link_file(folder):
+    """The link file in `folder`; a LinkError that says how to make it when there is none."""
+    path = Path(folder) / wire.LINK_FILE
+    if not path.exists():
+        raise wire.LinkError(f"no link file at {path}: make it first, with this machine's address: {PREPARE}")
+    return path
 
 
 class TurnWatch:
@@ -165,43 +183,37 @@ class RemoteFrontEnd:
 
 class ComputerLink:
     """Listens for one laptop at a time (a new one replaces the old: a laptop that comes back
-    after a network drop is not refused while the old connection times out)."""
+    after a network drop is not refused while the old connection times out).
+
+    `directory`: where the link file is (default: link_folder()). `others_first`: the
+    Assistant's other devices win over this one (see the module docstring). `log`: a
+    callable `log(event, **fields)`. Every other keyword goes to the laptop's DeviceSession."""
 
     def __init__(
         self,
         assistant,
-        asr,
-        log,
-        directory,
-        hosts=None,
-        port=None,
-        session_options=None,
-        endpoint=None,
-        streaming=None,
+        directory=None,
+        *,
+        others_first=False,
+        log=None,
         idle_timeout_s=20.0,
+        **session_options,
     ):
-        self.assistant, self.asr, self.log = assistant, asr, log
-        self.directory = Path(directory)
-        self.session_options = dict(session_options or {})
-        self.endpoint = endpoint
-        self.streaming = streaming
+        self.assistant = assistant
+        self.log = log or (lambda *a, **kw: None)
+        self.session_options = {"log": log, **session_options}
         self.idle_timeout_s = idle_timeout_s
-        path = self.directory / wire.LINK_FILE
-        if not path.exists() or hosts is not None or port is not None:
-            old = wire.read_link(path) if path.exists() else {}
-            wire.prepare(
-                self.directory,
-                hosts or old["hosts"],
-                port if port is not None else old.get("port", wire.PORT),
-            )
-        self.link = wire.read_link(path)
-        self.hosts = list(hosts or self.link["hosts"])
-        self.port = int(port if port is not None else self.link["port"])
+        directory = Path(directory or link_folder())
+        self.link = wire.read_link(link_file(directory))
+        if not {"endpoint", "models"} & set(session_options):
+            shared()  # the session's end-of-speech models: a missing one says so now
+        self.hosts, self.port = self.link["hosts"], int(self.link["port"])
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.context.load_cert_chain(self.directory / "server-cert.pem", self.directory / "server-key.pem")
-        self.watch = TurnWatch(assistant)
-        self.watch.started = self._other_device_started
+        self.context.load_cert_chain(directory / "server-cert.pem", directory / "server-key.pem")
+        self.watch = TurnWatch(assistant) if others_first else None
+        if self.watch:
+            self.watch.started = self._other_device_started
         self.listeners = []
         self.lock = threading.Lock()
         self.current = None  # (wire, front, session, engine)
@@ -233,7 +245,8 @@ class ComputerLink:
         for listener in self.listeners:
             listener.close()
         self._drop()
-        self.watch.close()
+        if self.watch:
+            self.watch.close()
 
     def _accept(self, listener):
         while not self.closed.is_set():
@@ -281,26 +294,12 @@ class ComputerLink:
             else:
                 raw.close()
 
-    def _models(self):
-        """The loaded CPU models for the package's own end of speech (no device score),
-        with one streaming end-of-turn stream per capture; None with an injected endpoint."""
-        if self.endpoint is not None or self.streaming is None:
-            return None
-        return SimpleNamespace(turn=self.session_options.get("turn_models"), turn_stream=self.streaming.fork)
-
     def _run(self, link_wire, hello, peer):
         front = RemoteFrontEnd(link_wire, hello, self.log)
-        session = computer_session(
-            front,
-            self.assistant,
-            asr=self.asr,
-            endpoint=self.endpoint,
-            models=self._models(),
-            log=self.log,
-            tuning=self.session_options,
-            gate=self._gate,
-            on_event=lambda event: self._event(event, session),
-        )
+        options = dict(self.session_options)
+        if self.watch:
+            options.update(gate=self._gate, on_event=lambda event: self._event(event, session))
+        session = computer_session(front, self.assistant, **options)
         engine = session.engine
         engine.connection_id = "computer"
         with self.lock:
@@ -308,9 +307,12 @@ class ComputerLink:
         if old is not None:
             self.log("computer.replaced")
             self._close(old)
-        self.watch.session = engine
+        if self.watch:
+            self.watch.session = engine
         link_wire.send_json({"t": "welcome", "echo_cancellation": session.echo_cancelled})
-        session.view.show({"state": "busy" if self.watch.busy() else "idle", "note": "", "page": None})
+        session.view.show(
+            {"state": "busy" if self.watch and self.watch.busy() else "idle", "note": "", "page": None}
+        )
         self.log(
             "computer.connected",
             peer=peer[0],
@@ -340,7 +342,7 @@ class ComputerLink:
                 if mine:
                     self.current = None
             self._close((link_wire, front, session, engine))
-            if mine:
+            if mine and self.watch:
                 self.watch.session = None
 
     def _message(self, message, front, link_wire):
@@ -382,7 +384,7 @@ class ComputerLink:
         if current is not None:
             self._close(current)
 
-    # Two devices, one recogniser.
+    # The other devices first (others_first).
 
     def _gate(self, trigger):
         return BUSY if self.watch.busy() else None
@@ -399,19 +401,3 @@ class ComputerLink:
         if event.get("event") == "cancelled" and event.get("reason") == "other_device":
             self.log("computer.preempted", session=event.get("turn_id"), by=getattr(self, "taken_by", None))
             session.view.show({"state": "busy", "note": TAKEN})
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="The computer device link: make the link file.")
-    sub = parser.add_subparsers(dest="command", required=True)
-    make = sub.add_parser("prepare", help="make (or keep) the secret and certificate; write the link file")
-    make.add_argument("--hosts", required=True, help="addresses the laptop may reach, best first")
-    make.add_argument("--port", type=int, default=wire.PORT)
-    make.add_argument("--dir", type=Path, required=True)
-    args = parser.parse_args(argv)
-    path = wire.prepare(args.dir, [h.strip() for h in args.hosts.split(",") if h.strip()], args.port)
-    print(f"Link file: {path} (mode 600). Copy it to the laptop; never commit or share it.")
-
-
-if __name__ == "__main__":
-    main()

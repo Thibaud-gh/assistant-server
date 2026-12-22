@@ -235,9 +235,10 @@ session.tap(name, data)                # a touch on the page it shows
 session.cancel()                       # end the open turn
 ```
 
-**What the device must do.** The package brings no network protocol: the connection between
-the speaker and the server is the device's own, and your code turns its messages into these
-calls.
+**What the device must do.** The connection between the speaker and the server is the
+device's own, and your code turns its messages into these calls. (An ordinary computer in
+another room needs no code: see "The computer on another machine" in
+`src/assistant_server/examples/computer/README.md`.)
 
 What the assistant takes from the device:
 

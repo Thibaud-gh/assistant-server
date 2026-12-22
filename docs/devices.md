@@ -127,7 +127,8 @@ process (like the device's `actions=`).
 
 `assistant_server.examples.computer` is the same session with a wake word (it calls
 `start_turn`), an echo canceller (it sets `echo_cancelled`) and a browser page (the
-`screen`). Its README shows how the parts fit.
+`screen`). Its README shows how the parts fit, and how to run them on one machine with the
+assistant on another.
 
 ## A device with its own wire
 

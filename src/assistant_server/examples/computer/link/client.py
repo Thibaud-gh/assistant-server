@@ -3,8 +3,8 @@
 Runs the device's parts here (microphone, echo canceller, wake word, speaker, screen) and
 streams them to the desktop's computer link (server.py). Setup: ../README.md.
 
-    python -m assistant_server.examples.computer.link.client --link ~/computer-link.json
-    python -m assistant_server.examples.computer.link.client --list-devices
+    python -m assistant_server.examples.computer.link connect --link ~/computer-link.json
+    python -m assistant_server.examples.computer.link connect --list-devices
 
 Needs Python 3.10+, numpy and sounddevice; openwakeword (+ onnxruntime) for the wake word
 and livekit for the strong echo canceller are optional: without them Enter (or the
@@ -13,15 +13,15 @@ screen's Talk button) starts a turn, and use headphones.
 
 from __future__ import annotations
 
-import argparse
 from collections import deque
 from pathlib import Path
-import sys
 import threading
 import time
 
 import numpy as np
 
+from .. import run
+from ..audio import AudioUnavailable, list_devices
 from . import wire
 
 DEFAULT_LINK = Path("~/computer-link.json")
@@ -303,19 +303,16 @@ class Client:
             link_wire.close()
 
 
-def main(argv=None):
-    from .. import run
-    from ..audio import AudioUnavailable, list_devices
-
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
+def add_arguments(parser):
     parser.add_argument(
         "--link", type=Path, default=DEFAULT_LINK, help="the link file copied from the desktop"
     )
     parser.add_argument("--host", help="the desktop's address, instead of those in the link file")
     run.add_arguments(parser)
-    args = parser.parse_args(argv)
+
+
+def connect(args):
+    """The command: the device's parts here, linked to the desktop until q or Ctrl-C."""
     try:
         if args.list_devices:
             print(list_devices())
@@ -337,7 +334,3 @@ def main(argv=None):
         if client.dropped:
             say(f"{client.dropped} microphone frames dropped while the network was behind")
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

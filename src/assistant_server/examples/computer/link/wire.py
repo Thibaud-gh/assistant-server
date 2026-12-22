@@ -22,7 +22,7 @@ again after the reconnect while it is fresh (3 s), else refused on the laptop's 
 
 The link file (computer-link.json, mode 600) holds the secret, the certificate, the
 desktop's addresses and its port. It is made on the desktop (`prepare`) and copied to the
-laptop by hand.
+laptop by hand; a copy is a key to the assistant.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def prepare(directory, hosts, port=PORT):
     if not cert.exists() or not key.exists():
         subprocess.run(
             [
-                "/usr/bin/openssl",
+                "openssl",
                 "req",
                 "-x509",
                 "-newkey",
@@ -112,9 +112,12 @@ def prepare(directory, hosts, port=PORT):
 
 
 def read_link(path):
+    """The link file's contents. It holds the secret: a file others could read is made private."""
     path = Path(path).expanduser()
     if not path.exists():
-        raise LinkError(f"no link file at {path}: copy {LINK_FILE} from the desktop (see the setup doc)")
+        raise LinkError(f"no link file at {path}: copy {LINK_FILE} from the desktop (see the README)")
+    if path.stat().st_mode & 0o077:  # a copy others can read
+        path.chmod(0o600)
     try:
         link = json.loads(path.read_text())
         assert link["version"] == VERSION and link["secret"] and link["certificate"] and link["hosts"]

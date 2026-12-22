@@ -87,6 +87,18 @@ def wait_for_quit(front, log=print):
     done.wait()
 
 
+def load_assistant(name=None):
+    """Your Assistant from `name` ("module:function"), or the package's defaults, loaded now."""
+    if name is None:
+        from ...assistant import Assistant
+
+        return Assistant().prepare()
+    module, colon, function = name.partition(":")
+    if not colon:
+        raise SetupError("--assistant takes module:function")
+    return getattr(importlib.import_module(module), function)()
+
+
 def run_local(assistant, args, log=print):
     from ...services.music import PLAY_ACTION, play_on_this_computer
     from .device import computer_session
@@ -117,16 +129,7 @@ def main(argv=None):
         if args.list_devices:
             print(list_devices())
             return 0
-        if args.assistant:
-            if ":" not in args.assistant:
-                parser.error("--assistant takes module:function")
-            module, function = args.assistant.split(":", 1)
-            assistant = getattr(importlib.import_module(module), function)()
-        else:
-            from ...assistant import Assistant
-
-            assistant = Assistant().prepare()
-        run_local(assistant, args)
+        run_local(load_assistant(args.assistant), args)
     except AudioUnavailable as error:
         print(f"audio unavailable: {error}", file=sys.stderr)
         return 2

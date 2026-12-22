@@ -15,7 +15,8 @@ planner search the web, read their calendar and search Spotify, runs small progr
 model wrote (a skill's actions), shows pages the model wrote on a device's screen, keeps
 memories, preferences, voice signatures and recordings in a data folder, serves two local
 web pages (the dashboard and the computer example's screen), downloads models, and runs the
-voice in a worker process of its own.
+voice in a worker process of its own. If you set it up, the computer example also listens on
+your network for its other half on another computer.
 
 Most of what it does is decided by a model from text that anyone can influence: what is
 said in the room, a web page in the search results, the title or description of a
@@ -42,6 +43,8 @@ limits what the planner, the code it writes and the pages it writes can reach.
 - **Other web pages in your browser.** The dashboard answers only requests addressed to
   this computer (so a web page cannot read it through DNS rebinding); the computer example's
   screen needs a token made for each run.
+- **Others on your network, when the computer example runs on two machines.** Only a computer
+  with the link file can connect, and nobody in between can read or change the audio.
 - **Other users of the computer.** Memories, preferences, skills, people, voice signatures,
   the event log and the planner's files are created readable by their owner only.
 - **Tampered downloads.** Every model file has a pinned size and SHA-256, checked before it
@@ -134,6 +137,16 @@ is done.
 - The computer example's screen binds to 127.0.0.1; every request needs the run's token
   (compared in constant time), request bodies are limited to 64,000 bytes, and the page
   cannot be framed by others.
+
+### The computer example on two machines (`examples/computer/link/`)
+
+Off unless you run it. It listens only on the addresses you gave `prepare`. The connection
+is TLS; the laptop accepts only the certificate in its link file (compared by SHA-256), and
+the desktop only a laptop that proves it has the file's secret (an HMAC-SHA256 of a random
+challenge, compared in constant time; the secret itself is never sent). The link file, the
+certificate and its key are readable by their owner only. The file is a key: whoever copies
+it can talk to the assistant and see its replies and screens until you make a new one (the
+example's README says how).
 
 ### Downloads (`models.py`)
 

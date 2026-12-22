@@ -75,13 +75,68 @@ session = computer_session(front, assistant)      # any other DeviceSession opti
 front.start()
 ```
 
+## The computer on another machine
+
+The microphone, wake word, echo canceller, speaker and screen can run on one computer (a
+laptop) and the assistant on another (the desktop with the GPU).
+
+1. **On the desktop**, make the link file, with the desktop's address on your network
+   (192.0.2.10 stands for it; give several to be tried in turn), then run the assistant:
+
+   ```bash
+   python -m assistant_server.examples.computer.link prepare 192.0.2.10
+   python -m assistant_server.examples.computer.link serve
+   ```
+
+   It listens on those addresses only, TCP port 8766 (`prepare --port` for another): let it
+   through the desktop's firewall. `serve --assistant my_setup:build` runs your own assistant.
+
+2. **Copy the link file** to the laptop. `prepare` prints where it is (`computer-link/` in the
+   data folder):
+
+   ```bash
+   scp desktop:assistant-server/build/computer-link/computer-link.json ~/computer-link.json
+   ```
+
+   It holds the shared secret and the desktop's certificate: whoever has it can talk to your
+   assistant. It is kept readable by you only.
+
+3. **On the laptop**, install the package without the assistant's own (large) dependencies,
+   then connect:
+
+   ```bash
+   pip install --no-deps -e . && pip install numpy sounddevice openwakeword onnxruntime livekit
+   python -m assistant_server.examples.computer.link connect
+   ```
+
+   It takes the options above, `--link` for a link file elsewhere, and `--host` for one address
+   instead of the file's. It connects again by itself when the network drops.
+
+One laptop is served at a time; a second one that connects takes the place of the first. Music
+is not played on the laptop. `prepare` again (other addresses, say) keeps the secret and the
+certificate; to shut an old copy out, delete the `computer-link` folder, `prepare`,
+copy the file and start `serve` again.
+
+In your own program, beside other devices on the same `Assistant`:
+
+```python
+from assistant_server.examples.computer.link.server import ComputerLink
+
+link = ComputerLink(assistant, others_first=True).start()
+```
+
+`others_first=True` lets the other devices win: the laptop starts nothing while one of them has
+a turn open (its screen says busy), and its own turn stops when one of them starts. Without it
+(the default) the last device to start a turn has the recogniser. Any other keyword goes to the
+laptop's `DeviceSession`.
+
 ## How it is built
 
 - **`frontend.DeviceFrontEnd`**: the parts that touch the computer, with nothing about turns
   in them: microphone, resampler, echo canceller, wake word, playback buffer, speaker,
   screen. Its calls (`play`, `stop_play`, `show`) and callbacks (`on_audio`, `on_trigger`,
   `on_tap`, `on_echo`) are all the session needs, so they can also be carried over a
-  network connection to a front end on another computer.
+  network connection to a front end on another computer (`link`).
 - **`device.computer_session`**: the `DeviceSession` on a front end: `play` and `stop` go to
   its playback buffer, the wake word to `start_turn`, the canceller's status to
   `echo_cancelled`, and `ScreenView` turns the session's events into what the page shows,
@@ -97,6 +152,10 @@ front.start()
   give it `actions=[PLAY_ACTION], perform=play_on_this_computer` (or your own) in your program.
 - **`screen`**: the web page (`screen.html`), served on 127.0.0.1 only; every request
   carries a token made for the run.
+- **`link`**: the computer on another machine. `link.client` carries a `DeviceFrontEnd`'s calls
+  to the desktop, `link.server.RemoteFrontEnd` stands for it there, and `link.wire` is what goes
+  between them: one TLS connection to the certificate in the link file, opened with a proof of
+  the shared secret.
 
 ## Cancelling the echo, and barge-in
 
@@ -124,4 +183,5 @@ a sandboxed frame without network access, and touches on them go back to the ass
 ## Tests
 
 `tests/test_computer_device.py` (fake audio devices, synthetic audio, whole turns with
-scripted stand-ins) and `tests/test_computer_echo_cancel.py`.
+scripted stand-ins), `tests/test_computer_echo_cancel.py` and `tests/test_computer_link.py`
+(the two machines, both on loopback).

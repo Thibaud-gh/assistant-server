@@ -1,24 +1,34 @@
-"""The computer device over the private link, on this machine (loopback): the laptop's client
-with a WAV file for a microphone, the nlms echo canceller and a paced null speaker, against
-the desktop's listener in this process. The assistant is the public Assistant with the stand-in planner, voice and
-rules of assistant_server.testing, with its scripted recogniser and end-of-speech detector.
-Also: authentication, the pinned certificate, and two devices on one
-recogniser (busy, and the other device taking over)."""
+"""The computer example on two machines (examples/computer/link), both here on loopback: the
+laptop's client with a WAV file for a microphone, the nlms echo canceller and a paced null
+speaker, against the desktop's listener. The assistant is the public Assistant with the
+stand-in planner, voice and rules of assistant_server.testing, with its scripted recogniser
+and end-of-speech detector. Also: authentication, the pinned certificate, other devices on
+the same assistant that win (busy, and one taking over), and the three commands."""
 
+import contextlib
+import io
+import os
 from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import wave
 
 import numpy as np
 
+import assistant_server
 from assistant_server import Assistant
 from assistant_server.config import Config
+from assistant_server.examples.computer import run
 from assistant_server.examples.computer.audio import NullSpeaker, WavMicrophone
 from assistant_server.examples.computer.frontend import DeviceFrontEnd, make_canceller
-from assistant_server.examples.computer.link import server, wire
+from assistant_server.examples.computer.link import __main__ as command, server, wire
 from assistant_server.examples.computer.link.client import Client
 from assistant_server.rules import default_rules
 from assistant_server.testing import wait, Commands, Endpoint, Planner, Recogniser, Rules, Voice
@@ -57,7 +67,9 @@ class FakeScreen:
         return any(all(u.get(k) == v for k, v in fields.items()) for u in self.updates)
 
 
-class LinkTests(unittest.TestCase):
+class LinkCase(unittest.TestCase):
+    others_first = False
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -79,13 +91,13 @@ class LinkTests(unittest.TestCase):
         self.addCleanup(self.assistant.close)
         Endpoint.made = []
         self.asr = Recogniser(["What time is it?", "And what should I cook tonight?", "Soup."])
+        wire.prepare(self.folder / "link", ["127.0.0.1"], 0)
         self.link_server = server.ComputerLink(
             self.assistant,
-            self.asr,
-            self.log,
-            directory=self.folder / "link",
-            hosts=["127.0.0.1"],
-            port=0,
+            self.folder / "link",
+            others_first=self.others_first,
+            log=self.log,
+            asr=self.asr,
             endpoint=(Endpoint, Rules),
         ).start()
         self.addCleanup(self.link_server.close)
@@ -122,6 +134,8 @@ class LinkTests(unittest.TestCase):
         session.output_latency_s = 0.05
         return session
 
+
+class LinkTests(LinkCase):
     def test_the_link_file_is_private_and_complete(self):
         path = self.folder / "link" / wire.LINK_FILE
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -132,6 +146,17 @@ class LinkTests(unittest.TestCase):
         wire.prepare(self.folder / "link", ["127.0.0.1"], 0)
         self.assertEqual(wire.read_link(path)["secret"], link["secret"])
         self.assertFalse(any(link["secret"] in repr(fields) for _, fields in self.events))
+
+    def test_a_link_file_others_can_read_is_made_private(self):
+        path = self.folder / "link" / wire.LINK_FILE
+        path.chmod(0o644)
+        wire.read_link(path)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_without_a_link_file_it_says_how_to_make_one(self):
+        with self.assertRaisesRegex(wire.LinkError, "make it first.* prepare ADDRESS"):
+            server.ComputerLink(self.assistant, self.folder / "empty")
+        self.assertFalse((self.folder / "empty").exists())
 
     def test_a_whole_conversation_from_a_wav_microphone(self):
         """Talk, the assistant's end of speech, the reply played on the laptop, a request in
@@ -187,34 +212,14 @@ class LinkTests(unittest.TestCase):
         with self.assertRaisesRegex(wire.LinkError, "cannot reach"):
             wire.connect(dict(self.link, port=1), "127.0.0.1", timeout=1)
 
-    def test_busy_while_another_device_talks(self):
+    def test_other_devices_do_not_hold_it_up_unless_asked(self):
         front, client = self.client()
         self.assertTrue(client.connected.wait(5))
         session = self.session()
-        watch = self.link_server.watch
-        watch.observe({"event": "turn.started", "turn_id": "other-turn"})
-        front.press("button")
-        self.assertTrue(wait(lambda: self.screen.has(state="busy", note=server.BUSY), 3), self.screen.updates)
-        self.assertIsNone(session.session, "no turn started")
-        watch.observe({"event": "turn.ended", "turn_id": "other-turn"})
+        self.assertIsNone(self.link_server.watch)
+        self.assistant.emit("turn.started", turn_id="other-turn")
         front.press("button")
         self.assertTrue(wait(lambda: session.session is not None, 3))
-
-    def test_the_other_device_takes_over(self):
-        front, client = self.client()
-        self.assertTrue(client.connected.wait(5))
-        session = self.session()
-        front.press("button")
-        self.assertTrue(wait(lambda: session.session is not None, 3))
-        mine = session.session
-        self.assertFalse(self.link_server.watch.busy(), "its own turn does not make it busy")
-        # The other device's turn starts on the same Assistant: this one stops cleanly.
-        self.link_server.watch.observe({"event": "turn.started", "turn_id": "other-turn"})
-        self.assertTrue(
-            wait(lambda: self.screen.has(state="busy", note=server.TAKEN), 3), self.screen.updates
-        )
-        self.assertIsNone(session.session)
-        self.assertEqual(self.logged("computer.preempted")[0]["session"], mine)
 
     def test_a_trigger_at_once_after_connecting_is_carried_out(self):
         """A key pressed right after the link came up once dropped the link
@@ -283,6 +288,42 @@ class LinkTests(unittest.TestCase):
         self.assertTrue(wait(lambda: self.screen.has(state="offline"), 3))
         self.assertTrue(wait(lambda: client.connected.is_set() and self.link_server.current is not None, 5))
         self.assertTrue(wait(lambda: self.link_server.current[3] is not first, 5))
+
+
+class OthersFirstTests(LinkCase):
+    """The Assistant's other devices win over the laptop (others_first=True)."""
+
+    others_first = True
+
+    def test_busy_while_another_device_talks(self):
+        front, client = self.client()
+        self.assertTrue(client.connected.wait(5))
+        session = self.session()
+        self.assertTrue(wait(lambda: self.logged("computer.connected")))  # its first screen is sent
+        watch = self.link_server.watch
+        watch.observe({"event": "turn.started", "turn_id": "other-turn"})
+        front.press("button")
+        self.assertTrue(wait(lambda: self.screen.has(state="busy", note=server.BUSY), 3), self.screen.updates)
+        self.assertIsNone(session.session, "no turn started")
+        watch.observe({"event": "turn.ended", "turn_id": "other-turn"})
+        front.press("button")
+        self.assertTrue(wait(lambda: session.session is not None, 3))
+
+    def test_the_other_device_takes_over(self):
+        front, client = self.client()
+        self.assertTrue(client.connected.wait(5))
+        session = self.session()
+        front.press("button")
+        self.assertTrue(wait(lambda: session.session is not None, 3))
+        mine = session.session
+        self.assertFalse(self.link_server.watch.busy(), "its own turn does not make it busy")
+        # The other device's turn starts on the same Assistant: this one stops cleanly.
+        self.link_server.watch.observe({"event": "turn.started", "turn_id": "other-turn"})
+        self.assertTrue(
+            wait(lambda: self.screen.has(state="busy", note=server.TAKEN), 3), self.screen.updates
+        )
+        self.assertIsNone(session.session)
+        self.assertEqual(self.logged("computer.preempted")[0]["session"], mine)
 
 
 class ClientTests(unittest.TestCase):
@@ -464,6 +505,106 @@ class WireTests(unittest.TestCase):
         kind, (play_id, value) = right.receive()
         self.assertEqual((kind, play_id), (wire.PLAY, 7))
         self.assertTrue(np.array_equal(value, pcm))
+
+
+# What `serve --assistant` runs in the test below: stand-ins for the assistant and, in the
+# laptop's session, for the end-of-speech models.
+STAND_IN = """
+from assistant_server import Assistant
+from assistant_server.endpoint import models
+from assistant_server.examples.computer.link import server
+from assistant_server.testing import Commands, Endpoint, Planner, Recogniser, Rules, Voice
+
+def build():
+    models.shared = server.shared = lambda config=None: None
+    session = server.computer_session
+    server.computer_session = lambda *a, **kw: session(*a, endpoint=(Endpoint, Rules), **kw)
+    asr = Recogniser(["And what should I cook tonight?"])
+    planner = Planner({"And what should I cook tonight?": ("Pasta.", False)})
+    return Assistant(planner=planner, rules=[Commands()], tts=Voice(), asr=asr)
+"""
+
+
+class CommandTests(unittest.TestCase):
+    """python -m assistant_server.examples.computer.link prepare / serve / connect"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def run_command(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = command.main([str(arg) for arg in args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_prepare_writes_the_link_file_into_the_data_folder(self):
+        with mock.patch.dict(os.environ, ASSISTANT_SERVER_DATA=str(self.folder)):
+            code, out, _ = self.run_command("prepare", "192.0.2.10", "192.0.2.11", "--port", 9000)
+        path = self.folder / "computer-link" / wire.LINK_FILE
+        self.assertEqual((code, str(path) in out), (0, True))
+        link = wire.read_link(path)
+        self.assertEqual((link["hosts"], link["port"]), (["192.0.2.10", "192.0.2.11"], 9000))
+        self.assertNotIn(link["secret"], out)
+
+    def test_serve_without_a_link_file_says_so_before_anything_loads(self):
+        code, _, err = self.run_command(
+            "serve", "--folder", self.folder, "--assistant", "no_such_module:build"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("make it first", err)
+
+    def test_the_laptop_side_loads_none_of_the_assistants_packages(self):
+        code = (
+            "import sys\n"
+            "from assistant_server.examples.computer.link import __main__\n"
+            "print(*{'scipy', 'torch', 'jsonschema', 'onnxruntime', 'transformers'} & set(sys.modules))"
+        )
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), "")
+
+    def test_the_two_commands_talk_to_each_other(self):
+        """`serve` in a process of its own with stand-ins, `connect` here with a front end
+        without audio devices: a request, its reply played on the laptop, and Ctrl-C."""
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        self.run_command("prepare", "127.0.0.1", "--port", port, "--folder", self.folder)
+        (self.folder / "stand_in.py").write_text(STAND_IN)
+        paths = [str(self.folder), str(Path(assistant_server.__file__).parents[1])]
+        env = os.environ | {"PYTHONPATH": os.pathsep.join(paths), "ASSISTANT_SERVER_DATA": str(self.folder)}
+        module = "assistant_server.examples.computer.link"
+        serving = subprocess.Popen(
+            [sys.executable, "-m", module, "serve", "--folder", self.folder, "--assistant", "stand_in:build"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(serving.kill)
+        self.assertIn(f"computer.listening host=127.0.0.1 port={port}", serving.stdout.readline())
+        self.assertIn("ready", serving.stdout.readline())
+
+        screen, speaker = FakeScreen(), NullSpeaker(speed=1)
+        audio = np.concatenate([silence(1.0), tone(0.6), silence(4.0)])
+        front = DeviceFrontEnd(WavMicrophone(audio, speed=1), speaker, screen=screen, log=lambda line: None)
+
+        def talk(front, log):
+            front.press("button")
+            self.assertTrue(wait(lambda: screen.has(reply="Pasta."), 10), screen.updates)
+            self.assertTrue(wait(lambda: len(speaker.heard), 5))
+
+        with (
+            mock.patch.object(run, "build_front_end", return_value=front),
+            mock.patch.object(run, "open_screen"),
+            mock.patch.object(run, "wait_for_quit", talk),
+        ):
+            code, _, err = self.run_command("connect", "--link", self.folder / wire.LINK_FILE)
+        self.assertEqual((code, err), (0, ""))
+        serving.send_signal(signal.SIGINT)
+        out, err = serving.communicate(timeout=10)
+        self.assertEqual((serving.returncode, err), (0, ""), out)
 
 
 if __name__ == "__main__":
