@@ -25,8 +25,6 @@ class Voice:
 
 
 class Session:
-    progress_speech = False
-
     def __init__(self):
         self.streams, self.screens = [], []
 
@@ -42,9 +40,10 @@ class Turn:
         )
         self.session, self.owner = Session(), "t1"
         self.metrics, self.signals, self.marks, self.signs = {}, [], [], []
-        self.cancelled, self.lock, self.speech_over = threading.Event(), threading.RLock(), threading.Event()
+        self.cancelled, self.lock = threading.Event(), threading.RLock()
         self.route, self.early, self.stopping, self.listen_ms = "fast", False, False, 0
-        self.commit, self.progress_voice, self.audio_end, self.final_speech_started = None, None, None, False
+        self.commit, self.audio_end, self.final_speech_started = None, None, False
+        self.progress_voice = SimpleNamespace(finish=lambda: None)
         self.record = SimpleNamespace(working_sign=self.signs.append)
 
     def signal(self, stage, label, **kw):
@@ -71,7 +70,7 @@ class SpeakTests(unittest.TestCase):
         self.assertEqual(turn.assistant.tts.asked, [("Paused.", "cheerful")])
         self.assertEqual(turn.session.streams, [(b"audio", {"listen_ms": limits.FOLLOW_UP_MS})])
         self.assertEqual(turn.marks, ["tts.request", "tts.first_audio", "speech.end"])
-        self.assertTrue(turn.final_speech_started and turn.speech_over.is_set())
+        self.assertTrue(turn.final_speech_started)
         self.assertEqual((turn.metrics["tts_compute_ms"], turn.signs), (2.0, [False]))
 
     def test_a_question_opens_a_capture_for_the_answer(self):

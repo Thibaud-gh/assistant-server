@@ -37,7 +37,6 @@ class Judging:
 
 
 class Session:
-    ready_response = True
 
     def __init__(self, answer=None):
         self.refreshed, self.committed, self.answer = [], [], answer
@@ -107,13 +106,6 @@ class EarlyTests(unittest.TestCase):
         self.assertAlmostEqual(child.settle_at - turn.endpoint_at, limits.SETTLE_S, places=3)
         self.assertEqual(turn.marks, ["early.commit", "capture.closed"])
         self.assertTrue(child.metrics["early_response"])
-
-    def test_not_on_a_device_that_cannot(self):
-        session = Session()
-        session.ready_response = False
-        turn = Turn(session)
-        turn.confirmation.early(turn.active)
-        self.assertEqual((turn.session.committed, turn.accepted), ([], None))
 
     def test_a_replaced_plan_is_not_committed(self):
         turn = Turn()

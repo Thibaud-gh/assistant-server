@@ -111,7 +111,7 @@ class TurnRecord:
         reply starts, the turn fails or it is cancelled. Sent without an owner: after
         the wake word cut the turn, the device's capture is already the next one's."""
         turn, root = self.turn, self.root
-        publish = getattr(turn.session, "skill_update", None)
+        publish = turn.session.skill_update
         with root.turn.lock:
             if bool(on) == root.sign_shown or not publish:
                 return

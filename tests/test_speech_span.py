@@ -199,9 +199,9 @@ class EndpointTests(unittest.TestCase):
     def test_a_name_is_made_from_the_speech_with_its_pauses(self):
         endpoint, models, rows = self.endpoint(people=[ANN, BEA])
         placed = place(endpoint, pieces(0.4)) + place(endpoint, pieces(0.4), gap=4000)
-        endpoint.request_voice += placed
-        endpoint.own_voice += placed
-        endpoint._name_speaker()
+        endpoint.naming.request_voice += placed
+        endpoint.naming.own_voice += placed
+        endpoint.naming.name()
         named = [row for row in rows if row["kind"] == "speaker_named"][-1]
         voiced = len(placed) * 512
         self.assertEqual(named["voice_samples"], voiced)
@@ -211,12 +211,12 @@ class EndpointTests(unittest.TestCase):
     def test_the_wake_word_and_the_request_are_one_stretch(self):
         endpoint, models, rows = self.endpoint(people=[ANN, BEA])
         clip = np.concatenate([np.zeros(3200, np.int16), np.full(8000, 1000, np.int16)])
-        endpoint._wake(clip, 3200)
+        endpoint.naming.wake(clip, 3200)
         # The request starts 0.2 s into the capture.
         placed = place(endpoint, pieces(0.3), gap=3200)
-        endpoint.request_voice += placed
-        endpoint.own_voice += placed
-        endpoint._name_speaker()
+        endpoint.naming.request_voice += placed
+        endpoint.naming.own_voice += placed
+        endpoint.naming.name()
         named = [row for row in rows if row["kind"] == "speaker_named"][-1]
         self.assertEqual(named["voice_samples"], 8000 + 9 * 512)
         self.assertEqual(named["span_samples"], 8000 + 3200 + 9 * 512)
@@ -225,7 +225,7 @@ class EndpointTests(unittest.TestCase):
 
     def test_a_reference_keeps_its_pauses(self):
         endpoint, models, rows = self.endpoint()
-        endpoint.initial_voice = place(endpoint, pieces(0.3)) + place(endpoint, pieces(0.3), gap=1000)
+        endpoint.naming.initial_voice = place(endpoint, pieces(0.3)) + place(endpoint, pieces(0.3), gap=1000)
         endpoint._endpoint(endpoint.count, "desktop")
         made = [row for row in rows if row["kind"] == "speaker_reference"][-1]
         self.assertEqual(made["voice_samples"], 18 * 512)
@@ -235,21 +235,21 @@ class EndpointTests(unittest.TestCase):
     def test_the_voice_check_scores_the_candidate_with_its_pauses(self):
         endpoint, models, rows = self.endpoint(people=[ANN], reference=ANN["vector"], reference_samples=RATE)
         endpoint.candidate_voice = place(endpoint, pieces(0.3)) + place(endpoint, pieces(0.3), gap=1000)
-        best, in_turn, profile, _ = endpoint._similarity(endpoint._chosen(endpoint.candidate_voice))
+        match = endpoint.naming.compare(endpoint.naming.chosen(endpoint.candidate_voice))
         self.assertEqual(len(models.inputs[-1]), 18 * 512 + 1000)
-        self.assertEqual(endpoint.voice_samples_scored, 18 * 512)
-        self.assertEqual(endpoint.voice_span_scored, 18 * 512 + 1000)
-        self.assertAlmostEqual(profile, vp.adjusted(1.0, 18 * 512), places=5)
+        self.assertEqual(match.samples, 18 * 512)
+        self.assertEqual(match.span_samples, 18 * 512 + 1000)
+        self.assertAlmostEqual(match.profile, vp.adjusted(1.0, 18 * 512), places=5)
 
     def test_a_continuation_after_an_accepted_pause_is_joined_without_the_pause(self):
         endpoint, models, rows = self.endpoint(people=[ANN, BEA])
         first = place(endpoint, pieces(1.0))
-        endpoint.own_voice = endpoint.request_voice = first
-        endpoint.stretch += 1
+        endpoint.naming.own_voice = endpoint.naming.request_voice = first
+        endpoint.naming.stretch += 1
         later = place(endpoint, pieces(1.0), gap=3 * RATE)
-        endpoint.own_voice = endpoint.own_voice + later
-        endpoint.request_voice = endpoint.request_voice + later
-        span = endpoint._own().span()
+        endpoint.naming.own_voice = endpoint.naming.own_voice + later
+        endpoint.naming.request_voice = endpoint.naming.request_voice + later
+        span = endpoint.naming.own().span()
         self.assertEqual(len(span), 2 * 31 * 512)
         np.testing.assert_array_equal(endpoint.heard().span(), span)
         self.assertEqual(len(endpoint.heard()), 2 * 31 * 512)
@@ -257,7 +257,7 @@ class EndpointTests(unittest.TestCase):
     def test_speech_handed_on_is_heard_by_the_next_capture(self):
         endpoint, models, rows = self.endpoint()
         placed = place(endpoint, pieces(0.5)) + place(endpoint, pieces(0.5), gap=2000)
-        endpoint.own_voice = endpoint.request_voice = placed
+        endpoint.naming.own_voice = endpoint.naming.request_voice = placed
         given = endpoint.heard()
         nxt, models, rows = self.endpoint(heard=given)
         self.assertTrue(nxt.inherited)

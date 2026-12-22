@@ -51,7 +51,6 @@ class AssistantTurn:
         self.taken_back = False
         self.cloud_pending = False
         self.second_sent = None
-        self.speech_over = threading.Event()
         # The attempt whose early answer the final transcript did not bear out, when this one
         # replaces it (SpeculativeTurn._start).
         self.corrects = None
@@ -92,9 +91,9 @@ class AssistantTurn:
         self.second_text = ""
         self.second_source = None
         self.endpoint_at = None
-        self.capture_source = getattr(session, "capture_source", "wakeword")
+        self.capture_source = session.capture_source
         self.tool_uses = []
-        self.progress_voice = ProgressSpeech(self) if getattr(session, "progress_speech", False) else None
+        self.progress_voice = ProgressSpeech(self)
         self.final_speech_started = False
         # What the turn reports: progress lines, its timeline, the sign, its history entry.
         self.record = TurnRecord(self)
@@ -111,11 +110,6 @@ class AssistantTurn:
         """A line in the turn's timeline (TurnRecord.mark): how the session and the judges
         note what happened through the turn."""
         self.record.mark(event, observed=observed, name=name, **values)
-
-    def second_hearing(self, model, text, final=False):
-        """Latest text of the streaming second recogniser (the session passes `final`)."""
-        self.record.observe("transcript.second_hearing", model=model, text=text, final=bool(final))
-        self.second_text = text
 
     def end_audio(self):
         self.audio_end = time.perf_counter()
@@ -142,34 +136,6 @@ class AssistantTurn:
                 bool(data.get("endpoint_revision")) and data["model"] == self.assistant.primary_asr,
                 data.get("audio_samples"),
             )
-
-    def result(self, data):
-        if self.cancelled.is_set():
-            return
-        self.listen(data)
-        self.transcript(data)
-        if not data["final"]:
-            return
-        name = data["model"]
-        with self.lock:
-            self.finals[name] = data
-            since_end = (time.perf_counter() - self.audio_end) * 1000 if self.audio_end else None
-            self.metrics[name + "_after_eof_ms"] = round(since_end, 2) if since_end is not None else None
-            self.signal(
-                "asr." + name,
-                name.title() + " final",
-                duration_ms=since_end,
-                state="error" if data["error"] else "complete",
-            )
-            if name == self.assistant.primary_asr and not self.thread:
-                text = data.get("full_text", data["text"])
-                self.note_asr_confidence(data)
-                self.asr_alternatives = list(data.get("alternatives") or [])
-                self.thread = threading.Thread(
-                    target=self.run, args=(text, data["error"]), name="assistant-turn", daemon=True
-                )
-                self.thread.start()
-            self.report_agreement()
 
     def report_agreement(self):
         """Once every recogniser has given its final transcript: whether they agree."""
@@ -244,9 +210,8 @@ class AssistantTurn:
     def show_screen(self, screen):
         """Put a screen on the device, when it has one ({"status", "revision", "name", "page",
         "data"}, as the skill store gives them); returns the result of the action that did."""
-        publish = getattr(self.session, "skill_update", None)
-        if publish:
-            publish(screen, self.owner)
+        if self.session.skill_update:
+            self.session.skill_update(screen, self.owner)
         return {"status": "completed", "state": {k: screen.get(k) for k in ("status", "revision", "name")}}
 
     def note_asr_confidence(self, data):
@@ -262,12 +227,7 @@ class AssistantTurn:
 
     def speaker(self):
         """The person this request's voice was recognised as ({"id", "name"}), or None."""
-        ask = getattr(self.session, "speaker", None)
-        try:
-            who = ask() if callable(ask) else None
-        except Exception:
-            return None
-        return self.assistant.speaker_heard(self, who)
+        return self.assistant.speaker_heard(self, self.session.speaker())
 
     def people(self):
         """The people as the session knows them ([{"id", "name"}])."""
@@ -318,7 +278,7 @@ class AssistantTurn:
             state["custom_skill"], wanted = self.assistant.custom_skills.context(
                 self.request_text, getattr(self, "asr_alternatives", ())
             )
-            if getattr(self.session, "page_libraries", False) and (
+            if self.session.page_libraries and (
                 wanted or (state["custom_skill"] or {}).get("status") in ("open", "building")
             ):
                 # The device serves page libraries: their notes go to this skill turn
@@ -455,8 +415,7 @@ class AssistantTurn:
 
     def _end(self):
         """Whatever happened: the turn is finished, and a committed one tells the device."""
-        if self.progress_voice:
-            self.progress_voice.finish()
+        self.progress_voice.finish()
         self.settled.set()
         self.finished.set()
         ended = not self.cancelled.is_set() and (self.commit is None or self.commit.is_set())
@@ -476,9 +435,8 @@ class AssistantTurn:
     def wait_settled(self):
         """Block until an early answer's request can no longer continue.
 
-        That is: the final transcript agreed with what was answered, and either
-        limits.SETTLE_S passed since the end-of-speech proposal or (on a device that stops
-        listening when the reply ends) the reply has been spoken.
+        That is: the final transcript agreed with what was answered, and limits.SETTLE_S
+        passed since the end-of-speech proposal.
         """
         if self.settled.is_set():
             return
@@ -489,7 +447,7 @@ class AssistantTurn:
             now = time.perf_counter()
             # A missing final transcript must not hold a timer back for ever.
             sure = self.confirmed.is_set() or now - committed > 2.5
-            if sure and (now >= (self.settle_at or 0) or self.speech_over.is_set()):
+            if sure and now >= (self.settle_at or 0):
                 break
             time.sleep(0.01)
         with (self.root or self).lock:
@@ -541,8 +499,7 @@ class AssistantTurn:
             speculative=speculative,
         )
         self.cancelled.set()
-        if self.progress_voice:
-            self.progress_voice.cancel()
+        self.progress_voice.cancel()
         self.assistant.log(
             "assistant.speculation_cancelled" if speculative else "assistant.cancelled",
             session=self.owner,

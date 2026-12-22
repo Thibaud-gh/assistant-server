@@ -52,7 +52,8 @@ class Turn:
         self.cancelled, self.lock = threading.Event(), threading.RLock()
         self.carry, self.asr_alternatives = carry, list(alternatives)
         self.root, self.second_source, self.second_text = None, None, ""
-        self.route, self.stopping, self.tool_uses, self.progress_voice = None, False, [], None
+        self.route, self.stopping, self.tool_uses = None, False, []
+        self.progress_voice = SimpleNamespace(final_ready=threading.Event())
         self.owner, self.capture_source, self.started, self.audio_end = "t1", "wakeword", 0.0, None
         self.record = SimpleNamespace(working_sign=self.signs.append)
 

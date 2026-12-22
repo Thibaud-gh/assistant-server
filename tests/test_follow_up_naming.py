@@ -55,8 +55,8 @@ class FollowUpNamingTests(unittest.TestCase):
             detector=ScoreStream(),
         )
         self.addCleanup(endpoint.close)
-        endpoint.request_voice = endpoint.own_voice = place(endpoint, own)
-        endpoint._name_speaker()
+        endpoint.naming.request_voice = endpoint.naming.own_voice = place(endpoint, own)
+        endpoint.naming.name()
         return endpoint.speaker()
 
     def test_someone_else_s_follow_up_is_named_from_its_own_voice(self):

@@ -38,8 +38,7 @@ class Reply:
         # The fast route now speaks too: a brief confirmation, or the failure line.
         if turn.route in (turn.assistant.planner_route, "fast"):
             ack_wait = time.perf_counter()
-            if turn.progress_voice:
-                turn.progress_voice.finish()
+            turn.progress_voice.finish()
             turn.metrics["ack_drain_wait_ms"] = round((time.perf_counter() - ack_wait) * 1000, 2)
             speech = ACTION_FAILED if answer.failed else plan["speech"]
             # The notice that something went wrong is said plainly, not in the excited
@@ -127,13 +126,12 @@ class Reply:
             # A question: the device opens an ordinary capture for the answer.
             turn.listen_ms = 0
             turn.session.stream_speech(chunks(), turn.owner, turn.cancelled, follow_up=True)
-        elif turn.early and getattr(turn.session, "progress_speech", False):
+        elif turn.early:
             # Not the last word of the turn: the device keeps listening
             # for a continuation until the request has settled.
             turn.session.stream_speech(chunks(), turn.owner, turn.cancelled, intermediate=True)
         else:
             turn.session.stream_speech(chunks(), turn.owner, turn.cancelled, **listen)
-            turn.speech_over.set()
         turn.mark("speech.end")
         turn.metrics.update(
             tts_compute_ms=round(synthesis["compute_ms"], 2),
@@ -160,8 +158,6 @@ class Reply:
         turn, held = self.turn, answer.held
         if turn.cancelled.is_set():
             raise Cancelled()
-        if not getattr(turn.session, "progress_speech", False):
-            turn.speech_over.set()
         turn.wait_settled()
         if held:
             held["thread"].join(15)
@@ -192,7 +188,7 @@ class Reply:
             return
         # "The chart is saved" -> a following "open it" means that skill.
         store.note_reply(speech)
-        publish = getattr(turn.session, "skill_update", None)
+        publish = turn.session.skill_update
         if publish:
             publish(screen, turn.owner)
         turn.mark("skill.closed", reason="saved")
@@ -222,8 +218,7 @@ class Reply:
                     return False
         if turn.cancelled.is_set():
             return False
-        if turn.progress_voice:
-            turn.progress_voice.finish()
+        turn.progress_voice.finish()
         turn.record.working_sign(False)
         turn.planned_speech = FAILURE_REPLY
         try:

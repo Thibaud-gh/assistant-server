@@ -14,6 +14,7 @@ from assistant_server.devices import ScriptedRecogniser
 from assistant_server.planner.actions import CATALOG, ActionSet
 from assistant_server.rules import Decision
 from assistant_server.services.music import ACTIONS
+from assistant_server.session import TurnSession
 from assistant_server.testing import QUIET, Endpoint, Judge, Planner, Rules, Voice, speech, wait
 from assistant_server.turn import AssistantTurn
 
@@ -113,11 +114,9 @@ class CorrectedRequestTests(unittest.TestCase):
     def test_a_correction_has_an_id_of_its_own_and_a_repetition_has_not(self):
         CATALOG.register(ActionSet("device", {a["name"]: a for a in ACTIONS}))
         requests = []
-        session = SimpleNamespace(
-            recording=None,
-            event=lambda *args, **kw: True,
-            gateway=SimpleNamespace(dispatch=lambda r: requests.append(r) or {"status": "completed"}),
-        )
+        session = TurnSession()
+        session.event = lambda *args, **kw: True
+        session.gateway = SimpleNamespace(dispatch=lambda r: requests.append(r) or {"status": "completed"})
         owner = str(uuid.uuid4())
         for percent in (15, 50, 15):
             AssistantTurn(self.assistant, session, owner).dispatch("music.volume", {"percent": percent}, 0)

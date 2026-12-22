@@ -5,7 +5,10 @@ import time
 import unittest
 
 import numpy as np
+from assistant_server import testing
+from assistant_server.asr import CaptureTurn, Recogniser
 from assistant_server.asr.recognisers import AudioTurn, Recognisers, MAX_SAMPLES, MODELS
+from assistant_server.devices import ScriptedRecogniser
 from assistant_server.gpu_handoff import HandoffCancelled
 
 OLD = "00112233-4455-4677-8899-aabbccddeeff"
@@ -155,6 +158,17 @@ class ComparisonTests(unittest.TestCase):
         service.close()
         thread.join()
         self.assertNotIn(("speech", "active"), moves)
+
+    def test_every_recogniser_of_the_package_is_what_a_session_needs(self):
+        nothing = lambda *args: None
+        for recogniser in (
+            TestRecognisers({name: Model(name) for name in MODELS}),
+            testing.Recogniser(["Hi."]),
+            ScriptedRecogniser([[]]),
+        ):
+            self.assertIsInstance(recogniser, Recogniser)
+            self.assertIsInstance(recogniser.begin(OLD, nothing, nothing), CaptureTurn)
+            recogniser.cancel(OLD)
 
     def test_eof_silence_flush_is_virtual_bounded_and_cancelable(self):
         turn = AudioTurn(OLD)

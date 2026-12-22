@@ -11,7 +11,6 @@ import sys
 import threading
 import time
 import tempfile
-from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -96,8 +95,6 @@ class Store:
 
 
 class Session(HeardSession):
-    recording = None
-
     def event(self, *args, **kwargs):
         return True
 
@@ -186,8 +183,6 @@ class StreamingTests(unittest.TestCase):
 
 class Ending(Session):
     """A device that commits a capture when asked, and records what happens to it."""
-
-    ready_response = True
 
     def __init__(self):
         super().__init__(True)

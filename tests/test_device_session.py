@@ -5,13 +5,14 @@ and the assistant's turns are the scripted stand-ins of assistant_server.testing
 import threading
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from assistant_server.asr.limits import MAX_SAMPLES
 from assistant_server.judges.barge import Barge
 from assistant_server.planner.actions import CATALOG
-from assistant_server.session import DeviceSession
+from assistant_server.session import DeviceSession, TurnEngine
 from assistant_server.testing import (
     QUIET,
     Endpoint,
@@ -113,7 +114,7 @@ class SimpleCaseTests(SessionTest):
         self.assistant.begin = lambda session, owner: None  # nobody commits the capture
         self.request(30)
         turn = self.asr.turns[self.engine.session]
-        self.engine.endpoint_boundary = 30 * 320
+        self.engine.capture.boundary = 30 * 320
         self.say(20)
         self.assertEqual(turn.count, (30 + 12 + 20) * 320)
 
@@ -137,7 +138,7 @@ class SimpleCaseTests(SessionTest):
         self.session.start_turn()
         self.say(1, QUIET)
         self.asr.turns[self.engine.session].request_snapshot(0, 320)
-        self.assertTrue(wait(lambda: self.engine.words_heard))
+        self.assertTrue(wait(lambda: self.engine.capture.words_heard))
         self.say(10 * 50, QUIET)
         self.assertIsNotNone(self.engine.session)
 
@@ -244,9 +245,9 @@ class SimpleCaseTests(SessionTest):
         self.request()
         first = self.assistant.turns[0]
         self.assertTrue(wait(first.finished.is_set), self.logged)
-        self.assertTrue(wait(lambda: self.engine.interactive_waiting))
+        self.assertTrue(wait(lambda: self.engine.capture.window))
         self.assertTrue(wait(lambda: self.device.states()[-1] == "listening"), self.device.states())
-        self.assertTrue(wait(lambda: not self.engine.reply_audible()))
+        self.assertTrue(wait(lambda: not self.engine.playback.audible()))
         self.say(20)
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
         second = self.assistant.turns[1]
@@ -264,8 +265,8 @@ class SimpleCaseTests(SessionTest):
         self.make(listen_ms=200)
         self.request(20)
         self.assertTrue(wait(self.assistant.turns[0].finished.is_set))
-        self.assertTrue(wait(lambda: self.engine.interactive_waiting))
-        self.assertTrue(wait(lambda: not self.engine.interactive_waiting, 3))
+        self.assertTrue(wait(lambda: self.engine.capture.window))
+        self.assertTrue(wait(lambda: not self.engine.capture.window, 3))
         self.assertTrue(wait(lambda: self.device.states()[-1] == "idle"), self.device.states())
         self.say(20)
         self.assertEqual(len(self.assistant.turns), 1, "speech after the window opens nothing")
@@ -274,14 +275,14 @@ class SimpleCaseTests(SessionTest):
         self.make(listen_ms=0, reply_frames=150, stop=self.device_stop)
         self.request()
         first = self.assistant.turns[0]
-        self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        self.assertTrue(wait(lambda: self.engine.playback.speaking is not None), self.logged)
         self.session.start_turn("wake_word")
         self.session.idle()
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2))
         self.assertIn("cancel:new_wake", first.calls)
         self.assertEqual(self.assistant.sources, ["button", "wakeword"])
         self.assertIn("stop", self.stops)
-        self.assertFalse(self.engine.reply_audible(), "the request after the trigger is heard at once")
+        self.assertFalse(self.engine.playback.audible(), "the request after the trigger is heard at once")
         played = len(self.device.played)
         time.sleep(0.1)
         self.session.idle()
@@ -369,7 +370,7 @@ class QuestionTests(SessionTest):
     def test_a_cancel_closes_the_window_after_a_reply(self):
         self.make()
         self.request()
-        self.assertTrue(wait(lambda: self.engine.interactive_waiting))
+        self.assertTrue(wait(lambda: self.engine.capture.window))
         self.session.cancel()
         self.session.idle()
         self.assertEqual(self.device.states()[-1], "idle")
@@ -382,7 +383,7 @@ class EchoTests(SessionTest):
 
     def start_reply(self):
         self.request()
-        self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        self.assertTrue(wait(lambda: self.engine.playback.speaking is not None), self.logged)
         return self.assistant.turns[0]
 
     def test_without_echo_cancellation_speech_over_a_reply_is_not_heard(self):
@@ -449,14 +450,14 @@ class PauseTests(SessionTest):
         self.assistant.barge_judge_factory = lambda: Judge(verdict, hold=decide)
         self.request()
         turn = self.assistant.turns[0]
-        self.assertTrue(wait(lambda: self.engine.speaking is not None), self.logged)
+        self.assertTrue(wait(lambda: self.engine.playback.speaking is not None), self.logged)
         # The speech comes once some of the reply is out: `speaking` is set just before the
         # first frame is sent, and a hold before it has no reply to hold yet.
         self.assertTrue(wait(self.reply_out), self.logged)
         self.resume_over_the_reply(turn)
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
         self.assertTrue(wait(lambda: "pause" in self.device.calls))
-        barge = self.engine.barge
+        barge = self.engine.pause.barge
         self.assertIsNotNone(barge, "the reply is held")
         return turn, barge, decide
 
@@ -490,7 +491,7 @@ class PauseTests(SessionTest):
 
     def test_without_echo_cancellation_nothing_pauses(self):
         self.make(pause=self.device.pause, resume=self.device.resume)
-        self.assertFalse(self.engine.barge_ready())
+        self.assertFalse(self.engine.pause.ready())
 
 
 class PauseEdgeTests(SessionTest):
@@ -511,6 +512,45 @@ class PauseEdgeTests(SessionTest):
         self.assertEqual(self.assistant.turns[2].calls, [])
         self.assertIn("cancel:speech_barge_in", turn.calls)
         self.assertNotIn("resume", self.device.calls)
+
+    def test_a_resumed_reply_outlives_the_time_its_handoff_had(self):
+        # The device had HANDOFF_S to begin the request heard over the reply, and did: that the
+        # reply's turn is the capture's owner again when the time is up means nothing.
+        with mock.patch.object(TurnEngine, "HANDOFF_S", 0.5):
+            turn = PauseTests.barge(self, "ignore")
+            time.sleep(0.6)
+        self.session.idle()
+        self.assertEqual(self.device.calls, ["stop", "pause", "resume"])
+        self.assertTrue(wait(turn.finished.is_set, 6), "the reply went on to its end")
+        self.assertEqual([f for e, f in self.logged if e == "endpoint.error"], [])
+
+    def test_a_new_turn_drops_the_resume_kept_for_the_end_of_a_commit(self):
+        # The person went on while the capture was being closed for the answer, and then said the
+        # wake word: the old turn's thread, waking up in the middle of the new turn's start, must
+        # not ask the device to go on with the old one.
+        self.make()
+        self.session.start_turn()
+        self.say(30)
+        turn, capture = self.assistant.turns[0], self.engine.capture
+        commit = threading.Thread(target=self.engine.commit_input, args=(turn.owner, turn.cancelled))
+
+        def cancel(reason):
+            self.assertEqual((reason, self.engine.asr_owner), ("new_wake", turn.owner))
+            capture.stopped.set()
+            commit.join(5)
+
+        turn.cancel = cancel
+        resume = {"start_samples": 0, "reason": "verified", "confirmation_ms": 1.0}
+        with self.engine.packet_lock:
+            commit.start()
+            capture.pending_resume = resume
+            new = self.engine.begin("wakeword")
+        self.assertFalse(commit.is_alive())
+        self.session.idle()
+        self.assertIs(capture.pending_resume, resume, "it went with its capture")
+        self.assertIsNone(self.engine.capture.handoff)
+        self.assertEqual((self.engine.session, self.engine.asr_owner), (new, new))
+        self.assertEqual(len(self.assistant.turns), 2)
 
     def test_the_assistant_s_switch_turns_the_pause_off(self):
         self.make(
@@ -673,7 +713,7 @@ class Store:
 class ScreenTests(SessionTest):
     def test_without_a_screen_nothing_is_drawn(self):
         self.make()
-        self.assertFalse(hasattr(self.engine, "skill_update"))
+        self.assertIsNone(self.engine.skill_update)
 
     def test_pages_are_shown_and_taps_come_back(self):
         self.make(screen=self.device.pages.append)

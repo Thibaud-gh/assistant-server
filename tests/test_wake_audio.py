@@ -88,9 +88,9 @@ class NamingTests(unittest.TestCase):
 
     def say(self, endpoint, pieces, gap=0):
         placed = place(endpoint, pieces, gap)
-        endpoint.request_voice += placed
-        endpoint.own_voice += placed
-        endpoint._name_speaker()
+        endpoint.naming.request_voice += placed
+        endpoint.naming.own_voice += placed
+        endpoint.naming.name()
 
     def named(self, rows):
         return [row for row in rows if row["kind"] == "speaker_named"]
@@ -103,7 +103,7 @@ class NamingTests(unittest.TestCase):
         self.assertEqual(models.embedded, [])
         # With the wake word's speech first it reaches NAMING_TURN.
         endpoint, models, rows = self.endpoint()
-        endpoint._wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(ANN))
         self.say(endpoint, voice(ANN, 0.3))
         self.assertEqual(endpoint.speaker()["id"], "a")
         wake = 15 * 512  # the voiced blocks of the word; the quiet before it is not speech
@@ -114,7 +114,7 @@ class NamingTests(unittest.TestCase):
 
     def test_the_wake_word_is_the_first_speech_of_the_naming_length(self):
         endpoint, models, rows = self.endpoint()
-        endpoint._wake(wake_clip(BEA))
+        endpoint.naming.wake(wake_clip(BEA))
         # Bea's wake word, then Ann for longer than the naming length: Bea's speech is in
         # the first NAMING_SAMPLES, the end of Ann's is not.
         self.say(endpoint, voice(ANN, vp.SCORE_LONGEST_S + 1))
@@ -124,12 +124,12 @@ class NamingTests(unittest.TestCase):
     def test_its_speech_is_chosen_as_the_request_s_own_is(self):
         # A voice the CPU detector misses is still speech when clearly louder than the quiet.
         endpoint, models, rows = self.endpoint(Models(hears=False))
-        endpoint._wake(wake_clip(ANN))
-        self.assertEqual(len(endpoint.wake_voice), 15 * 512)
+        endpoint.naming.wake(wake_clip(ANN))
+        self.assertEqual(len(endpoint.naming.wake_voice), 15 * 512)
         # A clip with no speech in it adds nothing.
         endpoint, models, rows = self.endpoint()
-        endpoint._wake(np.zeros(RATE, dtype=np.int16))
-        self.assertEqual(len(endpoint.wake_voice), 0)
+        endpoint.naming.wake(np.zeros(RATE, dtype=np.int16))
+        self.assertEqual(len(endpoint.naming.wake_voice), 0)
         self.say(endpoint, voice(ANN, 0.3))
         self.assertIsNone(endpoint.speaker())
 
@@ -139,33 +139,33 @@ class NamingTests(unittest.TestCase):
         self.assertIsNone(endpoint.speaker())
         shown = []
         endpoint.callback = lambda kind, data: shown.append((kind, data))
-        endpoint._wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(ANN))
         self.assertEqual(endpoint.speaker()["id"], "a")
         self.assertEqual(shown, [("speaker", {"id": "a", "name": "Ann"})])
         # The same speech is not embedded again at the next proposal.
-        endpoint._name_speaker()
+        endpoint.naming.name()
         self.assertEqual(len(models.embedded), 1)
 
     def test_a_clip_before_any_proposal_waits_for_it(self):
         endpoint, models, rows = self.endpoint()
-        endpoint._wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(ANN))
         self.assertEqual(models.embedded, [])
         self.assertIsNone(endpoint.speaker())
 
     def test_a_capture_that_inherited_speech_ignores_it(self):
         endpoint, models, rows = self.endpoint(heard=handed_on(voice(BEA, 2.0)), who=BEA)
-        endpoint._wake(wake_clip(ANN))
-        self.assertIsNone(endpoint.wake_voice)
+        endpoint.naming.wake(wake_clip(ANN))
+        self.assertIsNone(endpoint.naming.wake_voice)
         self.assertEqual(rows[-1]["kind"], "wake_audio_ignored")
-        endpoint.own_voice = place(endpoint, voice(ANN, 0.3))
-        endpoint._name_speaker()
+        endpoint.naming.own_voice = place(endpoint, voice(ANN, 0.3))
+        endpoint.naming.name()
         self.assertEqual(models.embedded, [])
 
     def test_only_the_first_clip_counts(self):
         endpoint, models, rows = self.endpoint()
-        endpoint._wake(wake_clip(ANN))
-        endpoint._wake(wake_clip(BEA, 2.0))
-        self.assertEqual(len(endpoint.wake_voice), 15 * 512)
+        endpoint.naming.wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(BEA, 2.0))
+        self.assertEqual(len(endpoint.naming.wake_voice), 15 * 512)
 
     def test_where_the_device_located_the_word_the_whole_word_is_its_speech(self):
         class Blind(Models):
@@ -177,8 +177,8 @@ class NamingTests(unittest.TestCase):
 
         # "No." (about 0.25 s) after a 0.6 s wake word the device located at 0.3 s.
         endpoint, models, rows = self.endpoint(Blind())
-        endpoint._wake(wake_clip(ANN, 0.6), 4800)
-        self.assertEqual(len(endpoint.wake_voice), 9600)
+        endpoint.naming.wake(wake_clip(ANN, 0.6), 4800)
+        self.assertEqual(len(endpoint.naming.wake_voice), 9600)
         self.assertEqual((rows[-1]["speech_from"], rows[-1]["wake_samples"]), (4800, 9600))
         self.assertEqual(Blind.streams, 1, "only the endpoint's own detector: no detection of the clip")
         self.say(endpoint, voice(ANN, 0.25))
@@ -189,7 +189,7 @@ class NamingTests(unittest.TestCase):
     def test_a_location_outside_the_clip_counts_as_none(self):
         for wrong in (-1, 14400, 99999, "4800", 4800.0, True):
             endpoint, models, rows = self.endpoint()
-            endpoint._wake(wake_clip(ANN, 0.6), wrong)
+            endpoint.naming.wake(wake_clip(ANN, 0.6), wrong)
             self.assertEqual(rows[-1]["speech_from"], None)
             self.assertEqual(rows[-1]["speech_from_given"], wrong)
             # The detector's selection, as without a location.
@@ -198,7 +198,7 @@ class NamingTests(unittest.TestCase):
     def test_it_reaches_the_endpoint_through_its_queue(self):
         endpoint, models, rows = self.endpoint()
         endpoint.wake_audio(wake_clip(ANN))
-        self.assertTrue(wait(lambda: endpoint.wake_voice is not None))
+        self.assertTrue(wait(lambda: endpoint.naming.wake_voice is not None))
         self.assertEqual(rows[-1]["kind"], "wake_audio")
         self.assertEqual(rows[-1]["wake_samples"], 15 * 512)
 
@@ -213,7 +213,7 @@ class ReferenceTests(unittest.TestCase):
         return endpoint, models, rows
 
     def first_words(self, endpoint, pieces, gap=0):
-        endpoint.initial_voice = place(endpoint, pieces, gap)
+        endpoint.naming.initial_voice = place(endpoint, pieces, gap)
 
     def test_a_one_word_request_has_a_reference_with_the_wake_word_in_front(self):
         endpoint, models, rows = self.endpoint()
@@ -222,7 +222,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertIsNone(endpoint.speaker_reference())
         self.assertIn("speaker_reference_unknown", [row["kind"] for row in rows])
         endpoint, models, rows = self.endpoint()
-        endpoint._wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(ANN))
         self.first_words(endpoint, voice(ANN, 0.2))
         endpoint._endpoint(RATE, "desktop")
         self.assertIsNotNone(endpoint.speaker_reference())
@@ -236,7 +236,7 @@ class ReferenceTests(unittest.TestCase):
         self.first_words(endpoint, voice(ANN, 0.2))
         endpoint._endpoint(RATE, "desktop")
         self.assertIsNone(endpoint.speaker_reference())
-        endpoint._wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(ANN))
         self.assertIsNotNone(endpoint.speaker_reference())
         self.assertEqual(endpoint.reference_samples, 21 * 512)
 
@@ -244,7 +244,7 @@ class ReferenceTests(unittest.TestCase):
         endpoint, models, rows = self.endpoint()
         self.first_words(endpoint, voice(BEA, 1.0))
         endpoint._endpoint(RATE, "desktop")
-        endpoint._wake(wake_clip(ANN))
+        endpoint.naming.wake(wake_clip(ANN))
         self.assertEqual(models.embedded, [31 * 512])
         self.assertEqual(endpoint.reference_samples, 31 * 512)
 
@@ -318,8 +318,8 @@ class EngineTests(unittest.TestCase):
         self.session.idle()
         first = self.assistant.turns[0]
         self.assertTrue(wait(first.finished.is_set), self.logged)
-        self.assertTrue(wait(lambda: self.engine.interactive_waiting))
-        self.assertTrue(wait(lambda: not self.engine.reply_audible()))
+        self.assertTrue(wait(lambda: self.engine.capture.window))
+        self.assertTrue(wait(lambda: not self.engine.playback.audible()))
         self.session.feed(speech(20))
         self.session.idle()
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)

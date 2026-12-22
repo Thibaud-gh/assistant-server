@@ -122,9 +122,7 @@ class Commit:
             turn.mark("cross_talk.ignored")
             turn.signal("done", "Two people talking · ignored", route=turn.route, metrics=turn.metrics)
             # The device may show a moment that it heard, but took it as people talking.
-            show = getattr(turn.session, "show_ignored", None)
-            if callable(show):
-                show(turn.owner, "cross_talk")
+            turn.session.show_ignored(turn.owner, "cross_talk")
             turn.review_outcome("interrupted", ignored="cross_talk")
             return True
         self.echo = self.own_echo(turn.request_text)
@@ -266,9 +264,8 @@ class Commit:
         )
         turn.signal("memory", "Memory saved")
         # The device names exactly what was stored, whatever the reply says.
-        notify = getattr(turn.session, "memory_changed", None)
-        if callable(notify) and changes:
-            notify(changes, turn.owner)
+        if turn.session.memory_changed and changes:
+            turn.session.memory_changed(changes, turn.owner)
 
     def own_echo(self, text):
         """(the reply, interrupted, actions to redo) when this capture, without the wake word, is only the
@@ -295,8 +292,7 @@ class Commit:
         if interrupted and echo_of(text, reply, start_by=3):
             return reply, True, redo
         if (interrupted and echo_of(text, reply)) or echo_of(text, reply, close=True):
-            likeness = getattr(turn.session, "assistant_likeness", None)
-            score = likeness() if callable(likeness) else None
+            score = turn.session.assistant_likeness()
             turn.metrics["assistant_likeness"] = None if score is None else round(score, 3)
             if score is not None and score >= OWN_VOICE:
                 return reply, interrupted, redo
@@ -305,10 +301,4 @@ class Commit:
     def cross_talk(self):
         """A capture without the wake word whose voice changed person (SpeechEndpoint.cross_talk)."""
         turn = self.turn
-        if turn.capture_source not in ("followup", "bargein"):
-            return False
-        check = getattr(turn.session, "cross_talk", None)
-        try:
-            return bool(callable(check) and check())
-        except Exception:
-            return False
+        return turn.capture_source in ("followup", "bargein") and turn.session.cross_talk()

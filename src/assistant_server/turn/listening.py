@@ -23,7 +23,7 @@ class SkillListening:
             turn = self.turn
             store = getattr(turn.assistant, "custom_skills", None)
             find = getattr(store, "listener", None)
-            ready = getattr(turn.session, "skill_hearing", False) and callable(find)
+            ready = turn.session.skill_hearing and callable(find)
             self.found = (find() if ready else None) or False
         return self.found
 

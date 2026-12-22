@@ -228,7 +228,7 @@ class DeviceSession:
             **tuning,
         )
         self.engine.session_owner = self
-        self.engine.output_latency_s = float(output_latency_s)
+        self.engine.playback.output_latency_s = float(output_latency_s)
         self.engine.gateway = _Actions(_declared(actions), perform, state)
         if actions:
             _declare(self, self.engine.gateway.actions)
@@ -432,7 +432,7 @@ class DeviceSession:
             self._set_state("listening")
         elif self._unplayed or self._interim:
             self._set_state("speaking")
-        elif engine.monitor_owner is not None and engine.interactive_waiting:
+        elif engine.monitor_owner is not None and engine.capture.window:
             self._set_state("listening")
         elif thinking:
             self._set_state("thinking")
@@ -492,7 +492,7 @@ class DeviceSession:
             or _working(brain)
             # The end of the reply is still being heard, or the window after it is open.
             or owner in self._unplayed
-            or (engine.interactive_waiting and engine.monitor_owner == owner)
+            or (engine.capture.window and engine.monitor_owner == owner)
         )
         if not active or owner is None:
             return
@@ -597,15 +597,6 @@ class _Engine(TurnEngine):
 
     session_owner = None
 
-    def barge_ready(self):
-        # Only with echo cancellation: the session listens over a held reply.
-        return bool(
-            self.can_pause_playback
-            and getattr(self.assistant, "barge_pause", True)
-            and self.echo_cancellation
-            and self.capture_continuity
-        )
-
     def monitor_ended(self, turn):
         super().monitor_ended(turn)
         owner = self.session_owner
@@ -646,7 +637,7 @@ class _Adapter:
             # Interim speech is followed at once by more: reported played now.
             data = {"session": turn, "intermediate": True, "speech_id": speech.speech_id}
             session._queue(session.engine.playback_done, turn, data)
-        delay = max(0.0, session.engine.audible_until - time.monotonic())
+        delay = max(0.0, session.engine.playback.audible_until - time.monotonic())
         if speech.interim:
             session._queue(session._interim_sent, delay)
             return True
@@ -677,11 +668,7 @@ class _Adapter:
         self.session._queue(self.session._stopped, turn_id)
         return True
 
-    def continue_turn(
-        self, turn_id, start_sample, reason, interactive, pause_playback=False, next_turn_id=None
-    ):
-        if next_turn_id is None:
-            return False
+    def continue_turn(self, turn_id, start_sample, reason, interactive, pause_playback, next_turn_id):
         source = "followup" if interactive else "bargein"
         self.session._queue(self.session._hand_over, turn_id, next_turn_id, source, bool(pause_playback))
         return True

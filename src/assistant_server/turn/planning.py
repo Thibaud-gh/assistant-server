@@ -308,8 +308,7 @@ class Planning:
             prestarted=timing.get("claude_prewarmed"),
             process_age_ms=timing.get("claude_process_age_ms"),
         )
-        if turn.progress_voice:
-            turn.progress_voice.final_ready.set()
+        turn.progress_voice.final_ready.set()
         # What the features read for their actions stays out of the metrics.
         turn.extras.update(timing.get("extras") or {})
         turn.metrics.update({name: value for name, value in timing.items() if name != "extras"})
@@ -345,8 +344,7 @@ class Planning:
             turn.signal("tool", name, state=state, **kw)
             return
         if event == "planner.commentary":
-            if turn.progress_voice:
-                turn.progress_voice.submit(kw.get("text", ""))
+            turn.progress_voice.submit(kw.get("text", ""))
             return
         label = kw.pop("planner_label", assistant.label)
         turn.signal(

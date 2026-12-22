@@ -12,7 +12,7 @@ def place(endpoint, pieces, gap=0):
     positions, at = [], endpoint.count + gap
     for piece in pieces:
         endpoint.audio[at : at + len(piece)] = piece
-        positions.append((at, at + len(piece), endpoint.stretch))
+        positions.append((at, at + len(piece), endpoint.naming.stretch))
         at += len(piece)
     endpoint.count = at
     return positions

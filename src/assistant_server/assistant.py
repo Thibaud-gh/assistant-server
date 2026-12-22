@@ -31,7 +31,7 @@ from .memory.lists import RECENT_INTERACTION_LIMIT
 from .planner.actions import CATALOG
 from .planner.contract import Cancelled, CloudUnavailable
 from .rules import Decision, default_rules, first_answer_rule, unavailable_reply
-from .turn import AssistantTurn, SpeculativeTurn, limits as turn_limits
+from .turn import SpeculativeTurn, limits as turn_limits
 
 # A name said or answered this recently is in use: the recogniser favours it more.
 RECENT_NAME_S = 300
@@ -551,10 +551,7 @@ class Assistant:
         # Planner processes are started when listening starts, not kept idle between turns,
         # for the kind of request the device's state makes likely (expected_custom).
         self.planner_hook("listening", custom=self.expected_custom())
-        carry = self.take_unfinished()
-        if getattr(session, "speculative_eou", False):
-            return SpeculativeTurn(self, session, owner, carry=carry)
-        return AssistantTurn(self, session, owner)
+        return SpeculativeTurn(self, session, owner, carry=self.take_unfinished())
 
     def close(self):
         """Close the planner and the voice, and the recogniser if it was built here."""
