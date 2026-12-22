@@ -206,7 +206,7 @@ class ReviewFixTests(unittest.TestCase):
         barge = type(
             "Barge", (), {"owner": "old", "next": "new", "next_turn": None, "turn": turn, "source": "button"}
         )()
-        engine._barge_resume(barge, 0, "judge")
+        engine.pause._resume(barge, 0, "judge")
         session.idle()
         self.assertEqual(cancelled[0], "speech_barge_in")
 

@@ -92,9 +92,9 @@ class Playback:
                     started = time.monotonic()
                     with engine.lock:
                         self.speaking, self.speaking_since = owner, started
-                    if engine.barge_ready():
+                    if engine.pause.ready():
                         # Off this thread: the first frame does not wait for a process to start.
-                        threading.Thread(target=engine.barge_warm_up, args=(owner,), daemon=True).start()
+                        threading.Thread(target=engine.pause.warm_up, args=(owner,), daemon=True).start()
                     engine.reply_playing(owner, True)
                     next_frame = started
                 if cancel.wait(max(0, next_frame - time.monotonic())):
@@ -108,7 +108,7 @@ class Playback:
                     if keep and kept and not held:
                         recording.reply_mark(speech, "held")
                     held = True
-                    if not engine.hold_speech(owner, cancel):
+                    if not engine.pause.wait(owner, cancel):
                         return
                     next_frame = time.monotonic() + 0.02
                 if not sent:
@@ -146,10 +146,10 @@ class Playback:
             with engine.lock:
                 if self.speaking == owner:
                     self.speaking = None
-            engine.barge_cool(owner)
-            if engine.held(owner):
+            engine.pause.cool(owner)
+            if engine.pause.held(owner):
                 # The reply ended while paused (cancelled): there is nothing to resume.
-                engine.barge_end("reply_ended")
+                engine.pause.end("reply_ended")
             if started is not None:
                 engine.reply_playing(owner, False)
             if level is not None and level.samples:
@@ -183,7 +183,7 @@ class Playback:
         lock as the pause, so no frame follows the device's pause request)."""
         engine, owner = self.engine, speech.turn_id
         with engine.lock:
-            if engine.held(owner):
+            if engine.pause.held(owner):
                 return None
             return engine.tell(owner, "audio", engine.adapter.send_reply_frame, speech, encoded)
 
@@ -192,10 +192,10 @@ class Playback:
         it is paused; False when the reply ends meanwhile."""
         engine = self.engine
         while True:
-            if not engine.hold_speech(owner, cancel):
+            if not engine.pause.wait(owner, cancel):
                 return False
             with engine.lock:
-                if not engine.held(owner):
+                if not engine.pause.held(owner):
                     if self.speaking == owner:
                         self.speaking = None
                     return True

@@ -597,15 +597,6 @@ class _Engine(TurnEngine):
 
     session_owner = None
 
-    def barge_ready(self):
-        # Only with echo cancellation: the session listens over a held reply.
-        return bool(
-            self.can_pause_playback
-            and getattr(self.assistant, "barge_pause", True)
-            and self.echo_cancellation
-            and self.capture_continuity
-        )
-
     def monitor_ended(self, turn):
         super().monitor_ended(turn)
         owner = self.session_owner

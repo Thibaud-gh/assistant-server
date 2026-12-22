@@ -57,6 +57,7 @@ import numpy as np
 
 from ..asr.limits import MAX_FRAMES
 from .adapter import FRAME, RATE, Trigger
+from .pause import ReplyPause
 from .playback import Playback
 
 
@@ -145,7 +146,7 @@ class TurnEngine:
         self.closes_window = True
         self.echo_cancellation = bool(echo_cancellation)
         self.device_weight = float(device_score_weight)
-        # Pausing a reply for a judge listens over it: only with echo cancellation (barge_ready).
+        # Pausing a reply for a judge listens over it: only with echo cancellation (ReplyPause.ready).
         self.can_pause_playback = bool(can_pause_playback)
 
     def _init_state(self, log, assistant, asr, recordings):
@@ -153,7 +154,7 @@ class TurnEngine:
         # Reentrant: a frame of a reply is checked against a pause and sent under it (send_speech).
         self.lock = threading.RLock()
         # One device signal or audio frame at a time against a barge-in verdict acted on
-        # from another thread (barge_settled).
+        # from another thread (ReplyPause.settled).
         self.packet_lock = threading.RLock()
         self.reply_owner = None
         self.asr_owner = None
@@ -179,12 +180,10 @@ class TurnEngine:
         self.resume_sent = False
         self.capture_continuity = None
         self.playback = Playback(self)
-        # Speech over a reply pauses it while a judge decides: whether the device can
-        # pause its speaker, the barge-in in progress, and a judge process started with the
-        # reply.
+        # Speech over a reply pauses it while a judge decides, when the device can pause its
+        # speaker.
+        self.pause = ReplyPause(self)
         self.can_pause_playback = False
-        self.barge = None
-        self.barge_warm = None
         self.endpoint_offset = 0
         self.continuation_pending = None
         self.interactive_waiting = False
@@ -316,34 +315,11 @@ class TurnEngine:
         """The voice check's word on a sound, for a judge (None: no hint)."""
         return None
 
-    def new_barge(self, owner, turn, reply, settle, log, judge=None, voice=None, spoken_s=None, request=None):
-        """A reply paused at a barge-in while a judge decides (judges.barge.Barge)."""
-        from ..judges import barge
-
-        return barge.Barge(
-            owner,
-            turn,
-            reply,
-            settle,
-            log,
-            judge=judge,
-            factory=self.new_barge_judge,
-            voice=voice,
-            spoken_s=spoken_s,
-            request=request,
-        )
-
     def new_barge_judge(self):
         """A judge process for a barge-in: the assistant's (judges.barge.new_judge)."""
         from ..judges import barge
 
         return barge.new_judge(self.assistant)
-
-    def barge_mark(self, turn, event, **values):
-        """A line in a turn's timeline, when it keeps one."""
-        method = getattr(turn, "mark", None)
-        if callable(method):
-            method(event, **values)
 
     def refresh_input(self, owner, revision):
         with self.lock:
@@ -683,8 +659,8 @@ class TurnEngine:
             getattr(self.turn_endpoint, "reference_samples", None),
         )
         onset = data["start_samples"] + self.endpoint_offset
-        # The reply paused instead of cut, while a judge decides (new_barge).
-        paused = not interactive_turn and self.pause_voice(owner, data, onset)
+        # The reply paused instead of cut, while a judge decides.
+        paused = not interactive_turn and self.pause.begin(owner, data)
         if self.brain_turn and not paused:
             self.brain_turn.cancel("interactive_turn" if interactive_turn else "speech_barge_in")
         # Cancellation can yield while a new wake, or the end of the reply, arrives on the
@@ -692,7 +668,7 @@ class TurnEngine:
         carrier = self.capture_continuity
         if owner != self.asr_owner or self.closed.is_set() or carrier is None:
             if paused:
-                self.barge_end("owner_changed")
+                self.pause.end("owner_changed")
             return
         origin = carrier.earliest(max(self.endpoint_offset, onset - self.LEAD_IN))
         # Validate availability before asking the device to change owners.
@@ -726,133 +702,17 @@ class TurnEngine:
             next_turn_id=following,
         )
 
-    def barge_ready(self):
-        """Whether speech over a reply can pause it instead of cutting it: the device can
-        pause its speaker, the capture goes on as one stream, and the assistant has it on."""
-        assistant = getattr(self, "assistant", None)
-        return bool(
-            self.can_pause_playback
-            and self.capture_continuity
-            and getattr(assistant, "barge_pause", False)
-            and self.capture_source != "replay"
-        )
-
-    def pause_voice(self, owner, data, onset):
-        """Speech over the reply: hold it and let a judge decide whether the speech was
-        meant for the assistant. False when this reply cannot be paused (no capability, a
-        request that would continue in the next turn, the reply already sent whole, or still
-        being made by a voice that must leave the GPU to the recognisers): the barge-in then
-        cuts the answer."""
-        turn = self.brain_turn
-        carries = getattr(turn, "carries", None)
-        if not self.barge_ready() or turn is None or getattr(turn, "owner", None) != owner:
-            return False
-        if not callable(carries) or not hasattr(turn, "barge") or carries("speech_barge_in"):
-            # An early answer whose request is still settling: the speaker goes on with it.
-            return False
-        child = getattr(turn, "accepted", None) or turn
-        reply = getattr(child, "planned_speech", "") or ""
-        request = getattr(child, "request_text", "") or getattr(turn, "candidate_text", "") or ""
-        endpoint = self.turn_endpoint
-        reference = endpoint.speaker_reference() if endpoint else None
-        rules = getattr(endpoint, "rules", None)
-        with self.lock:
-            if self.playback.speaking != owner or self.barge is not None or self.closed.is_set():
-                # The reply has been sent whole: nothing is left to hold.
-                return False
-            keep = getattr(self.recognisers, "keep_speech", None)
-            if callable(keep) and not keep(owner):
-                # Its audio is still being made and cannot go on beside the new capture.
-                return False
-            warm, self.barge_warm = self.barge_warm, None
-            if warm is not None and warm[0] != owner:
-                warm[1].close()
-                warm = None
-            spoken = time.monotonic() - self.playback.speaking_since if self.playback.speaking_since else None
-            barge = self.new_barge(
-                owner,
-                turn,
-                reply,
-                self.barge_settled,
-                self.log,
-                judge=warm[1] if warm else None,
-                voice=self.voice_hint(data.get("speaker_adjusted"), getattr(rules, "speaker", None)),
-                spoken_s=spoken,
-                request=request,
-            )
-            barge.source = self.capture_source
-            # The voice of the request this reply answers, for listening over it again.
-            barge.sample = (
-                reference,
-                endpoint.who if endpoint else None,
-                endpoint.heard() if endpoint else None,
-                getattr(endpoint, "reference_samples", None),
-            )
-            self.barge = barge
-        barge.start()
-        self.log(
-            "barge.paused",
-            session=owner,
-            spoken_ms=None if spoken is None else round(spoken * 1000),
-            reply_words=len(reply.split()),
-            warm_judge=warm is not None,
-            speaker_similarity=data.get("speaker_similarity"),
-            speaker_adjusted=data.get("speaker_adjusted"),
-        )
-        self.barge_mark(turn, "barge.paused", spoken_ms=None if spoken is None else round(spoken * 1000))
-        return True
-
-    def barge_attach(self, barge, owner, turn):
-        """The request heard over the paused reply has begun on the device."""
-        if turn is None or not hasattr(turn, "barge"):
-            self.barge_end("no_request")
-            return
-        turn.barge = barge
-
-        def words():
-            return getattr(turn, "latest_text", "") or getattr(turn, "second_tail", "") or ""
-
-        barge.attach(owner, turn, words)
-        self.barge_mark(turn, "barge.listening", over=barge.owner)
-
-    def barge_end(self, why, verdict="continue"):
-        """Something other than the judge ends the pause in progress (Barge.abandon)."""
-        barge = self.barge
-        if barge is not None:
-            barge.abandon(why, verdict)
-
-    def barge_settled(self, barge, verdict, why):
-        """The verdict on a paused reply (Barge.settle): resume it, or stop it for good.
-        Called once, before its held audio is released."""
-        paused_ms = barge.paused_ms()
-        try:
-            # Not in the middle of a packet the reader thread is handling (Session.run).
-            with self.packet_lock:
-                # Something the reader handled since the verdict (a wake word, a cancel) may
-                # have ended both the reply and the request heard over it: nothing resumes.
-                if verdict == "ignore" and self.asr_owner in (barge.owner, barge.next):
-                    self._barge_resume(barge, paused_ms, why)
-                else:
-                    self._barge_stop(barge, paused_ms, why)
-        finally:
-            with self.lock:
-                if self.barge is barge:
-                    self.barge = None
-
-    def _barge_resume(self, barge, paused_ms, why):
+    def take_back(self, barge):
+        """What was heard over the paused reply was not for the assistant: that request is
+        dropped whole (no plan, no answer, no recording) and the session listens over the
+        reply again. False when the session is closed."""
         old, new = barge.owner, barge.next
-        if new is None:
-            # The device never paused (it refused the handoff): the reply simply goes on.
-            self.log("barge.resumed", session=old, paused_ms=paused_ms, why=why, show_paused=False)
-            self.barge_mark(barge.turn, "barge.resumed", paused_ms=paused_ms, why=why)
-            return
         dropped = barge.next_turn
         with self.lock:
             if self.closed.is_set():
-                return
+                return False
             self.asr_owner = old
             self.reply_owner = old
-        # The request heard over the reply is dropped whole: no plan, no answer, no recording.
         if dropped is not None:
             dropped.cancel("barge_ignored")
         if self.recognisers:
@@ -884,67 +744,7 @@ class TurnEngine:
         reference, who, heard, samples = getattr(barge, "sample", (None, None, None, None))
         self.new_endpoint(old, reference, None, monitor=True, who=who, heard=heard, reference_samples=samples)
         self.endpoint_playback(self.turn_endpoint, True)
-        try:
-            resumed = self.tell(None, "asr", self.adapter.resume_reply, old, new)
-        except OSError:
-            return
-        if resumed is False:
-            # The device no longer holds the reply (it said so at once): it cannot go on.
-            self.resume_rejected(old)
-            return
-        self.log("barge.resumed", session=old, dropped_session=new, paused_ms=paused_ms, why=why)
-        self.barge_mark(barge.turn, "barge.resumed", paused_ms=paused_ms, why=why)
-
-    def _barge_stop(self, barge, paused_ms, why):
-        old = barge.owner
-        if not self.closed.is_set():
-            try:
-                # The device drops what it holds of the reply, as at the old barge-in.
-                self.tell(None, "asr", self.adapter.stop_reply, old, "speech_barge_in")
-            except OSError:
-                pass
-        self.log("barge.stopped", session=old, next_session=barge.next, paused_ms=paused_ms, why=why)
-        # Marked before the cancel, which writes the reply's turn timeline.
-        self.barge_mark(barge.turn, "barge.stopped", paused_ms=paused_ms, why=why)
-        barge.turn.cancel(why if why in ("new_wake", "disconnect") else "speech_barge_in")
-
-    def barge_warm_up(self, owner):
-        """A reply starts: a barge-in judge process starts with it, so that a barge-in's
-        question finds it warm (a fresh one takes about 2 s to answer fast)."""
-        if not self.barge_ready() or self.barge_warm is not None:
-            return
-        try:
-            judge = self.new_barge_judge()
-        except Exception as error:
-            self.log("barge.error", session=owner, error=type(error).__name__, detail=str(error)[:200])
-            return
-        with self.lock:
-            # Kept only while this reply is still being sent and no other is waiting.
-            if self.barge_warm is None and self.playback.speaking == owner:
-                self.barge_warm, judge = (owner, judge), None
-        if judge is not None:
-            judge.close()
-
-    def barge_cool(self, owner):
-        """The reply has been sent with no barge-in: its waiting judge process goes."""
-        with self.lock:
-            warm = self.barge_warm
-            if warm is None or warm[0] != owner:
-                return
-            self.barge_warm = None
-        warm[1].close()
-
-    def held(self, owner):
-        """Whether this reply is paused (a barge-in awaits its verdict)."""
-        barge = self.barge
-        return barge is not None and barge.owner == owner and not barge.released.is_set()
-
-    def hold_speech(self, owner, cancel):
-        """Wait while the reply is paused; False when it ends meanwhile."""
-        while self.held(owner):
-            if cancel.wait(0.01) or self.closed.is_set():
-                return False
-        return not cancel.is_set()
+        return True
 
     def commit_input(self, owner, cancel):
         """Close capture on answer readiness, without a corrective silence hold."""
@@ -1016,9 +816,9 @@ class TurnEngine:
         origin = 0
         # The request heard over a paused reply; any other start of a request ends the
         # pause, and the reply with it.
-        barge = self.barge
+        barge = self.pause.barge
         if barge is not None and not (continuous and barge.next is None and interrupted == barge.owner):
-            self.barge_end("new_wake")
+            self.pause.end("new_wake")
             barge = None
         if continuous:
             pending = self.continuation_pending
@@ -1107,7 +907,7 @@ class TurnEngine:
         else:
             self.brain_turn = self.assistant.begin(self, turn) if self.assistant else None
         if barge is not None:
-            self.barge_attach(barge, turn, self.brain_turn)
+            self.pause.attach(barge, turn, self.brain_turn)
         brain = self.brain_turn
         recording = self.recording
 
@@ -1316,7 +1116,7 @@ class TurnEngine:
         self._ended("playback.complete", turn, {"session": turn} if data is None else data)
 
     def _ended(self, name, turn, data):
-        barge = self.barge
+        barge = self.pause.barge
         if (
             barge is not None
             and name == "session.cancel"
@@ -1324,7 +1124,7 @@ class TurnEngine:
             and not (turn == barge.owner and data.get("continuous_capture") is True)
         ):
             # The device ended the request heard over the reply, or the reply: no resuming.
-            self.barge_end("show_" + str(data.get("reason", "cancelled"))[:40])
+            self.pause.end("show_" + str(data.get("reason", "cancelled"))[:40])
         if (
             self.continuation_pending
             and self.continuation_pending["previous"] == turn
@@ -1426,21 +1226,21 @@ class TurnEngine:
         """The device refused continue_turn."""
         if turn == self.asr_owner and self.continuation_pending:
             self.log("endpoint.error", session=self.asr_owner, reason="continuation_rejected")
-            barge = self.barge
+            barge = self.pause.barge
             if barge is not None and barge.owner == self.asr_owner and barge.next is None:
                 # The reply was only held here, the device never paused: it goes on.
                 self.continuation_pending = None
-                self.barge_end("continuation_rejected", verdict="ignore")
+                self.pause.end("continuation_rejected", verdict="ignore")
                 return
             owner = self.asr_owner
             self.tell(owner, "asr", self.adapter.stop_turn, owner)
 
     def pause_answered(self, turn, paused):
         """The device answered a pause request: whether it had something playing to pause."""
-        barge = self.barge
+        barge = self.pause.barge
         if barge is not None and turn == barge.owner and not paused:
             # Nothing was playing to pause: the barge-in cuts the reply as before.
-            self.barge_end("show_not_playing")
+            self.pause.end("show_not_playing")
 
     def resume_rejected(self, turn):
         """The device cannot resume a paused reply (it no longer holds it)."""
@@ -1463,10 +1263,7 @@ class TurnEngine:
                 self.turn_endpoint = None
             self.monitor_owner = None
             # A paused reply cannot resume without the device.
-            self.barge_end("disconnect")
-            warm, self.barge_warm = self.barge_warm, None
-            if warm is not None:
-                warm[1].close()
+            self.pause.close()
             if self.brain_turn:
                 self.brain_turn.cancel("disconnect")
             if self.recording:

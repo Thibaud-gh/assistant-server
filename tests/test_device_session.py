@@ -456,7 +456,7 @@ class PauseTests(SessionTest):
         self.resume_over_the_reply(turn)
         self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
         self.assertTrue(wait(lambda: "pause" in self.device.calls))
-        barge = self.engine.barge
+        barge = self.engine.pause.barge
         self.assertIsNotNone(barge, "the reply is held")
         return turn, barge, decide
 
@@ -490,7 +490,7 @@ class PauseTests(SessionTest):
 
     def test_without_echo_cancellation_nothing_pauses(self):
         self.make(pause=self.device.pause, resume=self.device.resume)
-        self.assertFalse(self.engine.barge_ready())
+        self.assertFalse(self.engine.pause.ready())
 
 
 class PauseEdgeTests(SessionTest):
