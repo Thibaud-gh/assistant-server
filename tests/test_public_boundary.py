@@ -118,7 +118,6 @@ class PublicBoundaryTests(unittest.TestCase):
                 settings.memory.is_dir() and settings.custom_skills.is_dir() and settings.recordings.is_dir()
             )
             self.assertEqual(voice_profile.load_people(settings.people), [])
-            self.assertIsNone(voice_profile.load(settings.people.parent / "voice-profile.json"))
             # A second run creates nothing and never overwrites the user's files.
             settings.people.write_text('{"mine": true}')
             self.assertEqual(defaults.prepare(), [])

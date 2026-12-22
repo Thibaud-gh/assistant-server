@@ -1,10 +1,9 @@
-"""Household voice profile for the resume check: one averaged speaker embedding.
+"""Whose voice it is: which audio the speaker model is given, its scores adjusted for the
+length of speech, and the enrolled people's profiles (averaged speaker embeddings).
 
-A continuation is compared with the words just spoken (often one or two, too
-short to match reliably) and with this profile, and the better score counts.
-It is coarse voice consistency, not identification of a person. The profile is
-a local file built from the household's own recordings; it never leaves the
-desktop.
+A continuation is compared with the words just spoken (often one or two, too short to match
+reliably) and with these profiles, and a request is named from them. It is coarse voice
+consistency. The profiles are local files; they never leave the computer.
 """
 
 import json
@@ -394,68 +393,6 @@ def voiced_before_endpoint(folder, whole=False, joined=False):
     speech (turn_speech), pauses kept. `joined`: its chunks joined, as before 12 Dec 2026
     (for comparisons and tests only)."""
     return turn_speech(folder, whole).span(joined=joined)
-
-
-def build(models, folders, limit=200):
-    """(unit vector, turns used) from the most recent recorded turns with enough speech."""
-    vectors = []
-    for folder in sorted(folders, key=lambda p: (Path(p) / "session.json").stat().st_mtime, reverse=True):
-        try:
-            speech = turn_speech(folder)
-        except (OSError, ValueError, KeyError):
-            continue
-        if len(speech) >= MINIMUM_TURN:
-            vectors.append(models.speaker(speech[: 2 * RATE].span())[0])
-            if len(vectors) >= limit:
-                break
-    if len(vectors) < 10:
-        raise ValueError("Not enough recorded speech for a voice profile")
-    mean = np.mean(vectors, axis=0)
-    return mean / np.linalg.norm(mean), len(vectors)
-
-
-def save(path, vector, turns):
-    path = Path(path)
-    temporary = path.with_suffix(".new")
-    temporary.write_text(
-        json.dumps(
-            {
-                "model": model_tag(),
-                "turns": turns,
-                "created_at": time.time(),
-                "vector": [float(v) for v in vector],
-            }
-        )
-        + "\n"
-    )
-    temporary.chmod(0o600)
-    temporary.replace(path)
-
-
-def load(path, log=lambda *a, **kw: None):
-    """The stored profile as a unit vector, or None (missing or invalid file, or made with
-    another speaker model: no profile)."""
-    tag = model_tag()
-    try:
-        value = json.loads(Path(path).read_text())
-        if value.get("model") != tag:
-            log(
-                "endpoint.voice_profile_error",
-                reason="other_speaker_model",
-                model=value.get("model"),
-                using=tag,
-            )
-            return None
-        vector = np.asarray(value["vector"], dtype=np.float32)
-        norm = float(np.linalg.norm(vector))
-        if vector.ndim != 1 or len(vector) < 64 or not math.isfinite(norm) or norm < 1e-6:
-            raise ValueError("Invalid voice profile")
-        return vector / norm
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, KeyError, TypeError):
-        log("endpoint.voice_profile_error", reason="ignoring_invalid_profile")
-        return None
 
 
 def read_people(path):

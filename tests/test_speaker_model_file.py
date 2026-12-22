@@ -62,14 +62,12 @@ class SpeakerModelFileTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             vp.model_tag()
         with self.assertRaises(FileNotFoundError):
-            vp.load(self.folder / "profile.json")
+            vp.load_people(self.folder / "people.json")
 
     def test_profiles_of_another_model_count_as_none(self):
         vector = np.ones(128, dtype=np.float32) / np.sqrt(128)
         people = self.folder / "people.json"
-        household = self.folder / "household.json"
         vp.save_people(people, [{"id": "ann", "name": "Ann", "vector": vector, "turns": 9}])
-        vp.save(household, vector, 12)
         self.assertEqual(json.loads(people.read_text())["model"], "wespeaker-resnet34")
         self.use(self.weights)
         logged = []
@@ -77,15 +75,12 @@ class SpeakerModelFileTests(unittest.TestCase):
         # The person stays, with no voice yet: nobody is named, and enrolling again keeps the others.
         self.assertEqual(found, [{"id": "ann", "name": "Ann", "vector": None, "turns": 0}])
         self.assertEqual(vp.identify(vector, found, 3 * vp.RATE)[0], None)
-        self.assertIsNone(vp.load(household, lambda event, **fields: logged.append(fields)))
-        self.assertEqual([row["reason"] for row in logged], ["other_speaker_model"] * 2)
+        self.assertEqual([row["reason"] for row in logged], ["other_speaker_model"])
         self.assertEqual(logged[0]["using"], vp.model_tag())
         # Saved again with the replacement, they carry its tag and load with it.
         vp.save_people(people, [{"id": "ann", "name": "Ann", "vector": vector, "turns": 9}])
-        vp.save(household, vector, 12)
         self.assertEqual(json.loads(people.read_text())["model"], vp.model_tag())
         self.assertIsNotNone(vp.load_people(people)[0]["vector"])
-        self.assertIsNotNone(vp.load(household))
 
     def test_a_bars_file_beside_the_replacement_moves_only_its_bars(self):
         stock = ResumeRules()
