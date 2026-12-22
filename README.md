@@ -297,7 +297,7 @@ and Non-Commercial License, printed by the download command). See [Licences](#li
 
 ```python
 Assistant(
-    planner=...,   # ask(text, state, cancel, progress=, effort=, timeout=) -> (plan, metrics)
+    planner=...,   # ask(text, state, cancel, progress=, timeout=) -> (plan, metrics)
     rules=[...],   # the rules tried before the planner (default: default_rules())
     asr=...,       # the recogniser the sessions share (begin(turn, publish, complete))
     tts=...,       # the voice: chunks(text, cancel, ...) yields int16 audio at 16 kHz

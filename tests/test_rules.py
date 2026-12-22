@@ -18,7 +18,7 @@ class Planner:
     def __init__(self):
         self.asked = []
 
-    def ask(self, text, state, cancel, progress=None, timeout=50, effort=None):
+    def ask(self, text, state, cancel, progress=None, timeout=50):
         self.asked.append(text)
         return {"speech": "Light scatters.", "actions": []}, {"planner_total_ms": 1}
 

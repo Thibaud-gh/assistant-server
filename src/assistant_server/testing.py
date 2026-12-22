@@ -312,16 +312,13 @@ class Planner:
     def close(self):
         pass
 
-    def invalidate(self):
-        pass
-
     def listening(self, **expected):
         self.events.append("listening")
 
     def idle(self):
         self.events.append("idle")
 
-    def ask(self, text, state, cancel=None, progress=None, timeout=50, effort=None, **kw):
+    def ask(self, text, state, cancel=None, progress=None, timeout=50):
         self.asked.append(
             (text, state["capture"]["began"], [e["request"] for e in state["recent_interactions"]])
         )

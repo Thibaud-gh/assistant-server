@@ -44,10 +44,10 @@ class Assistant:
     """The shared assistant. Every argument is optional; what is not given is built from
     the data folder the first time it is used, so `Assistant()` itself is cheap.
 
-    planner: answers what the rules do not: `ask(text, state, cancel, progress=, effort=,
-        timeout=) -> (plan, metrics)`, with the optional hooks `start()` (with
+    planner: answers what the rules do not: `ask(text, state, cancel, progress=, timeout=)
+        -> (plan, metrics)`, with the optional hooks `start()` (with
         `started`, called by prepare()), `listening(custom=)`, `idle()`,
-        `committed(session=, at=, speech=)`, `invalidate()` and `close()`.
+        `committed(session=, at=, speech=)` and `close()`.
         Default: the Claude CLI planner (planner.claude_cli.ClaudeCLIPlanner: Sonnet, on
         the `claude` command's own sign-in).
     rules: one list of rules tried before the planner (assistant_server.rules): answer
@@ -303,7 +303,7 @@ class Assistant:
         rule = self.answer_rule(text, state)
         return rule.name if rule is not None else None
 
-    def ask(self, text, state, cancel=None, progress=lambda *a, **kw: None, timeout=50, effort=None):
+    def ask(self, text, state, cancel=None, progress=lambda *a, **kw: None, timeout=50):
         """The plan for a request no command rule took: an answer rule's, else the planner's.
         Returns (plan, metrics); the turn validates the plan."""
         cancel = cancel or threading.Event()
@@ -348,9 +348,7 @@ class Assistant:
             if building_request(text, state):
                 progress("planner.commentary", text="One moment, I'm working on the screen.")
         try:
-            plan, timing = planner.ask(
-                text, dict(state), cancel, progress=planner_progress, timeout=timeout, effort=effort
-            )
+            plan, timing = planner.ask(text, dict(state), cancel, progress=planner_progress, timeout=timeout)
         except CloudUnavailable as error:
             return self._unavailable(error, started)
         return plan, {
@@ -615,10 +613,6 @@ class Assistant:
 
     def rule_voice(self, state):
         """A voice style for rule answers (a saved preference may give one), or None."""
-        return None
-
-    def choose_effort(self, turn, text, state):
-        """The planner's effort for this request, or None for its own."""
         return None
 
     def planner_label(self, planner, summary=False):

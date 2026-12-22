@@ -94,8 +94,6 @@ class TurnEngine:
     # The CPU models of the package's own endpoint (endpoint.models.EndpointModels, or any
     # object with `turn` and `turn_stream()`); None: those of the data folder.
     models = None
-    # A local sink for the microphone audio (a speaker to monitor it), or None.
-    monitor_output = None
     # The voice bar in the window after a reply when demo_people() gives stand-in voices.
     DEMO_WINDOW_SPEAKER = None
     # Samples of audio before a speech onset a handed-over turn starts with (0.2 s): a
@@ -1467,8 +1465,6 @@ class TurnEngine:
             carrier.feed(frame)
         if self.turn_endpoint:
             self.turn_endpoint.feed(frame)
-        if self.monitor_output is not None:
-            self.monitor_output.write(frame)
         if self.session is not None:
             # Retain at most the current bounded utterance, never an idle-room stream.
             if len(self.frames) >= MAX_FRAMES:

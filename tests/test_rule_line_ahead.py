@@ -99,8 +99,8 @@ class Device(Assistant):
 class Acting(Planner):
     """A planner whose answer carries a device action."""
 
-    def ask(self, text, state, cancel=None, progress=None, timeout=50, effort=None, **kw):
-        plan, timing = super().ask(text, state, cancel, progress, timeout, effort, **kw)
+    def ask(self, text, state, cancel=None, progress=None, timeout=50):
+        plan, timing = super().ask(text, state, cancel, progress, timeout)
         return {**plan, "actions": [VOLUME]}, timing
 
 

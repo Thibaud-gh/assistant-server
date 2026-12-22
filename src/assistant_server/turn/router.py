@@ -29,16 +29,15 @@ class Lane:
 
     reason: the request goes straight to the planner and the rules are skipped; the
     reason is recorded as the rules' decision. label: the progress label for it ("X ·
-    direct to <planner>"). stop, fixed_tools, effort_routing: whether a lone "stop", the
-    planner's fixed tool routes and the effort classifier still apply. plan: a plan made
-    without the planner (planner: its name in the metrics, note: a progress label).
+    direct to <planner>"). stop, fixed_tools: whether a lone "stop" and the
+    rules' own answers (the time, say) still apply. plan: a plan made without the planner
+    (planner: its name in the metrics, note: a progress label).
     """
 
     reason: str | None = None
     label: str | None = None
     stop: bool = True
     fixed_tools: bool = True
-    effort_routing: bool = True
     plan: dict | None = None
     planner: str | None = None
     note: str | None = None

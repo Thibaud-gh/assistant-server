@@ -20,7 +20,6 @@ import json
 from pathlib import Path
 from typing import Callable
 
-from .. import wording
 
 SKILL_ACTIONS_FILE = Path(__file__).resolve().parents[1] / "skills/actions.json"
 
@@ -109,8 +108,8 @@ class Catalog:
             + json.dumps({k: a["description"] for k, a in self.offered(active).items()})
         )
 
-    def plan_schema(self, active=(), compact=True):
-        return plan_schema(self.offered(active, typed=False), self.offered(active, typed=True), compact, self)
+    def plan_schema(self, active=()):
+        return plan_schema(self.offered(active, typed=False), self.offered(active, typed=True), self)
 
     def validate_action(self, action, arguments):
         from jsonschema import Draft7Validator
@@ -188,28 +187,15 @@ def slots_inside(item):
     return arguments
 
 
-def strict_object(schema):
-    """The same object schema with every key required and the optional ones nullable,
-    as strict structured output needs."""
-    schema = copy.deepcopy(schema)
-    required = schema.get("required", [])
-    for key, value in schema["properties"].items():
-        if key not in required:
-            schema["properties"][key] = {"anyOf": [value, {"type": "null"}]}
-    schema["required"] = list(schema["properties"])
-    return schema
-
-
-def plan_schema(slots, typed=None, compact=True, catalog=None):
+def plan_schema(slots, typed=None, catalog=None):
     """The JSON schema of a plan offering `slots` (actions sharing one compact slot object)
-    and `typed` actions (each with its own branch). Not compact: one strict branch per action."""
+    and `typed` actions (each with its own branch)."""
     catalog = catalog or CATALOG
-    typed = typed or {}
-    if compact and typed:
+    if typed:
         # Keep native actions compact, but give typed actions their own arguments. Shared
         # slots let an end operation accidentally carry non-null start fields, even under
         # constrained generation.
-        schema = plan_schema(slots, None, True, catalog)
+        schema = plan_schema(slots, None, catalog)
         native = schema["properties"]["actions"].get("items")
         choices = [native] if native else []
         for name, action in typed.items():
@@ -226,46 +212,30 @@ def plan_schema(slots, typed=None, compact=True, catalog=None):
             )
         schema["properties"]["actions"] = {"type": "array", "items": {"anyOf": choices}}
         return schema
-    actions = {**slots, **typed}
-    if not actions:
+    if not slots:
         # No action is offered: an empty list (an enum may not be empty).
         return _plan(None, catalog)
-    if compact:
-        # A small fixed slot object avoids repeating every action schema in each prompt.
-        # The catalog still validates each action.
-        slot_schemas = {}
-        for action in actions.values():
-            for name, schema in action["arguments_schema"]["properties"].items():
-                slot_schemas[name] = {"anyOf": [copy.deepcopy(schema), {"type": "null"}]}
-        item = {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": list(actions)},
-                "arguments": {
-                    "type": "object",
-                    "properties": slot_schemas,
-                    "required": list(slot_schemas),
-                    "additionalProperties": False,
-                },
-            },
-            "required": ["action", "arguments"],
-            "additionalProperties": False,
-        }
-        return _plan(item, catalog)
-    choices = []
-    for name, action in actions.items():
-        choices.append(
-            {
+    # A small fixed slot object avoids repeating every action schema in each prompt.
+    # The catalog still validates each action.
+    slot_schemas = {}
+    for action in slots.values():
+        for name, schema in action["arguments_schema"]["properties"].items():
+            slot_schemas[name] = {"anyOf": [copy.deepcopy(schema), {"type": "null"}]}
+    item = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(slots)},
+            "arguments": {
                 "type": "object",
-                "properties": {
-                    "action": {"type": "string", "enum": [name]},
-                    "arguments": strict_object(action["arguments_schema"]),
-                },
-                "required": ["action", "arguments"],
+                "properties": slot_schemas,
+                "required": list(slot_schemas),
                 "additionalProperties": False,
-            }
-        )
-    return _plan({"anyOf": choices}, catalog)
+            },
+        },
+        "required": ["action", "arguments"],
+        "additionalProperties": False,
+    }
+    return _plan(item, catalog)
 
 
 def _plan(item, catalog):
