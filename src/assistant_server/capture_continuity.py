@@ -6,7 +6,11 @@ import numpy as np
 
 
 class CaptureContinuity:
-    def __init__(self, stream, maximum_samples=64000):
+    # How long after a handoff is asked for the next turn may still begin (at most: the
+    # session gives the device 3 s to answer), while the stream goes on.
+    HANDOFF = 48000
+
+    def __init__(self, stream, maximum_samples=160000):
         self.stream = stream
         self.count = 0
         self.maximum_samples = maximum_samples
@@ -22,6 +26,12 @@ class CaptureContinuity:
             self.retained += len(frame)
             while self.frames and self.retained - len(self.frames[0]) >= self.maximum_samples:
                 self.retained -= len(self.frames.popleft())
+
+    def earliest(self, start):
+        """`start`, or the first sample after it that is sure to be kept until the next turn
+        begins: speech that began too long ago is handed over without its first words."""
+        with self.lock:
+            return max(start, self.count - (self.maximum_samples - self.HANDOFF))
 
     def prefix(self, start):
         with self.lock:

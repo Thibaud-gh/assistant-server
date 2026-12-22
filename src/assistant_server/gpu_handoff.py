@@ -175,7 +175,11 @@ class GpuHandoff:
                     self.speech_cancel = None
                 self.condition.notify_all()
             if recovery_error is not None:
-                self.log("gpu.recovery.failed", error=type(recovery_error).__name__)
+                self.log(
+                    "gpu.recovery.failed",
+                    error=type(recovery_error).__name__,
+                    detail=str(recovery_error)[:200],
+                )
                 raise RuntimeError("GPU handoff recovery failed") from recovery_error
 
     def close(self):

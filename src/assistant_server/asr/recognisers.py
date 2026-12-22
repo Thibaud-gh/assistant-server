@@ -274,7 +274,13 @@ class Recognisers:
                         extra = getattr(turn, "final_extra", None) or {} if name == self.primary else {}
                         result(name, text, True, **extra)
                 except Exception as error:
-                    self.log("asr.error", session=owner, model=name, error=type(error).__name__)
+                    self.log(
+                        "asr.error",
+                        session=owner,
+                        model=name,
+                        error=type(error).__name__,
+                        detail=str(error)[:200],
+                    )
                     result(name, "Transcription unavailable", True, True)
                 finally:
                     with done_lock:
@@ -306,7 +312,12 @@ class Recognisers:
                     turn.cancel()
                     ready.set()
                 except Exception as error:
-                    self.log("asr.prepare.failed", session=owner, error=type(error).__name__)
+                    self.log(
+                        "asr.prepare.failed",
+                        session=owner,
+                        error=type(error).__name__,
+                        detail=str(error)[:200],
+                    )
                     preparation_error.append(error)
                     ready.set()
 

@@ -18,7 +18,9 @@ The signature is the unit mean of the clips' speaker vectors (WeSpeaker ResNet34
 pipeline's speaker model, from the first SECONDS of each clip's speech). It is saved with
 the person's name in the data folder's people file (Config.people), the file the pipeline
 reads to name speakers (voice_profile.load_people, voice_profile.identify). Enrolling the
-same person again replaces their signature. At most voice_profile.PEOPLE_LIMIT people.
+same name again replaces that person's signature and nobody else's. At most
+voice_profile.PEOPLE_LIMIT people. Signatures made with another speaker model cannot be
+used with this one: the file that holds them is kept beside the new one.
 
 Needs the pipeline's CPU models (Config.turn_models, or --models) and its speech detector
 (TEN VAD, endpoint.turn_models).
@@ -27,7 +29,9 @@ Needs the pipeline's CPU models (Config.turn_models, or --models) and its speech
 import argparse
 from pathlib import Path
 import re
+import shutil
 import sys
+import time
 
 import numpy as np
 
@@ -156,6 +160,12 @@ def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "person"
 
 
+def new_id(name, people):
+    """An id for `name` that nobody has: names in other scripts all come out as "person"."""
+    first, taken = slug(name), {p["id"] for p in people}
+    return next(i for i in [first, *("%s-%d" % (first, n) for n in range(2, 99))] if i not in taken)
+
+
 class Models:
     """The pipeline's speaker model and speech detector (endpoint.turn_models.TurnModels)."""
 
@@ -171,21 +181,35 @@ class Models:
         return self.models.vad_stream()
 
 
-def enrol(name, clips, person_id=None, config=None, speaker=None):
+def enrol(name, clips, person_id=None, config=None, speaker=None, say=print):
     """Save `name`'s signature from clips of their speech (int16 PCM arrays); returns the
-    person row. speaker: int16 PCM -> speaker vector (default: the pipeline's model)."""
+    person row. The person is the one with this name, or with `person_id` when it is given
+    (which renames them). speaker: int16 PCM -> speaker vector (default: the pipeline's
+    model). say: told when the person had another name, or when voices were set aside."""
     config = config or current()
     prepare(config)
     if speaker is None:
         speaker = Models(config.turn_models).speaker
     vector, used = profile(clips, speaker)
-    people = voice_profile.load_people(config.people)
-    person_id = person_id or slug(name)
-    found = next((p for p in people if p["id"] == person_id), None)
+    people, model = voice_profile.read_people(config.people)
+    if model != voice_profile.model_tag():
+        if any(p["vector"] is not None for p in people):
+            made = "%s.%s" % (model or "unknown", time.strftime("%Y%m%d-%H%M%S"))
+            aside = config.people.with_name("%s.%s.json" % (config.people.stem, made))
+            shutil.copy2(config.people, aside)
+            say(f"The voices enrolled with another speaker model are kept in {aside}: enrol everyone again")
+        people = voice_profile.without_voices(people)
+    name = name.strip()
+    if person_id is None:
+        found = next((p for p in people if p["name"].casefold() == name.casefold()), None)
+    else:
+        found = next((p for p in people if p["id"] == person_id), None)
     if found is None:
-        found = {"id": person_id}
+        found = {"id": person_id or new_id(name, people)}
         people.append(found)
-    found.update(name=name.strip(), vector=vector, turns=used)
+    elif found["name"].casefold() != name.casefold():
+        say(f"{found['name']} ({found['id']}) becomes {name}, with the new voice")
+    found.update(name=name, vector=vector, turns=used)
     voice_profile.save_people(config.people, people)
     return found
 

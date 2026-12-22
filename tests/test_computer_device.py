@@ -16,7 +16,7 @@ import urllib.request
 import numpy as np
 
 
-from assistant_server.examples.computer import audio, wakeword
+from assistant_server.examples.computer import audio, echo_cancel, wakeword
 from assistant_server.examples.computer.audio import NullSpeaker, PlaybackBuffer, Resampler
 from assistant_server.examples.computer.device import ScreenView, computer_session
 from assistant_server.examples.computer.frontend import DeviceFrontEnd, make_canceller
@@ -71,6 +71,17 @@ class ResamplerTests(unittest.TestCase):
     def test_the_same_rate_passes(self):
         pcm = tone(0.1)
         self.assertTrue(np.array_equal(Resampler(RATE, RATE).process(pcm), pcm))
+
+    def test_blocks_of_any_length_come_out_as_the_whole(self):
+        # 48 kHz in blocks of 512 came out 0.2 % too long, with a jump at every block.
+        for rate, block in ((48000, 512), (48000, 1024), (48000, 1), (44100, 512), (32000, 333)):
+            pcm = (8000 * np.sin(2 * np.pi * 440 * np.arange(rate) / rate)).astype(np.int16)
+            resampler = Resampler(rate, RATE)
+            pieces = [resampler.process(pcm[i : i + block]) for i in range(0, len(pcm), block)]
+            whole = Resampler(rate, RATE).process(pcm)
+            joined = np.concatenate(pieces)
+            self.assertEqual(len(joined), len(whole), (rate, block))
+            self.assertLessEqual(int(np.abs(joined.astype(int) - whole).max()), 1, (rate, block))
 
 
 class PlaybackBufferTests(unittest.TestCase):
@@ -193,6 +204,15 @@ class FrontEndTests(unittest.TestCase):
             session = computer_session(front, Assistant(), asr=Recogniser([]), endpoint=(Endpoint, Rules))
             self.assertFalse(session.echo_cancelled)
             session.close()
+
+    def test_only_the_canceller_that_is_heard_runs(self):
+        class Strong(echo_cancel.NlmsBackend):
+            name, barge_in = "webrtc", True
+
+        with mock.patch.dict(echo_cancel.BACKENDS, {"webrtc": Strong}):
+            canceller = make_canceller("webrtc", log=lambda line: None)
+        self.assertTrue(canceller.backend.barge_in)
+        self.assertIsNone(canceller.speech, "a second one for an output nobody reads")
 
     def test_the_echo_canceller_off_and_unknown(self):
         self.assertIsNone(make_canceller("off"))

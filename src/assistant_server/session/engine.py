@@ -765,7 +765,7 @@ class TurnEngine:
             # The device pauses its speaker and keeps what it holds of the reply.
             request["pause_playback"] = True
         if self.continuous_capture and self.capture_continuity:
-            origin = max(self.endpoint_offset, onset - self.LEAD_IN)
+            origin = self.capture_continuity.earliest(max(self.endpoint_offset, onset - self.LEAD_IN))
             # A device may start the new turn LEAD_IN samples before the onset it is
             # given, knowing nothing of where this listening began; speech within 0.2 s
             # of that would give it an earlier origin than this one and break the

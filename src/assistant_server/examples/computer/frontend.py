@@ -41,11 +41,12 @@ def make_canceller(backend="auto", log=print):
         return None
     from . import echo_cancel
 
+    # One output is sent (_frame), so no second canceller runs for the recognisers.
     try:
-        canceller = echo_cancel.EchoCanceller(backend)
+        canceller = echo_cancel.EchoCanceller(backend, speech=None)
     except (ImportError, OSError, AttributeError) as error:
         log(f"echo cancellation backend {backend!r} unavailable ({error}); using the best that loads")
-        canceller = echo_cancel.EchoCanceller("auto")
+        canceller = echo_cancel.EchoCanceller("auto", speech=None)
     if canceller.backend_name != "webrtc":
         log(
             f"echo cancellation: {canceller.backend_name} (weak: no talking over the reply; "

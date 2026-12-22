@@ -213,6 +213,87 @@ class ReviewFixTests(unittest.TestCase):
     def test_a_question_s_answer_is_a_follow_up_for_the_assistant(self):
         self.assertEqual(Trigger.FOLLOW_UP.value, "followup")
 
+    def test_a_request_resumed_by_words_alone_still_ends(self):
+        # A request, a pause, then a continuation too quiet for the voice detector (only the
+        # second recogniser hears its words) and silence. Without a device score its end was
+        # never proposed again: the request stayed open until its capture ran out.
+        told = []
+        endpoint = SpeechEndpoint(
+            TurnModels(),
+            lambda kind, data: told.append((kind, data.get("stream_samples"))),
+            device_weight=0.0,
+            turn_stream=TurnStream(),
+        )
+        self.addCleanup(endpoint.close)
+
+        def feed(frames, level):
+            for _ in range(frames):
+                endpoint.feed(speech(1, level))
+
+        def rows():
+            return [row for row in told if row[0] in ("endpoint", "resume", "error")]
+
+        feed(60, 3000)
+        feed(50, 0)
+        endpoint.words(20000, 4)
+        feed(50, 900)
+        endpoint.words(50000, 8)
+        feed(250, 0)
+        wait(lambda: len(rows()) == 3)
+        found = rows()
+        self.assertEqual([kind for kind, _ in found], ["endpoint", "resume", "endpoint"])
+        self.assertLess(found[2][1] - found[1][1], 2.1 * RATE)
+
+    def test_a_reply_longer_than_the_capture_s_limit_is_listened_over_to_its_end(self):
+        for options in ({"detector": ScoreStream()}, {"device_weight": 0.0, "turn_stream": TurnStream()}):
+            told = []
+            endpoint = SpeechEndpoint(
+                TurnModels(), lambda kind, data: told.append(kind), max_samples=2 * RATE, **options
+            )
+            self.addCleanup(endpoint.close)
+            endpoint.feed(speech(40))
+            endpoint.feed(speech(40, 0))
+            endpoint.committed()
+            endpoint.feed(speech(300, 0))
+            self.assertTrue(wait(lambda: endpoint.queue.empty() and endpoint.count == 380 * 320))
+            self.assertEqual(told, ["endpoint", "speaker"])
+            endpoint.feed(speech(60))
+            self.assertTrue(wait(lambda: "resume" in told), "speech over the reply is still heard")
+            self.assertNotIn("error", told)
+
+    def test_a_score_from_a_device_with_no_detector_leaves_the_learned_end_in_charge(self):
+        # It used to change the rule in the middle of a request, from the caller's thread: one
+        # whose words were over by then never ended.
+        told = []
+        endpoint = SpeechEndpoint(
+            TurnModels(),
+            lambda kind, data: told.append(kind),
+            device_weight=1.0,
+            turn_stream=TurnStream(),
+        )
+        self.addCleanup(endpoint.close)
+        endpoint.feed(speech(60))
+        endpoint.feed(speech(5, 0))
+        self.assertTrue(wait(lambda: endpoint.queue.empty() and endpoint.count == 65 * 320))
+        self.assertFalse(endpoint.device_score(endpoint.count, 0.6))
+        endpoint.feed(speech(150, 0))
+        self.assertTrue(wait(lambda: "endpoint" in told))
+
+    def test_an_endpoint_that_fails_says_why(self):
+        told = []
+
+        def callback(kind, data):
+            told.append((kind, data))
+            if kind == "endpoint":
+                raise ValueError("outside the kept audio")
+
+        endpoint = SpeechEndpoint(TurnModels(), callback, detector=ScoreStream())
+        self.addCleanup(endpoint.close)
+        endpoint.feed(speech(40))
+        endpoint.feed(speech(120, 0))
+        self.assertTrue(wait(lambda: told and told[-1][0] == "error"))
+        self.assertEqual(told[-1][1]["detail"], "outside the kept audio")
+
     def test_a_carried_device_end_reaches_the_package_endpoint_as_its_score(self):
         seen = []
         endpoint = type("E", (), {"device_score": lambda self, sample, p: seen.append((sample, p))})()

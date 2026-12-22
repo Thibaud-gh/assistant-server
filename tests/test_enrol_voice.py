@@ -114,6 +114,52 @@ class EnrolTests(unittest.TestCase):
         with self.assertRaises(ValueError):  # voice_profile.PEOPLE_LIMIT
             enrol.enrol("D", [self.clip()] * 3, speaker=fake_speaker)
 
+    def test_two_people_never_share_an_id(self):
+        # Names in other scripts have no letter a-z: both were "person", and the second took
+        # the first one's place.
+        clips = [self.clip()] * 3
+        ids = [
+            enrol.enrol(name, clips, speaker=fake_speaker)["id"]
+            for name in ("\u0130pek \u0130", "\u4e00", "\u4e8c")
+        ]
+        self.assertEqual(len(set(ids)), 3, ids)
+        self.assertEqual(ids[1:], ["person", "person-2"])
+        enrol.enrol("\u4e8c", clips * 2, speaker=fake_speaker)
+        people = voice_profile.load_people(config.current().people)
+        self.assertEqual([p["turns"] for p in people], [3, 3, 6], "the same name: the same person")
+
+    def test_an_id_given_with_another_name_renames_and_says_so(self):
+        clips, told = [self.clip()] * 3, []
+        enrol.enrol("Sam", clips, speaker=fake_speaker, say=told.append)
+        enrol.enrol("Samuel", clips, person_id="sam", speaker=fake_speaker, say=told.append)
+        self.assertEqual(told, ["Sam (sam) becomes Samuel, with the new voice"])
+        people = voice_profile.load_people(config.current().people)
+        self.assertEqual([(p["id"], p["name"]) for p in people], [("sam", "Samuel")])
+
+    def test_a_people_file_that_cannot_be_read_is_left_as_it_is(self):
+        enrol.enrol("Sam", [self.clip()] * 3, speaker=fake_speaker)
+        path = config.current().people
+        broken = path.read_text()[:-20]
+        path.write_text(broken)
+        with self.assertRaisesRegex(ValueError, "not a valid people file"):
+            enrol.enrol("Alex", [self.clip()] * 3, speaker=fake_speaker)
+        self.assertEqual(path.read_text(), broken)
+
+    def test_voices_made_with_another_speaker_model_are_set_aside(self):
+        enrol.enrol("Sam", [self.clip()] * 3, speaker=fake_speaker)
+        path, told = config.current().people, []
+        before = path.read_text()
+        with mock.patch.object(voice_profile, "model_tag", return_value="another"):
+            enrol.enrol("Alex", [self.clip()] * 3, speaker=fake_speaker, say=told.append)
+            people = voice_profile.load_people(path)
+        self.assertEqual(
+            [(p["name"], p["vector"] is not None) for p in people], [("Sam", False), ("Alex", True)]
+        )
+        (aside,) = path.parent.glob("people.wespeaker-resnet34.*.json")
+        self.assertEqual(aside.read_text(), before)
+        self.assertEqual(aside.stat().st_mode & 0o777, 0o600)
+        self.assertIn(str(aside), told[0])
+
     def test_wav_files_at_any_rate_become_16_khz_mono(self):
         import soundfile
 
