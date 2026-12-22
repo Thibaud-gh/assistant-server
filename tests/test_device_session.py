@@ -524,6 +524,34 @@ class PauseEdgeTests(SessionTest):
         self.assertTrue(wait(turn.finished.is_set, 6), "the reply went on to its end")
         self.assertEqual([f for e, f in self.logged if e == "endpoint.error"], [])
 
+    def test_a_new_turn_drops_the_resume_kept_for_the_end_of_a_commit(self):
+        # The person went on while the capture was being closed for the answer, and then said the
+        # wake word: the old turn's thread, waking up in the middle of the new turn's start, must
+        # not ask the device to go on with the old one.
+        self.make()
+        self.session.start_turn()
+        self.say(30)
+        turn, capture = self.assistant.turns[0], self.engine.capture
+        commit = threading.Thread(target=self.engine.commit_input, args=(turn.owner, turn.cancelled))
+
+        def cancel(reason):
+            self.assertEqual((reason, self.engine.asr_owner), ("new_wake", turn.owner))
+            capture.stopped.set()
+            commit.join(5)
+
+        turn.cancel = cancel
+        resume = {"start_samples": 0, "reason": "verified", "confirmation_ms": 1.0}
+        with self.engine.packet_lock:
+            commit.start()
+            capture.pending_resume = resume
+            new = self.engine.begin("wakeword")
+        self.assertFalse(commit.is_alive())
+        self.session.idle()
+        self.assertIs(capture.pending_resume, resume, "it went with its capture")
+        self.assertIsNone(self.engine.capture.handoff)
+        self.assertEqual((self.engine.session, self.engine.asr_owner), (new, new))
+        self.assertEqual(len(self.assistant.turns), 2)
+
     def test_the_assistant_s_switch_turns_the_pause_off(self):
         self.make(
             listen_ms=0,
