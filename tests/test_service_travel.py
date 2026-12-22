@@ -12,7 +12,6 @@ from unittest import mock
 import urllib.error
 from zoneinfo import ZoneInfo
 
-from assistant_server import services
 from assistant_server.config import Config
 from assistant_server.features import Setup
 from assistant_server.planner import claude_cli

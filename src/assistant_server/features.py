@@ -68,6 +68,7 @@ class Setup:
 
 
 class Feature:
+    # One word, its own among the features.
     name = ""
     # The actions the planner may propose: {name: {"description", "arguments_schema"}}.
     actions = {}
@@ -124,7 +125,7 @@ class Feature:
 
     def label(self, tool):
         """The progress label of a call to one of its tools."""
-        return self.title + " · " + tool.replace("_", " ")
+        return (self.title or self.name) + " · " + tool.replace("_", " ")
 
     def check_call(self, tool, arguments, setup):
         """Raise when the planner calls one of its tools in a way it may not."""
