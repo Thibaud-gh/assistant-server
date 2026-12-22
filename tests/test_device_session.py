@@ -19,6 +19,7 @@ from assistant_server.testing import (
     Recogniser,
     Rules,
     ScriptedAssistant,
+    ScriptedTurn,
     speech,
     wait,
 )
@@ -258,6 +259,74 @@ class SimpleCaseTests(SessionTest):
         self.session.cancel()
         self.session.idle()
         self.assertEqual(self.stops, ["stop", "stop"])
+
+
+class QuestionTurn(ScriptedTurn):
+    """Answers with a question: the device listens again once it has been heard."""
+
+    def _answer(self):
+        self.session.refresh_input(self.owner, self.revision)
+        wait(lambda: self.heard is not None)
+        self.session.commit_input(self.owner, self.cancelled)
+        self.session.stream_speech(iter([speech(5, 50)]), self.owner, self.cancelled, follow_up=True)
+        self.session.event("assistant.done", {"session": self.owner}, owner=self.owner)
+        self.finished.set()
+
+
+class QuestionTests(SessionTest):
+    def ask(self):
+        """A question was said, and its last 0.4 s are still being heard."""
+        self.make(output_latency_s=0.4, stop=lambda: self.stops.append("stop"))
+        begin = self.assistant.begin
+
+        def first(session, owner):
+            self.assistant.begin = begin
+            self.assistant.sources.append(session.capture_source)
+            self.assistant.turns.append(QuestionTurn(self.assistant, session, owner))
+            return self.assistant.turns[-1]
+
+        self.assistant.begin = first
+        self.request()
+        turn = self.assistant.turns[0]
+        self.assertTrue(wait(turn.finished.is_set), self.logged)
+        self.session.idle()
+        self.assertIn(turn.owner, self.session._questions)
+        return turn
+
+    def test_the_device_listens_for_the_answer(self):
+        self.ask()
+        self.assertTrue(wait(lambda: len(self.assistant.turns) == 2))
+        self.assertEqual(self.assistant.sources, ["button", "followup"])
+
+    def test_a_turn_the_person_starts_first_is_kept(self):
+        self.ask()
+        mine = self.session.start_turn("wake_word")
+        time.sleep(0.7)
+        self.session.idle()
+        self.assertEqual(self.assistant.sources, ["button", "wakeword"])
+        self.assertEqual(self.engine.session, mine)
+        self.assertEqual(self.assistant.turns[1].calls, [])
+
+    def test_a_cancel_while_the_question_ends_opens_nothing(self):
+        turn = self.ask()
+        self.session.cancel("user")
+        self.session.idle()
+        self.assertEqual(self.stops, ["stop", "stop"])
+        self.assertEqual(self.device.states()[-1], "idle")
+        self.assertIn({"event": "cancelled", "turn_id": turn.owner, "reason": "user"}, self.device.events)
+        time.sleep(0.7)
+        self.session.idle()
+        self.assertEqual(len(self.assistant.turns), 1)
+
+    def test_a_cancel_closes_the_window_after_a_reply(self):
+        self.make()
+        self.request()
+        self.assertTrue(wait(lambda: self.engine.interactive_waiting))
+        self.session.cancel()
+        self.session.idle()
+        self.assertEqual(self.device.states()[-1], "idle")
+        self.say(20)
+        self.assertEqual(len(self.assistant.turns), 1)
 
 
 class EchoTests(SessionTest):

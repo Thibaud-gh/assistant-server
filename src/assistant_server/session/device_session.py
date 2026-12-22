@@ -294,7 +294,7 @@ class DeviceSession:
         self._queue(self._screen_closed)
 
     def cancel(self, reason="device"):
-        """End the open turn now (its capture, its plan and its reply)."""
+        """End the open turn now (its capture, its plan, its reply and the listening after it)."""
         self._queue(self._cancel, str(reason))
 
     @property
@@ -486,9 +486,16 @@ class DeviceSession:
     def _cancel(self, reason):
         engine = self.engine
         owner, brain = engine.asr_owner, engine.brain_turn
-        active = engine.session is not None or _working(brain)
+        active = (
+            engine.session is not None
+            or _working(brain)
+            # The end of the reply is still being heard, or the window after it is open.
+            or owner in self._unplayed
+            or (engine.interactive_waiting and engine.monitor_owner == owner)
+        )
         if not active or owner is None:
             return
+        self._unplayed.discard(owner)
         with engine.packet_lock:
             engine.turn_cancelled(owner, {"session": owner, "reason": reason})
         self._out("stop")
@@ -547,10 +554,12 @@ class DeviceSession:
                 with self.engine.packet_lock:
                     self.engine.playback_done(turn, data)
             if turn in self._questions:
-                # The reply asked something: listen again, as for a new turn.
+                # The reply asked something: listen again, as for a new turn (unless it was
+                # cancelled, or the person has started one meanwhile).
                 self._questions.discard(turn)
-                self._begin(Trigger.FOLLOW_UP, str(uuid.uuid4()))
-                return
+                if turn == self.engine.asr_owner:
+                    self._begin(Trigger.FOLLOW_UP, str(uuid.uuid4()))
+                    return
         self._settle()
 
     # The screen.
