@@ -285,8 +285,8 @@ on the same desktop, and 40 to 75 s on a desktop where it starts every day.
 To hear it alone: `python -m assistant_server.tts.breeze say "Hello! (laugh)" --style cheeky`
 writes the reply to `speech.wav` in the current folder (`--out` names another file) and says
 where; it plays nothing, so open the file in any audio player (`aplay speech.wav`).
-How the voice is made, how to design your own from a description, and the styles:
-[`docs/voices.md`](docs/voices.md).
+How the voice is made, how to design or add your own and choose which one speaks, and the
+styles: [`docs/voices.md`](docs/voices.md).
 
 **Its licence is narrower than this package's.** The weights, and the audio they make when
 you run them yourself, are for research and non-commercial use only (the BreezeBlue Research
@@ -393,12 +393,14 @@ Everything one install downloads or learns lives in one folder: `ASSISTANT_SERVE
 | memories and preferences | `memory/` |
 | saved skills, and pictures in the gallery | `skills/default/skills/`, `skills/default/pictures/` |
 | people and their voice signatures (`enrol`) | `people/people.json` |
+| voices you designed or added, and which one speaks ([`docs/voices.md`](docs/voices.md)) | `voices/` |
 | the planner's own files: its tool servers' settings, `calendars.json`, `google-maps.key` | `planner/` |
 | recorded turns, which the dashboard replays (an integration's recorder writes them) | `recordings/` |
 | the event log (when you give an `EventLog`) | `events.jsonl` |
 
-Enrolment also creates the empty folders `voices/`, `journal/` and `recordings/`: the places
-the layout keeps for an integration's own records; the package itself writes nothing there.
+Enrolment also creates the empty folders `voices/`, `journal/` and `recordings/`; the last two
+are the places the layout keeps for an integration's own records: the package itself writes
+nothing there.
 
 Not in the data folder:
 

@@ -49,7 +49,31 @@ This makes `voices/aurora/` in the data folder with the same recipe: the descrip
 reference clip the model speaks from it (Young Velvet's sentence, seed 42, guidance 4). The
 first sentence of the description should say who speaks; the rest, how. Listen to the clip
 (`reference.wav`); if you do not like it, change the description, remove the folder and run
-it again. Then:
+it again. Describe a voice, not a person: the model's licence forbids imitating a real
+person's voice without their consent.
+
+A clip you already have makes a voice too: about ten seconds of one speaker, as a WAV file,
+with its exact words.
+
+```bash
+python -m assistant_server.tts.breeze add robot clip.wav "The exact words of the clip." --gain 6
+```
+
+Such a voice is the clip alone, and in a style the clip with the style's words; `--description`
+gives it a description as well. `--gain` is one gain for all its styles, in decibels, for a
+voice that comes out quiet.
+
+### Choose the voice
+
+```bash
+python -m assistant_server.tts.breeze list
+python -m assistant_server.tts.breeze use aurora
+```
+
+The voice in use is named in `voices/active.json`, read again before every reply: a running
+assistant changes voice at its next reply, without a restart. A voice that cannot be used (its
+clip is gone, a slip in its file) does not silence the assistant: Young Velvet speaks, and the
+worker's log says why. To give a program one voice of its own, whatever that file says:
 
 ```python
 from assistant_server import Assistant, config
@@ -58,9 +82,15 @@ from assistant_server.tts.breeze import BreezeVoice
 Assistant(tts=BreezeVoice(voice=config.current().voices / "aurora"))
 ```
 
-A voice folder may also give `"gain_db"` in `voice.json`, one gain for all its styles, for a
-voice that comes out quiet. Describe a voice, not a person: the model's licence forbids
-imitating a real person's voice without their consent.
+### Files
+
+A voice is a folder in the data folder's `voices/`, which you can also write by hand
+(`tts/voices.py`): `voice.json` (`description`, `gain_db`, both optional), `reference.wav` and
+`reference.json` (`{"text": the clip's exact words}`).
+
+A name the voices say wrongly can be spelled for them in `voices/spoken-spellings.json`, for
+example `{"Siobhan": "Shivawn"}`: whole words, case as written. Only what is heard changes; the
+screen keeps the written form.
 
 ## Styles
 
