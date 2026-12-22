@@ -2,7 +2,7 @@
 with the user's own Google Maps Platform key.
 
 Set up: the key is one line in `google-maps.key` in the planner's folder of the data folder
-(Config.planner), or GOOGLE_MAPS_API_KEY. It is read when the planner starts and at each
+(Config.planner), or GOOGLE_MAPS_API_KEY. It is read for each planner command and at each
 call, and is never logged, printed or put in an answer.
 
 One tool, travel_options, answers every way in one call: four Routes requests at once, one
@@ -22,7 +22,7 @@ import re
 import urllib.request
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import Service
+from ..features import Feature
 
 KEY_FILE = "google-maps.key"
 KEY_VARIABLE = "GOOGLE_MAPS_API_KEY"
@@ -319,17 +319,17 @@ def arguments_of(arguments):
     )
 
 
-class Travel(Service):
+class Travel(Feature):
     name = "travel"
     title = "Google Maps"
     needs = "journeys: how long it takes to get somewhere, when to leave, which way to go"
     missing = "Travel times aren't set up yet: add a Google Maps key to the assistant's data folder."
     tools = (TOOL,)
 
-    def set_up(self, config, connectors):
-        return google_key(config) is not None
+    def ready(self, setup):
+        return google_key(setup.config) is not None
 
-    def note(self, config):
+    def note(self, setup):
         return (
             "\nTravel: mcp__services__travel_options gives every way of getting between two places "
             "(public transport, car, bicycle, on foot) with when to leave. For when to leave for an "
@@ -338,16 +338,16 @@ class Travel(Service):
             "or asked for."
         )
 
-    def call(self, tool, arguments, config, opener=urllib.request.urlopen):
-        key = google_key(config)
+    def call(self, tool, arguments, setup, opener=urllib.request.urlopen):
+        key = google_key(setup.config)
         if key is None:
             raise ValueError("Travel times are not set up")
         return options(*arguments_of(arguments), key=key, opener=opener)
 
-    def detail(self, config):
+    def detail(self, setup):
         if os.environ.get(KEY_VARIABLE):
             return "key from %s" % KEY_VARIABLE
-        path = config.planner / KEY_FILE
+        path = setup.config.planner / KEY_FILE
         return ("key file " if path.exists() else "put the key in ") + str(path)
 
     def label(self, tool):

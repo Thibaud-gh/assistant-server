@@ -12,7 +12,7 @@ answer instead.
 | [Music](#music) | "Play some jazz", "Play Get Lucky" | connect Spotify in your Claude account, and use a device that can play |
 | [Travel times](#travel-times-google-maps-key) | "How long to the station by bike?", "When do I need to leave for my 3 o'clock?" | a Google Maps Platform key in the data folder |
 
-The assistant checks what is set up when it starts. **Restart it after you set up a
+The assistant looks for the connectors of your account when it starts. **Restart it after you set up a
 service.**
 
 ## Check what is set up
@@ -164,3 +164,45 @@ or an error message.
 - Fares are given only in pounds (GBP). Elsewhere the journeys come without a fare.
 - A way of travelling Google cannot work out is left out, never estimated.
 - Times are in this computer's timezone, or `ASSISTANT_SERVER_TIMEZONE` when it is set.
+
+## A service of your own
+
+A service is a feature (`assistant_server.features.Feature`) that reads for the planner. It
+says whether it is there (`ready`), what the planner is told about it (`note`), and the
+sentence to say when it is not set up (`needs`, `missing`). It reads in one of two ways:
+
+- through a connector of your Claude account: its name (`connector`), the tools the planner
+  may call (`reads`) and those that change something (`writes`, refused);
+- through tools of your own (`tools`, the declarations; `call`, the code). They run in a
+  process of their own, which imports the class by its module's name and builds it without
+  arguments: put it in a module, not in the script you start.
+
+```python
+# ferry.py
+from assistant_server import Feature
+
+class Ferry(Feature):
+    name = "ferry"
+    title = "Ferry times"
+    needs = "ferry crossings"
+    missing = "Ferry times aren't set up yet: add the ferry key to the data folder."
+    tools = (
+        {
+            "name": "next_ferry",
+            "description": "When the next ferry leaves a port.",
+            "inputSchema": {"type": "object", "properties": {"port": {"type": "string"}}},
+        },
+    )
+
+    def ready(self, setup):
+        return (setup.config.planner / "ferry.key").exists()
+
+    def note(self, setup):
+        return "\nFerry: mcp__services__next_ferry says when the next ferry leaves a port."
+
+    def call(self, tool, arguments, setup):
+        return {"next": "09:10"}  # ask the ferry company here
+```
+
+`Assistant(features=[*services(), Ferry()])` adds it. The planner answers from what its tools
+returned; `finish` can refuse a plan that does not (`services/music.py` does).

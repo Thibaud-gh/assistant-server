@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import Service
+from ..features import Feature
 
 CONNECTOR = "Google Calendar"
 READS = ("list_events", "get_event", "search_events", "list_calendars")
@@ -67,7 +67,7 @@ def scope(calendars, tool_prefix):
     )
 
 
-class Calendar(Service):
+class Calendar(Feature):
     name = "calendar"
     title = "Google Calendar"
     needs = "the user's own calendar: what is on, appointments, events, when one starts"
@@ -76,18 +76,22 @@ class Calendar(Service):
     reads = READS
     writes = WRITES
 
-    def choice(self, config):
-        return chosen_calendars(config.planner / CHOICE_FILE)
+    def ready(self, setup):
+        if not super().ready(setup):
+            return False
+        setup.calendars = self.choice(setup)
+        return True
 
-    def allowed(self, config):
-        return [t for t in READS if not (self.choice(config) and t in UNSCOPED)]
+    def choice(self, setup):
+        """[(name, id)] of the calendars that may be read; empty for all of them."""
+        return chosen_calendars(setup.config.planner / CHOICE_FILE)
 
-    def refused(self, config):
-        return list(WRITES) + (list(UNSCOPED) if self.choice(config) else [])
+    def allowed(self, setup):
+        return [t for t in READS if not (setup.calendars and t in UNSCOPED)]
 
-    def note(self, config):
+    def note(self, setup):
         prefix = "mcp__claude_ai_Google_Calendar__"
-        chosen = self.choice(config)
+        chosen = setup.calendars
         tools = (
             "list_events and get_event"
             if chosen
@@ -101,16 +105,16 @@ class Calendar(Service):
             "an event's title and time, never a full street address."
         )
 
-    def check_call(self, tool, arguments, config):
-        chosen = [ident for _, ident in self.choice(config)]
+    def check_call(self, tool, arguments, setup):
+        chosen = [ident for _, ident in setup.calendars]
         if chosen and (arguments or {}).get("calendarId") not in chosen:
             raise RuntimeError("Calendar outside the chosen calendars")
 
-    def detail(self, config):
-        chosen = self.choice(config)
+    def detail(self, setup):
+        chosen = self.choice(setup)
         if chosen:
             return "reads only: " + ", ".join(name for name, _ in chosen)
-        return "reads the account's calendars (optional choice: %s)" % (config.planner / CHOICE_FILE)
+        return "reads the account's calendars (optional choice: %s)" % (setup.config.planner / CHOICE_FILE)
 
 
 CALENDAR = Calendar()

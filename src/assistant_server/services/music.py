@@ -23,7 +23,7 @@ import re
 import subprocess
 import sys
 
-from . import Service
+from ..features import Feature
 
 CONNECTOR = "Spotify"
 READS = ("search", "get_currently_playing")
@@ -93,7 +93,7 @@ def found_uris(results):
     return {"spotify:%s:%s" % match for pattern in (URI, LINK) for match in pattern.findall(text)}
 
 
-class Music(Service):
+class Music(Feature):
     name = "music"
     title = "Spotify"
     needs = "playing music on this device: a song, an artist, an album or a playlist"
@@ -101,9 +101,9 @@ class Music(Service):
     connector = CONNECTOR
     reads = READS
     writes = WRITES
-    action = PLAY
+    device_action = PLAY
 
-    def note(self, config):
+    def note(self, setup):
         return (
             "\nMusic: find what to play with mcp__claude_ai_Spotify__search, then play it with "
             "music.play_uri and a uri from that search, never one from memory. "
@@ -113,11 +113,12 @@ class Music(Service):
             "playlist as if it were the original."
         )
 
-    def check_plan(self, plan, results):
-        found = found_uris(result for tool, result in results if tool == "search")
+    def finish(self, plan, state, results, extras):
+        found = found_uris(call["result"] for call in results if call["tool"] == "search")
         for action in plan.get("actions") or ():
             if action.get("action") == PLAY and action["arguments"].get("uri") not in found:
                 raise ValueError("A played uri must come from this request's Spotify search")
+        return plan
 
 
 MUSIC = Music()

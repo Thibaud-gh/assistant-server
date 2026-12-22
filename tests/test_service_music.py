@@ -67,18 +67,22 @@ class MusicTests(unittest.TestCase):
         self.assertNotIn(PREFIX + "search", command)
 
     def test_a_played_uri_must_come_from_this_request_s_search(self):
-        results = [("search", [{"type": "text", "text": '{"uri": "%s"}' % TRACK}])]
-        MUSIC.check_plan(play(TRACK), results)
-        linked = [("search", "https://open.spotify.com/intl-fr/album/%s?si=1" % ALBUM_ID)]
-        MUSIC.check_plan(play("spotify:album:" + ALBUM_ID), linked)
-        for plan, found in (
-            (play(TRACK), []),
-            (play(TRACK), [("get_currently_playing", TRACK)]),
-            (play("spotify:track:" + "A" * 22), results),
+        def check(plan, *results):
+            calls = [{"tool": tool, "result": result} for tool, result in results]
+            self.assertEqual(MUSIC.finish(plan, {}, calls, {}), plan)
+
+        found = ("search", [{"type": "text", "text": '{"uri": "%s"}' % TRACK}])
+        check(play(TRACK), found)
+        linked = ("search", "https://open.spotify.com/intl-fr/album/%s?si=1" % ALBUM_ID)
+        check(play("spotify:album:" + ALBUM_ID), linked)
+        for plan, *results in (
+            (play(TRACK),),
+            (play(TRACK), ("get_currently_playing", TRACK)),
+            (play("spotify:track:" + "A" * 22), found),
         ):
             with self.assertRaises(ValueError):
-                MUSIC.check_plan(plan, found)
-        MUSIC.check_plan({"speech": "Paused.", "actions": [{"action": "music.pause", "arguments": {}}]}, [])
+                check(plan, *results)
+        check({"speech": "Paused.", "actions": [{"action": "music.pause", "arguments": {}}]})
         self.assertEqual(
             found_uris(["spotify:artist:%s and spotify:track:short" % ALBUM_ID]),
             {"spotify:artist:" + ALBUM_ID},

@@ -25,7 +25,7 @@ from .text import only_no
 
 @dataclass
 class Lane:
-    """An integration's claim on a request before the rules see it (Assistant.lane).
+    """A feature's claim on a request before the rules see it (Feature.lane).
 
     reason: the request goes straight to the planner and the rules are skipped; the
     reason is recorded as the rules' decision. label: the progress label for it ("X ·
@@ -41,6 +41,22 @@ class Lane:
     plan: dict | None = None
     planner: str | None = None
     note: str | None = None
+
+    def join(self, other):
+        """This claim and a later feature's (or None): the first reason, label and plan stand,
+        and a "stop" or the rules' own answers apply only when neither excludes them."""
+        if other is None:
+            return self
+        made = self if self.plan is not None else other
+        return Lane(
+            reason=self.reason or other.reason,
+            label=self.label or other.label,
+            stop=self.stop and other.stop,
+            fixed_tools=self.fixed_tools and other.fixed_tools,
+            plan=made.plan,
+            planner=made.planner,
+            note=made.note,
+        )
 
 
 @dataclass

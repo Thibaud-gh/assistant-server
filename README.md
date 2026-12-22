@@ -306,11 +306,55 @@ Assistant(
     skills=...,    # the saved skills
     config=...,    # the data folder (assistant_server.config.Config)
     log=...,       # log(event, **fields)
+    features=[...],  # what it can do beyond talking (see "Add a feature")
 )
 ```
 
 What each default is, a rule of your own, and the two judges (and how to turn them off):
 [`docs/replace-a-default.md`](docs/replace-a-default.md).
+
+## Add a feature
+
+What the assistant can do beyond talking is a list of features. Your own is one class: the
+actions the planner may propose, what it should know, and the code that carries an action
+out. This one is complete:
+
+```python
+from assistant_server import Assistant, Feature
+from assistant_server.services import services
+
+class Lamp(Feature):
+    name = "lamp"
+    actions = {
+        "lamp.set": {
+            "description": "Turn the desk lamp on or off",
+            "arguments_schema": {
+                "type": "object",
+                "properties": {"on": {"type": "boolean"}},
+                "required": ["on"],
+                "additionalProperties": False,
+            },
+        }
+    }
+    on = False
+
+    def context(self, turn, state):
+        state["lamp"] = "on" if self.on else "off"
+
+    def perform(self, turn, action, arguments, identity):
+        self.on = arguments["on"]  # switch the real lamp here
+        return {"status": "completed"}
+
+assistant = Assistant(features=[*services(), Lamp()])
+```
+
+"Make it a bit brighter in here" is then the planner's to understand; `perform` runs when the
+answer is settled, never while the request is still being made out. `services()` are the
+features every assistant has unless it is given others: the calendar, travel times and music.
+Every method a feature can have is in
+[`features.py`](src/assistant_server/features.py); a feature that reads through a connector
+of your Claude account, or through tools of its own, is in
+[`docs/services.md`](docs/services.md#a-service-of-your-own).
 
 ## Write your own skill
 

@@ -13,13 +13,12 @@ read from the prompt cache instead of being written again. Which session a proce
 from, and when each saved session is deleted, is decided by sessions.SavedSessions; this
 module starts the processes and runs the requests.
 
-By default it offers the services that are set up (assistant_server.services: the
-calendar, travel times, music) and tells the planner which are not, with the sentence to
-say. An integration subclasses ClaudeCLIPlanner and overrides its plug-in points: the
-standing rules and the skills' instructions, the tool servers and account connectors it
-offers, the response schema, its own request shape (mode_of) and environment (variant),
-what a request reads through its tools (_on_block) and what the plan becomes after
-validation (_finish).
+It offers the actions, connectors and tools of the assistant's features that are ready
+(assistant_server.features; by default the services: the calendar, travel times, music) and
+tells the planner which are not, with the sentence to say. An integration subclasses
+ClaudeCLIPlanner and overrides its plug-in points: the standing rules and the skills'
+instructions, its tool server, the response schema, its own request shape (mode_of) and
+environment (variant), and what the plan becomes after validation (_finish).
 """
 
 from __future__ import annotations
@@ -39,6 +38,7 @@ from typing import NamedTuple
 
 from .. import services
 from ..config import current
+from ..features import Setup, register
 from ..skills.edits import EditRefused, check_edits
 from ..tool_timing import ToolTiming
 from .actions import CATALOG, tolerate_mixed_slots
@@ -319,7 +319,13 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     CONNECTOR_SETTLE_S = 2.0
 
     def __init__(
-        self, model="sonnet", effort="medium", directory=None, log=lambda *a, **kw: None, config=None
+        self,
+        model="sonnet",
+        effort="medium",
+        directory=None,
+        log=lambda *a, **kw: None,
+        config=None,
+        features=None,
     ):
         if effort not in {"low", "medium", "high"}:
             effort = "medium"
@@ -328,6 +334,8 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         self.log = log
         # The data folder the services are read from (config.current() when not given).
         self._config = config
+        # What it offers beyond talking: the assistant's features, once it belongs to one.
+        self.features = services.services() if features is None else features
         self.directory = Path(directory if directory is not None else self.config.planner).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.directory.chmod(0o700)
@@ -343,11 +351,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         self.release_timer = None
         self.closed = False
         self.mcp_config = self.directory / "mcp.json"
-        # Filled at start(): the claude.ai connectors connected on the CLI's account, and
-        # the services with local tools that are set up (their tool server is started).
+        # Filled at start(): the claude.ai connectors connected on the CLI's account.
         self.connectors = []
         self.connectors_unknown = False
-        self.local_services = []
         self._started = False
         # Which saved session each process forks from, and when each may be deleted.
         self.saved = SavedSessions(self._on_disk)
@@ -359,6 +365,15 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         if self._config is None:
             self._config = current()
         return self._config
+
+    @property
+    def features(self):
+        return self._features
+
+    @features.setter
+    def features(self, features):
+        self._features = list(features)
+        register(self._features)
 
     @property
     def label(self):
@@ -376,38 +391,43 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     @property
     def TOOL_SERVERS(self):
         """Names of the local tool servers (MCP) this planner offers: their tools are
-        mcp__<name>__*. By default the services' tool server, when a service with local
-        tools is set up."""
-        return (services.TOOL_SERVER,) if self.local_services else ()
+        mcp__<name>__*. By default the features' tool server, when one with local tools is ready."""
+        return (services.TOOL_SERVER,) if any(f.tools for f in self.setup().ready) else ()
 
     def tool_servers(self):
-        """{name: MCP server config} for TOOL_SERVERS, written for the CLI at start."""
-        self.local_services = services.local_ready(self.config)
-        if not self.local_services:
+        """{name: MCP server config} of the local tool servers, written for the CLI at start."""
+        local = [type(feature) for feature in self.features if feature.tools]
+        if not local:
             return {}
+        if any(kind.__module__ == "__main__" for kind in local):
+            raise ValueError("Put a feature with tools in a module: another process imports it")
         return {
             services.TOOL_SERVER: {
                 "command": sys.executable,
                 "args": ["-m", "assistant_server.services.tools"],
-                "env": {"ASSISTANT_SERVER_DATA": str(self.config.data)},
+                "env": {
+                    "ASSISTANT_SERVER_DATA": str(self.config.data),
+                    "ASSISTANT_SERVER_FEATURES": " ".join(k.__module__ + ":" + k.__qualname__ for k in local),
+                    "PYTHONPATH": os.pathsep.join(path or os.getcwd() for path in sys.path),
+                },
             }
         }
 
-    def services_ready(self):
-        """Names of the services set up on this install (services.ready)."""
-        return services.ready(self.config, self.connectors, self.local_services)
+    def setup(self, key=Key(), variant=None):
+        """What a command for requests of this shape is made from: the features ready now."""
+        setup = Setup(self.config, self.connectors, variant, key.mode, key.custom)
+        return setup.of(self.features, CATALOG.everything())
 
     def connector_names(self):
         """The account's connectors this planner uses (for the log, and the wait for them)."""
-        ready, actions = self.services_ready(), CATALOG.everything()
-        used = {s.connector for s in services.services() if s.name in ready and services.offered(s, actions)}
+        used = {feature.connector for feature in self.setup().ready}
         return [name for name in self.connectors if name in used]
 
     def _connector_flags(self, variant=None):
         """(allowed tools, disallowed tools, prompt notes) for the account's connectors: the
-        services that are set up and apply to the device, and the rule for those that are
-        not (services.flags). Every other connector is switched off."""
-        return services.flags(self.services_ready(), self.connectors, self.config, CATALOG.everything())
+        features that are ready and apply to the device, and the rule for those that are not
+        (services.flags). Every other connector is switched off."""
+        return services.flags(self.setup(variant=variant))
 
     def base_instructions(self):
         """The standing rules, first in the system prompt (with the voice's styles, when it
@@ -415,8 +435,10 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         return instructions() + voice_note()
 
     def active(self, key, variant=None):
-        """The optional action sets a request of this shape is offered."""
-        return {"custom"} if key.custom else set()
+        """The optional action sets a request of this shape is offered: those of the features
+        that are ready, and the saved skills'."""
+        ready = {feature.name for feature in self.setup(key, variant).ready}
+        return ready | {"custom"} if key.custom else ready
 
     def skill_instructions(self, key, variant=None):
         return CATALOG.developer_instructions(self.active(key, variant))
@@ -449,8 +471,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     @contextlib.contextmanager
     def _request(self, state, cancel):
         """One request's own context (what it reads through its tools), for the hooks below:
-        by default the services' tool calls ({id: [service, tool, result]})."""
-        yield {"service_calls": {}}
+        by default the calls to the features' tools ({id: {"feature", "tool", "input", "result",
+        "failed"}})."""
+        yield {"calls": {}, "setup": self.setup()}
 
     def _before_send(self, worker, state, cancel, request):
         """The request's process is chosen; the turn is sent next (it may wait here).
@@ -471,40 +494,39 @@ class ClaudeCLIPlanner(UsageLimitMemory):
 
     def _on_block(self, kind, block, tools, open_tools, counts, progress, request):
         """A content block of the stream: an assistant's tool call or a tool's result.
-        By default: the web search, and the services' tools (labelled, checked, and their
-        results kept for the services' checks of the plan)."""
+        By default: the web search, and the features' tools (labelled, checked, and their
+        results kept for the features' `finish`)."""
         if kind == "assistant":
             self._tool_started(block, tools, open_tools, counts, progress)
-            self._service_started(block, tools, open_tools, request)
-        self._service_finished(block, request)
+            self._feature_called(block, tools, open_tools, request)
+        elif str(block.get("type", "")).endswith("tool_result"):
+            call = request["calls"].get(block.get("tool_use_id"))
+            if call:
+                call.update(result=block.get("content"), failed=bool(block.get("is_error")))
         self._tool_finished(block, tools, open_tools)
 
-    def _service_started(self, block, tools, open_tools, request):
+    def _feature_called(self, block, tools, open_tools, request):
         if not isinstance(block, dict) or block.get("type") != "tool_use":
             return
         identity, name = block.get("id"), str(block.get("name", ""))
-        service, tool = services.owner(name)
-        if service is None or not identity or identity in open_tools:
+        feature, tool = services.owner(self.features, name)
+        if feature is None or not identity or identity in open_tools:
             return
-        service.check_call(tool, block.get("input") or {}, self.config)
-        request.setdefault("service_calls", {})[identity] = [service, tool, None]
-        open_tools[identity] = service.label(tool)
-        tools.begin(identity, service.label(tool))
-
-    @staticmethod
-    def _service_finished(block, request):
-        calls = request.get("service_calls") or {}
-        if isinstance(block, dict) and str(block.get("type", "")).endswith("tool_result"):
-            if block.get("tool_use_id") in calls:
-                calls[block["tool_use_id"]][2] = block.get("content")
+        asked = block.get("input") or {}
+        feature.check_call(tool, asked, request["setup"])
+        request["calls"][identity] = {"feature": feature, "tool": tool, "input": asked, "result": None}
+        open_tools[identity] = feature.label(tool)
+        tools.begin(identity, open_tools[identity])
 
     def _finish(self, plan, state, request):
-        """(plan, extra metrics) once the plan is valid and its speech clean. By default
-        each service checks the plan against its own tools' results in this request."""
-        calls = list((request.get("service_calls") or {}).values())
-        for service in services.services():
-            service.check_plan(plan, [(tool, result) for owner, tool, result in calls if owner is service])
-        return plan, {}
+        """(plan, extra metrics) once the plan is valid and its speech clean: each feature
+        refuses or completes it from its own tools' results in this request. What they keep
+        for when it is carried out is the metrics' "extras"."""
+        extras = {}
+        for feature in self.features:
+            calls = [call for call in request["calls"].values() if call["feature"] is feature]
+            plan = feature.finish(plan, state, calls, extras)
+        return plan, {"extras": extras} if extras else {}
 
     # ---- start --------------------------------------------------------------------------
     def start(self):
