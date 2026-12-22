@@ -915,7 +915,9 @@ class TurnEngine:
         try:
             # Not in the middle of a packet the reader thread is handling (Session.run).
             with self.packet_lock:
-                if verdict == "ignore":
+                # Something the reader handled since the verdict (a wake word, a cancel) may
+                # have ended both the reply and the request heard over it: nothing resumes.
+                if verdict == "ignore" and self.asr_owner in (barge.owner, barge.next):
                     self._barge_resume(barge, paused_ms, why)
                 else:
                     self._barge_stop(barge, paused_ms, why)

@@ -243,7 +243,9 @@ class EchoTests(SessionTest):
 class PauseTests(SessionTest):
     """pause= and resume=: speech over a reply holds it while a judge decides."""
 
-    def barge(self, verdict):
+    def hold(self, verdict):
+        """A reply held for speech over it: (its turn, the pause, the event that lets the
+        judge answer `verdict` once it is asked)."""
         self.make(
             listen_ms=0,
             reply_frames=150,
@@ -265,6 +267,10 @@ class PauseTests(SessionTest):
         self.assertTrue(wait(lambda: "pause" in self.device.calls))
         barge = self.engine.barge
         self.assertIsNotNone(barge, "the reply is held")
+        return turn, barge, decide
+
+    def barge(self, verdict):
+        turn, barge, decide = self.hold(verdict)
         held = len(self.device.played)
         time.sleep(0.1)
         self.session.idle()
@@ -293,6 +299,26 @@ class PauseTests(SessionTest):
     def test_without_echo_cancellation_nothing_pauses(self):
         self.make(pause=self.device.pause, resume=self.device.resume)
         self.assertFalse(self.engine.barge_ready())
+
+
+class PauseEdgeTests(SessionTest):
+    hold, reply_out = PauseTests.hold, PauseTests.reply_out
+
+    def test_a_wake_word_handled_before_an_ignore_is_acted_on_keeps_its_turn(self):
+        turn, barge, decide = self.hold("ignore")
+        barge.heard("um", ended=True)
+        with self.engine.packet_lock:
+            # The verdict is there and waits for the packet being handled: a wake word.
+            decide.set()
+            self.assertTrue(wait(lambda: barge.verdict == "ignore"))
+            new = self.engine.begin("wakeword")
+        self.assertTrue(wait(barge.decided.is_set), self.logged)
+        self.session.idle()
+        self.assertEqual((self.engine.session, self.engine.asr_owner), (new, new))
+        self.assertIs(self.engine.brain_turn, self.assistant.turns[2])
+        self.assertEqual(self.assistant.turns[2].calls, [])
+        self.assertIn("cancel:speech_barge_in", turn.calls)
+        self.assertNotIn("resume", self.device.calls)
 
 
 class Recordings:
