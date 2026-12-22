@@ -49,12 +49,6 @@ class MemoryFull(ValueError):
         self.kind = kind
 
 
-def explicit_memory_request(text):
-    return bool(
-        re.search(r"\b(remember|forget|my name is|call me|i prefer|i like|my favou?rite)\b", text.lower())
-    )
-
-
 def validate_updates(updates):
     if not isinstance(updates, list) or len(updates) > 4:
         raise ValueError("At most four preference updates")

@@ -16,8 +16,9 @@ class ToolTimingTests(unittest.TestCase):
             t.end("b", failed=True)
         t.end("unknown")
         self.assertEqual(len(events), 4)
-        self.assertEqual([r["duration_ms"] for r in t.records], [500, 800])
-        self.assertEqual(t.records[1]["state"], "error")
+        ended = [row for _, row in events if "duration_ms" in row]
+        self.assertEqual([row["duration_ms"] for row in ended], [500, 800])
+        self.assertEqual(ended[1]["state"], "error")
 
     def test_fast_clock_emits_one_measured_tool_but_chat_emits_none(self):
         events = []

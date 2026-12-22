@@ -130,7 +130,3 @@ def fast_answer(text, progress=None):
         "clock_observed_at": clock["iso8601"],
         "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
     }
-
-
-def needs_lookup(text):
-    return bool(re.search(r"\b(?:time in|time is it in|time ?zones?|clock_now)\b", text, re.I))

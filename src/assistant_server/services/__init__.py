@@ -100,10 +100,6 @@ def services():
     return (CALENDAR, TRAVEL, MUSIC)
 
 
-def named(name):
-    return next(service for service in services() if service.name == name)
-
-
 def offered(service, actions):
     """Whether the service applies to a planner whose device declared `actions` (names)."""
     return service.action is None or service.action in actions

@@ -24,8 +24,3 @@ def apply(text):
     for generic, own in _PAIRS:
         text = text.replace(generic, own)
     return text
-
-
-def pairs():
-    """The pairs in force, in order."""
-    return list(_PAIRS)

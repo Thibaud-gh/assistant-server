@@ -5,14 +5,11 @@ its own echo and says so, `DeviceSession(echo_cancelled=True)`, or the session d
 listen over its replies.)
 
 The device knows exactly what went to its speaker. Pass every piece of audio the speaker
-takes to `reference()`, and every microphone block through `process_pair()`:
+takes to `reference()`, and every microphone block through `process()`:
 
     canceller = EchoCanceller()
     canceller.reference(played, at_sample=mic_samples)    # as the speaker takes it
-    cleaned, speech = canceller.process_pair(mic_block)   # every microphone block, in order
-    # cleaned: the main backend's output (what the computer device sends); speech: a linear
-    # canceller's output beside WebRTC's, kept for a device that wants it for a recogniser.
-    # `process()` returns `cleaned` alone.
+    cleaned = canceller.process(mic_block)                # every microphone block, in order
 
 All audio is 16 kHz mono int16. `process()` takes any multiple of 10 ms (160 samples) and
 returns as many samples, about 10 ms later than it came in. Positions count microphone
@@ -23,8 +20,6 @@ input buffers, plus the air) is not known and differs per computer. It is estima
 the audio by cross-correlation (GCC-PHAT) 0.5 s into the first reply, and re-checked every
 second while one plays; a consistent change (a clock drift, a buffer that grew) is followed.
 A known delay can be given as `delay_ms`; it is then the starting point, still checked.
-`calibration_chirp()` gives a short quiet sweep a device may play once at start, so the
-delay is known before the first reply.
 
 The canceller still has to learn the room: `settled` turns True after 2.5 s of reply, and
 `barge_in_ready` tells the device when speech over the reply may count as a barge-in.
@@ -34,8 +29,7 @@ Backends, best first; `backend="auto"` takes the first that loads:
 - `"webrtc"`: WebRTC's AEC3 (BSD-3-Clause code), through the optional `livekit` package
   (Apache-2.0). Removes nearly all of the echo, distortion of a small speaker included, and
   follows small delay changes itself. Its suppressor also holds the near end back while the
-  reply plays, so a linear canceller runs beside it for the `speech` output (SpeexDSP's,
-  or the numpy one).
+  reply plays.
 - `"speex"`: SpeexDSP's echo canceller with its residual echo suppressor (BSD-3-Clause), from
   the system library (`libspeexdsp`) through ctypes; no Python package needed. Leaves
   enough echo to fire a voice detector: no barge-in with it.
@@ -121,8 +115,8 @@ class NlmsBackend:
     own_delay = 0
     barge_in = False  # leaves enough echo for the VAD to fire (see EchoCanceller.barge_in_ready)
 
-    def __init__(self, filter_ms=150, suppress=True, mu=1.0, floor_db=-30.0, over=2.0):
-        self.options = dict(filter_ms=filter_ms, suppress=suppress, mu=mu, floor_db=floor_db, over=over)
+    def __init__(self, filter_ms=150, mu=1.0, floor_db=-30.0, over=2.0):
+        self.options = dict(filter_ms=filter_ms, mu=mu, floor_db=floor_db, over=over)
         self.B = BLOCK
         self.N = 2 * BLOCK
         self.P = max(1, int(round(filter_ms * RATE / 1000 / self.B)))
@@ -140,7 +134,6 @@ class NlmsBackend:
         self.constrain_next = 0
         self.adapted = False
         self.sum_adapt = 0.0
-        self.suppress = suppress
         self.floor = 10 ** (floor_db / 20)
         self.over = over
         # Suppressor STFT: sqrt-Hann, 20 ms window, 10 ms hop.
@@ -208,8 +201,6 @@ class NlmsBackend:
         w[:, B:] = 0
         self.W = np.fft.rfft(w, axis=1)
 
-        if not self.suppress:
-            return e
         frame_e = np.concatenate((self.e_prev, e)) * self.window
         frame_y = np.concatenate((self.y_prev, y)) * self.window
         self.e_prev, self.y_prev = e, y
@@ -231,8 +222,7 @@ class NlmsBackend:
 class SpeexBackend:
     """SpeexDSP's MDF echo canceller and its preprocessor's residual echo suppression, from the
     system library through ctypes (no headers or Python package needed). The suppression only
-    acts with the preprocessor's noise suppression on, so `denoise` stays on by default.
-    `suppress=False` keeps the linear canceller alone (the speech output, see EchoCanceller)."""
+    acts with the preprocessor's noise suppression on, so `denoise` stays on by default."""
 
     name = "speex"
     own_delay = 0
@@ -243,7 +233,7 @@ class SpeexBackend:
     _PRE_SET_ECHO_SUPPRESS_ACTIVE = 22
     _PRE_SET_ECHO_STATE = 24
 
-    def __init__(self, filter_ms=150, suppress_db=-40, suppress_active_db=-15, denoise=True, suppress=True):
+    def __init__(self, filter_ms=150, suppress_db=-40, suppress_active_db=-15, denoise=True):
         path = ctypes.util.find_library("speexdsp") or "libspeexdsp.so.1"
         self.lib = lib = ctypes.CDLL(path)
         lib.speex_echo_state_init.restype = ctypes.c_void_p
@@ -266,17 +256,15 @@ class SpeexBackend:
         self.echo = lib.speex_echo_state_init(BLOCK, self.taps)
         rate = ctypes.c_int(RATE)
         lib.speex_echo_ctl(self.echo, self._SET_SAMPLING_RATE, ctypes.byref(rate))
-        self.pre = None
-        if suppress:
-            self.pre = lib.speex_preprocess_state_init(BLOCK, RATE)
-            lib.speex_preprocess_ctl(self.pre, self._PRE_SET_ECHO_STATE, ctypes.c_void_p(self.echo))
-            for request, value in (
-                (self._PRE_SET_DENOISE, int(denoise)),
-                (self._PRE_SET_ECHO_SUPPRESS, suppress_db),
-                (self._PRE_SET_ECHO_SUPPRESS_ACTIVE, suppress_active_db),
-            ):
-                number = ctypes.c_int(value)
-                lib.speex_preprocess_ctl(self.pre, request, ctypes.byref(number))
+        self.pre = lib.speex_preprocess_state_init(BLOCK, RATE)
+        lib.speex_preprocess_ctl(self.pre, self._PRE_SET_ECHO_STATE, ctypes.c_void_p(self.echo))
+        for request, value in (
+            (self._PRE_SET_DENOISE, int(denoise)),
+            (self._PRE_SET_ECHO_SUPPRESS, suppress_db),
+            (self._PRE_SET_ECHO_SUPPRESS_ACTIVE, suppress_active_db),
+        ):
+            number = ctypes.c_int(value)
+            lib.speex_preprocess_ctl(self.pre, request, ctypes.byref(number))
 
     def reset(self):
         self.lib.speex_echo_state_reset(self.echo)
@@ -290,14 +278,12 @@ class SpeexBackend:
         mic = np.ascontiguousarray(mic, dtype=np.int16)
         out = np.empty(BLOCK, dtype=np.int16)
         self.lib.speex_echo_cancellation(self.echo, mic.ctypes.data, ref.ctypes.data, out.ctypes.data)
-        if self.pre is not None:
-            self.lib.speex_preprocess_run(self.pre, out.ctypes.data)
+        self.lib.speex_preprocess_run(self.pre, out.ctypes.data)
         return out
 
     def __del__(self):
         try:
-            if self.pre is not None:
-                self.lib.speex_preprocess_state_destroy(self.pre)
+            self.lib.speex_preprocess_state_destroy(self.pre)
             self.lib.speex_echo_state_destroy(self.echo)
         except Exception:
             pass
@@ -374,12 +360,6 @@ class EchoCanceller:
     - `filter_ms`: the echo tail the adaptive filter covers after the bulk delay (speex, nlms).
     - `margin_ms`: how far before the estimated delay the filter starts, for estimation error.
     - `settle_s`: how much reply the canceller must hear before `settled` is True.
-    - `speech`: a second, linear-only canceller whose output is for the recognisers and the
-      speaker model (`process_pair`). "auto" (default) adds one when the main backend is
-      WebRTC's: AEC3's suppressor holds the near end back while the reply plays, and in
-      simulated rooms the request's words came through clearly better from a linear filter
-      once the reply had stopped at the barge-in (WER 36 % with SpeexDSP's, the same as
-      with no echo at all, against 50 % from AEC3). None: no second canceller.
     """
 
     FIRST_WINDOW = RATE // 2  # the first delay check, 0.5 s into the first reply
@@ -397,17 +377,8 @@ class EchoCanceller:
         min_confidence=8.0,
         sure_confidence=16.0,
         settle_s=2.5,
-        speech="auto",
     ):
         self.backend = make_backend(backend, filter_ms=filter_ms)
-        self.speech = None
-        if speech == "auto" and self.backend.barge_in:
-            try:
-                self.speech = SpeexBackend(filter_ms=filter_ms, suppress=False)
-            except OSError:
-                self.speech = NlmsBackend(filter_ms=filter_ms, suppress=False)
-        elif speech not in {None, "auto"}:
-            self.speech = speech if not isinstance(speech, str) else make_backend(speech, filter_ms=filter_ms)
         self.estimate_delay = estimate
         self.max_delay = int(max_delay_ms * RATE / 1000)
         self.margin = int(margin_ms * RATE / 1000)
@@ -430,8 +401,7 @@ class EchoCanceller:
         self.next_estimate = None
         self.candidate = None
         self.estimates = []  # (position, lag, confidence) of every accepted check, for logs
-        self.bulk = self._bulk(self.backend)
-        self.speech_bulk = None if self.speech is None else self._bulk(self.speech)
+        self.bulk = self._bulk()
         self.settle = int(settle_s * RATE)
         self.learned = 0  # samples of reply heard with the delay known
 
@@ -444,14 +414,10 @@ class EchoCanceller:
         """The delay in use, in ms (None until known)."""
         return None if self.delay is None else self.delay * 1000 / RATE
 
-    @property
-    def speech_backend_name(self):
-        return None if self.speech is None else self.speech.name
-
-    def _bulk(self, backend):
+    def _bulk(self):
         """How far back the reference is read: the delay less the margin, less what the
         backend finds by itself (AEC3 searches its own delay up to about 500 ms)."""
-        return max(0, (self.delay or 0) - self.margin - backend.own_delay)
+        return max(0, (self.delay or 0) - self.margin - self.backend.own_delay)
 
     def reference(self, pcm, at_sample=None):
         """What was sent to the speaker. `at_sample`: the microphone position when it was sent
@@ -478,17 +444,10 @@ class EchoCanceller:
 
     def process(self, mic_pcm):
         """The microphone audio with the echo removed, as many samples as given (a multiple of 160)."""
-        return self.process_pair(mic_pcm)[0]
-
-    def process_pair(self, mic_pcm):
-        """(cleaned, speech): the main backend's output, for the VAD, barge-in and follow-up
-        decisions, and the speech canceller's, for the recognisers and the speaker model.
-        Without a speech canceller both are the same array."""
         mic = _as_int16(mic_pcm)
         if len(mic) % BLOCK:
             raise ValueError("process() takes multiples of 10 ms (160 samples)")
         out = np.empty(len(mic), dtype=np.int16)
-        speech = out if self.speech is None else np.empty(len(mic), dtype=np.int16)
         for offset in range(0, len(mic), BLOCK):
             block = mic[offset : offset + BLOCK]
             pos = self.position
@@ -498,14 +457,11 @@ class EchoCanceller:
             ref = self._read(self.ref, pos - self.bulk, BLOCK)
             cleaned = self.backend.process(ref, block)
             out[offset : offset + BLOCK] = np.clip(np.round(cleaned), -32768, 32767)
-            if self.speech is not None:
-                linear = self.speech.process(self._read(self.ref, pos - self.speech_bulk, BLOCK), block)
-                speech[offset : offset + BLOCK] = np.clip(np.round(linear), -32768, 32767)
             if self.delay is not None and np.mean(np.abs(ref.astype(np.int32))) > 64:
                 self.learned += BLOCK
             self.position = pos + BLOCK
             self._maybe_estimate()
-        return out, speech
+        return out
 
     def _maybe_estimate(self):
         if not self.estimate_delay or self.next_estimate is None or self.position < self.next_estimate:
@@ -542,12 +498,7 @@ class EchoCanceller:
 
     def _set_delay(self, lag):
         self.delay = int(lag)
-        if self.speech is not None:
-            bulk = self._bulk(self.speech)
-            if bulk != self.speech_bulk:
-                self.speech.shift(bulk - self.speech_bulk)
-                self.speech_bulk = bulk
-        bulk = self._bulk(self.backend)
+        bulk = self._bulk()
         if bulk != self.bulk:
             self.backend.shift(bulk - self.bulk)
             if abs(bulk - self.bulk) >= BLOCK and self.backend.own_delay == 0:
@@ -574,20 +525,4 @@ class EchoCanceller:
     def reset(self):
         """Forget the room (the device moved, the volume changed a lot): keeps the delay."""
         self.backend.reset()
-        if self.speech is not None:
-            self.speech.reset()
         self.learned = 0
-
-
-def calibration_chirp(seconds=0.4, level_dbfs=-20.0):
-    """A short logarithmic sweep (300 Hz to 6 kHz, faded in and out) a device may play once
-    at start, passing it to `reference()` like any reply, so the delay is known before the
-    first reply."""
-    n = int(seconds * RATE)
-    t = np.arange(n) / RATE
-    f0, f1 = 300.0, 6000.0
-    k = math.log(f1 / f0)
-    phase = 2 * math.pi * f0 * seconds / k * (np.exp(t / seconds * k) - 1)
-    fade = np.minimum(1.0, np.minimum(t, seconds - t) / 0.02)
-    amplitude = 32767 * 10 ** (level_dbfs / 20)
-    return np.round(amplitude * fade * np.sin(phase)).astype(np.int16)

@@ -205,15 +205,6 @@ class FrontEndTests(unittest.TestCase):
             self.assertFalse(session.echo_cancelled)
             session.close()
 
-    def test_only_the_canceller_that_is_heard_runs(self):
-        class Strong(echo_cancel.NlmsBackend):
-            name, barge_in = "webrtc", True
-
-        with mock.patch.dict(echo_cancel.BACKENDS, {"webrtc": Strong}):
-            canceller = make_canceller("webrtc", log=lambda line: None)
-        self.assertTrue(canceller.backend.barge_in)
-        self.assertIsNone(canceller.speech, "a second one for an output nobody reads")
-
     def test_the_echo_canceller_off_and_unknown(self):
         self.assertIsNone(make_canceller("off"))
         lines = []

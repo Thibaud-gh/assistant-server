@@ -141,7 +141,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(json.loads(backup.read_text())["data"]["best"], 9)
             store = SkillStore(folder)
             store.open_from_screen("Sum Drop")
-            self.assertEqual(store.hears(), ("numbers",))
+            self.assertIsNotNone(store.listener())
             self.assertTrue(store.conversing(), "an interactive skill keeps the long window")
             with self.assertRaises(ValueError):
                 installer.install(dict(GAME, hears=["letters"]), store_folder)
@@ -154,9 +154,9 @@ class InstallTests(unittest.TestCase):
                 {k: v for k, v in GAME.items() if k not in ("hears", "lines")}, Path(folder) / "default"
             )
             store = SkillStore(folder)
-            self.assertEqual(store.hears(), ())
+            self.assertIsNone(store.listener())
             store.open_from_screen("Sum Drop")
-            self.assertEqual(store.hears(), ())
+            self.assertIsNone(store.listener())
 
 
 class HeardSession:

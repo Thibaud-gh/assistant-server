@@ -157,27 +157,6 @@ class EchoCancellerTests(unittest.TestCase):
                 self.assertTrue(canceller.settled)
                 self.assertEqual(canceller.barge_in_ready, backend == "webrtc")
 
-    def test_the_speech_output(self):
-        """A linear canceller's output for the recognisers runs beside WebRTC's; with any
-        other main backend the speech output is the cleaned output itself."""
-        mic = to16(self.echo + self.noise)
-        for backend in ec.available_backends():
-            with self.subTest(backend=backend):
-                canceller = ec.EchoCanceller(backend)
-                cleaned, speech = canceller.process_pair(mic[:3200])
-                if backend == "webrtc":
-                    self.assertIn(canceller.speech_backend_name, {"speex", "nlms"})
-                    self.assertIsNot(cleaned, speech)
-                else:
-                    self.assertIsNone(canceller.speech_backend_name)
-                    self.assertIs(cleaned, speech)
-        canceller = ec.EchoCanceller("nlms", speech="nlms")
-        for i in range(0, len(mic) // 320 * 320, 320):
-            canceller.reference(self.ref[i : i + 320], at_sample=i)
-            cleaned, speech = canceller.process_pair(mic[i : i + 320])
-        self.assertEqual(len(speech), 320)
-        self.assertLessEqual(abs(canceller.delay_ms - 100), 1.0)
-
     def test_a_known_delay_is_used_without_estimating(self):
         canceller = ec.EchoCanceller("nlms", delay_ms=100, estimate=False)
         mic = to16(self.echo + self.noise)
@@ -219,20 +198,6 @@ class EchoCancellerTests(unittest.TestCase):
         self.assertEqual(len(canceller.process(np.zeros(960, dtype=np.int16))), 960)
         with self.assertRaises(ValueError):
             canceller.process(np.zeros(100, dtype=np.int16))
-
-    def test_the_calibration_chirp_gives_the_delay_before_the_first_reply(self):
-        chirp = ec.calibration_chirp()
-        self.assertEqual(len(chirp), int(0.4 * RATE))
-        self.assertLess(np.abs(chirp).max(), 32767 * 0.11)
-        ref = np.concatenate([chirp, np.zeros(RATE, dtype=np.int16)])
-        mic = to16(
-            np.convolve(ref.astype(np.float64), room(2400))[: len(ref)]
-            + 2 * np.random.default_rng(1).standard_normal(len(ref))
-        )
-        canceller = ec.EchoCanceller("nlms")
-        run(canceller, ref, mic)
-        self.assertIsNotNone(canceller.delay_ms)
-        self.assertLessEqual(abs(canceller.delay_ms - 150), 1.0)
 
     def test_backends(self):
         names = ec.available_backends()
