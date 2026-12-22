@@ -198,7 +198,7 @@ class SandboxTests(unittest.TestCase):
         )
 
 
-class SandboxTests(unittest.TestCase):
+class NoSandboxTests(unittest.TestCase):
     def test_a_sandbox_that_cannot_run_is_not_the_actions_fault(self):
         """An ActionFailed has the planner write its action again, for nothing."""
         refused = ["sh", "-c", "echo 'bwrap: No permissions to create new namespace' >&2; exit 1"]
