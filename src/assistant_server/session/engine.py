@@ -150,7 +150,8 @@ class TurnEngine:
         speaker (the barge-in pause, with echo cancellation). The tuned settings
         (`turn_models`, `resume_settings`, `voice_profile`, `voice_people`, `speech_levels`:
         objects with snapshot(); `resume_asr`: "buffered" or "continuous") default to the
-        package's own.
+        package's own; without `voice_people` nobody is named (DeviceSession gives those
+        enrolled in the assistant's data folder).
 
         The engine starts with the mechanics of a device that streams one capture across
         turns: interim speech (`progress_speech`), an early commit (`ready_response`), its

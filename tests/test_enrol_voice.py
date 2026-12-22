@@ -14,7 +14,9 @@ from unittest import mock
 
 import numpy as np
 
-from assistant_server import config, enrol, voice_profile
+from assistant_server import Assistant, config, enrol, voice_profile
+from assistant_server.session import DeviceSession
+from assistant_server.testing import Endpoint, Recogniser, Rules
 
 RATE = 16000
 MODELS = config.current().turn_models
@@ -99,6 +101,27 @@ class EnrolTests(unittest.TestCase):
         people = voice_profile.load_people(config.current().people)
         self.assertEqual([p["name"] for p in people], ["Sam Smith"])
         self.assertAlmostEqual(float(np.linalg.norm(people[0]["vector"])), 1.0, places=5)
+
+    def test_a_session_knows_who_is_enrolled_from_the_next_request_on(self):
+        given = []
+
+        class Detector(Endpoint):
+            def __init__(self, *args, people=None, **options):
+                given.append([person["name"] for person in people or []])
+                super().__init__(*args, **options)
+
+        assistant = Assistant(planner=False, tts=False, memory=False)
+        session = DeviceSession(
+            assistant, play=lambda pcm: None, asr=Recogniser([]), endpoint=(Detector, Rules)
+        )
+        self.addCleanup(session.close)
+        session.start_turn()
+        session.idle()
+        enrol.enrol("Sam", [self.clip() for _ in range(3)], speaker=fake_speaker)
+        session.start_turn()
+        session.idle()
+        self.assertEqual(given, [[], ["Sam"]])
+        self.assertEqual(session.engine.people(), [{"id": "sam", "name": "Sam"}])
 
     def test_enrolling_again_replaces_the_profile_and_short_clips_do_not_count(self):
         enrol.enrol("Sam", [self.clip() for _ in range(3)], speaker=fake_speaker)

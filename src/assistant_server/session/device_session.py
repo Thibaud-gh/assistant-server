@@ -187,6 +187,12 @@ class DeviceSession:
         if int(output_rate) <= 0:
             raise ValueError("output_rate must be a positive sample rate")
         tuning = dict(tuning or {})
+        config = getattr(assistant, "config", None)
+        if config is not None and "voice_people" not in tuning:
+            # Who may be speaking: the people enrolled in the assistant's data folder.
+            from ..voice_profile import People
+
+            tuning["voice_people"] = People(config.people, log or (lambda *a, **kw: None))
         if endpoint is None and models is None:
             models = _shared_models(tuning.get("data"))
 
