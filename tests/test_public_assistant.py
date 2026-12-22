@@ -12,7 +12,7 @@ on a capture the device opens for it.
 from pathlib import Path
 import tempfile
 import unittest
-
+import uuid
 
 from assistant_server import Assistant, DeviceSession
 from assistant_server.config import Config
@@ -31,6 +31,7 @@ from assistant_server.testing import (
     speech,
     wait,
 )
+from assistant_server.turn import AssistantTurn
 
 
 class PublicAssistantTests(unittest.TestCase):
@@ -89,6 +90,15 @@ class PublicAssistantTests(unittest.TestCase):
     def test_the_stand_ins_are_what_the_assistant_needs(self):
         self.assertIsInstance(self.voice, TTS)
         self.assertEqual(self.assistant.rule_route("What time is it?", {}), "clock")
+
+    def test_a_committed_request_that_takes_long_is_acknowledged_in_the_assistant_s_voice(self):
+        engine, spoken = self.session.engine, []
+        engine.stream_speech = lambda chunks, *args, **options: spoken.extend(chunks)
+        turn = AssistantTurn(self.assistant, engine, str(uuid.uuid4()))
+        turn.progress_voice.submit("Let me check.")
+        turn.progress_voice.thread.join(5)
+        self.assertEqual(self.voice.said, ["Let me check."])
+        self.assertTrue(spoken)
 
     def test_a_rule_answer_then_a_question_for_the_planner_and_its_follow_up(self):
         self.session.start_turn("button")

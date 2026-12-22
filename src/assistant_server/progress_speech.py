@@ -37,11 +37,12 @@ class ProgressSpeech:
             if self.cancelled.is_set() or t.cancelled.is_set() or self.final_ready.is_set():
                 return
             t.signal("ack", "Preparing acknowledgement", state="active")
-            options = {"owner": t.owner} if getattr(t.assistant.speech, "needs_owner", False) else {}
+            voice = t.assistant.tts
+            options = {"owner": t.owner} if getattr(voice, "needs_owner", False) else {}
 
             def chunks():
                 first = True
-                for pcm in t.assistant.speech.chunks(text, self.cancelled, **options):
+                for pcm in voice.chunks(text, self.cancelled, **options):
                     if first:
                         first = False
                         t.metrics["ack_spoken"] = True
