@@ -203,6 +203,28 @@ class SimpleCaseTests(SessionTest):
         self.assertTrue(all(turn.cancelled for turn in self.asr.turns.values()))
         self.assertTrue(all(endpoint.closed for endpoint in Endpoint.made))
 
+    def test_a_replay_is_a_turn_like_any_other(self):
+        self.make()
+        self.session.start_turn("replay")
+        self.say(30)
+        self.say(12, QUIET)
+        self.assertTrue(wait(lambda: self.assistant.turns and self.assistant.turns[0].finished.is_set()))
+        self.assertEqual(self.assistant.sources, ["replay"])
+        self.session.close()
+
+    def test_a_turn_given_to_another_assistant_uses_its_stores(self):
+        self.make()
+        self.assistant.custom_skills = "live"
+        other = ScriptedAssistant()
+        other.custom_skills = "apart"
+        self.assertEqual(self.engine.custom_skill_store(), "live")
+        self.assistant.begin = other.begin
+        self.session.start_turn("replay")
+        self.session.idle()
+        self.assertEqual(self.engine.custom_skill_store(), "apart")
+        self.assertIsNone(self.engine.interaction_store())
+        other.custom_skills = None  # a stand-in store: nothing to ask at the end
+
     def test_what_is_needed_is_said(self):
         assistant = ScriptedAssistant()
         with self.assertRaisesRegex(ValueError, "asr="):

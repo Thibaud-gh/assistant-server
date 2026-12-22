@@ -151,9 +151,10 @@ class TurnEngine:
         engine decides alone); `can_pause_playback`: the device pauses and resumes its
         speaker (the barge-in pause, with echo cancellation). The tuned settings
         (`turn_models`, `resume_settings`, `voice_profile`, `voice_people`, `speech_levels`:
-        objects with snapshot()) default to the package's own; without `voice_people` nobody is named (DeviceSession gives those
-        enrolled in the assistant's data folder). `resume_asr` is accepted and ignored: the
-        recognisers always go on hearing after an end-of-speech proposal.
+        objects with snapshot()) default to the package's own; without `voice_people` nobody
+        is named (DeviceSession gives the people enrolled in the assistant's data folder).
+        `resume_asr` is accepted and ignored: the recognisers always go on hearing after an
+        end-of-speech proposal.
 
         The engine starts with the mechanics of a device that streams one capture across
         turns: interim speech (`progress_speech`), an early commit (`ready_response`), its
@@ -416,16 +417,15 @@ class TurnEngine:
         return target
 
     def interaction_store(self):
-        assistant = self.assistant
-        if assistant and self.capture_source == "replay":
-            assistant = assistant.qa
-        return getattr(assistant, "interactions", None)
+        return getattr(self.turn_assistant(), "interactions", None)
 
     def custom_skill_store(self):
-        assistant = self.assistant
-        if assistant and self.capture_source == "replay":
-            assistant = assistant.qa
-        return getattr(assistant, "custom_skills", None)
+        return getattr(self.turn_assistant(), "custom_skills", None)
+
+    def turn_assistant(self):
+        """The assistant whose stores the latest turn uses: its own, when `assistant.begin` gave
+        the turn to another one (a replay kept apart from what was saved)."""
+        return getattr(getattr(self, "brain_turn", None), "assistant", None) or self.assistant
 
     def speaker(self):
         """Who the current request's voice was recognised as ({"id", "name"}), or None."""
