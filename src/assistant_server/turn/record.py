@@ -118,7 +118,7 @@ class TurnRecord:
             if on and (turn.cancelled.is_set() or root.turn.cancelled.is_set()):
                 return  # an attempt dropped a moment ago must not put it up after the turn ended
             root.sign_shown = False
-            if turn.assistant.screen_covered():
+            if any(feature.covers_screen for feature in turn.assistant.features):
                 # Another screen covers it (or has just taken its place): sending the draft
                 # again would put it back over that screen.
                 return

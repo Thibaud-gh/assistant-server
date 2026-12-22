@@ -84,7 +84,7 @@ class AssistantTurn:
         self.planned_speech = ""
         self.action_records = []
         self.skill_actions = 0
-        # What an integration keeps for this turn (Assistant hooks: planner_data, perform).
+        # What the features keep for this turn (Feature.finish, for check and perform).
         self.extras = {}
         self.memory_changes = []
         # Latest text from the second (streaming) ASR, and for a speculative
@@ -104,7 +104,7 @@ class AssistantTurn:
 
     def signal(self, stage, label, state="complete", duration_ms=None, **extra):
         """A progress line for the device and the log (TurnRecord.signal): how the session,
-        the integration's hooks and the progress voice report through the turn."""
+        the features and the progress voice report through the turn."""
         return self.record.signal(stage, label, state=state, duration_ms=duration_ms, **extra)
 
     def mark(self, event, observed=None, name=None, **values):
@@ -210,9 +210,10 @@ class AssistantTurn:
             "turn_id": self.owner,
         }
         started = time.perf_counter()
-        result = self.assistant.perform(self, action, value, identity)
+        feature = self.assistant.feature_of(action)
+        result = feature.perform(self, action, value["arguments"], identity) if feature else None
         if result is None and custom_action(action):
-            # A skill's or a picture's screen replaces the integration's screens.
+            # A skill's or a picture's screen replaces the features' screens.
             self.assistant.close_screens()
             store = self.assistant.custom_skills
             arguments = dict(value["arguments"])
@@ -288,7 +289,8 @@ class AssistantTurn:
             state = read.get("state", {})
         else:
             self.metrics["context_prefetched"] = True
-        self.assistant.observe_state(self, state)
+        for feature in self.assistant.features:
+            feature.observe(self, state)
         from ..rules.clock import read_clock
 
         state["clock"] = read_clock()
@@ -308,7 +310,6 @@ class AssistantTurn:
             if self.assistant.memory
             else {"profile": "default", "preferences": {}}
         )
-        self.assistant.memory_context(self, state)
         if not self.assistant.claims_request(self, state):
             # Saved skills: the builder, an open skill, or a request that names a saved
             # one goes to the planner with its lane.
@@ -330,7 +331,8 @@ class AssistantTurn:
                     # Not certain enough for the lane: the planner decides from context
                     # whether to open or change a saved skill, or bring back an unsaved draft.
                     state["_custom_skills_available"] = True
-                self.assistant.add_context(self, state)
+                for feature in self.assistant.features:
+                    feature.context(self, state)
         with self.assistant.history_lock:
             state["recent_interactions"] = list(self.assistant.history)
             # The last reply in full, for "say that again" (history keeps 400 characters).

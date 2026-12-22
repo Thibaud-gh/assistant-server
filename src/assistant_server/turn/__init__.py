@@ -4,8 +4,8 @@
 session that decides end of speech itself: a plan starts at each end-of-speech
 proposal, read-only, behind a closed gate, and is replaced while the speaker goes on;
 a rule's answer is spoken at once and the request may still continue (settle, carry);
-a ready plan is committed when the recogniser confirms its words. Integration
-features plug in through the Assistant's hooks (assistant_server.assistant).
+a ready plan is committed when the recogniser confirms its words. What the assistant can
+do beyond talking is its features (assistant_server.features), asked at each step.
 
 The modules:
     assistant_turn  AssistantTurn: one transcript planned and answered

@@ -21,7 +21,7 @@ class Assistant:
     planner = SimpleNamespace()
 
     def __init__(self, tool=None, voice=None):
-        self.tool, self.voice = tool, voice
+        self.tool, self.voice, self.features = tool, voice, []
         self.asked, self.said, self.history_lock = [], [], threading.Lock()
 
     def rule_reply(self, actions, state, text):
@@ -34,19 +34,11 @@ class Assistant:
     def ask(self, text, state, cancel, progress=None, **kw):
         self.asked.append((text, dict(state), kw))
         progress("planner.tool", tool_name="Search", state="done")
-        return {"speech": "Blue light scatters.", "actions": []}, {"planner_total_ms": 5, "planner": "cloud"}
-
-    def planner_data(self, turn, timing):
-        return {"planner": timing["planner"]}
+        timing = {"planner_total_ms": 5, "planner": "cloud", "extras": {"seen": 3}}
+        return {"speech": "Blue light scatters.", "actions": []}, timing
 
     def planner_label(self, planner, summary=False):
         return None
-
-    def validate_plan(self, plan):
-        return {**plan, "validated": True}
-
-    def check_plan(self, turn, plan, text, state):
-        return plan
 
     def rule_voice(self, state):
         return self.voice
@@ -56,6 +48,7 @@ class Turn:
     def __init__(self, assistant=None, carry=None, alternatives=()):
         self.assistant = assistant or Assistant()
         self.metrics, self.signals, self.marks, self.signs = {}, [], [], []
+        self.extras = {}
         self.cancelled, self.lock = threading.Event(), threading.RLock()
         self.carry, self.asr_alternatives = carry, list(alternatives)
         self.root, self.second_source, self.second_text = None, None, ""
@@ -119,7 +112,10 @@ class PlanTests(unittest.TestCase):
         plan = Planning(turn).plan("Why is the sky blue?", {}, routed())
         ((text, state, kw),) = turn.assistant.asked
         self.assertEqual((text, kw), ("Why is the sky blue?", {}))
-        self.assertTrue(plan["validated"])
+        self.assertEqual(plan["memory_updates"], [], "validated")
+        # What a feature read for its action is kept for the turn, out of the metrics.
+        self.assertEqual((turn.extras, turn.metrics["planner"]), ({"seen": 3}, "cloud"))
+        self.assertNotIn("extras", turn.metrics)
         self.assertEqual(turn.signs, [True], "the working sign goes up")
         self.assertEqual(turn.marks, ["planner.start", "planner.ready"])
         self.assertEqual(turn.tool_uses, [{"tool_name": "Search", "state": "done"}])

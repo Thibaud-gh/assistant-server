@@ -26,7 +26,7 @@ class Assistant:
     def __init__(self):
         self.logged, self.emitted, self.hooks = [], [], []
         self.history, self.history_lock, self.memory = [], threading.Lock(), None
-        self.covered = False
+        self.features = []
         self.custom_skills = SimpleNamespace(working_screen=lambda on: {"working": on})
 
     def log(self, name, **fields):
@@ -37,9 +37,6 @@ class Assistant:
 
     def planner_hook(self, name, **fields):
         self.hooks.append(name)
-
-    def screen_covered(self):
-        return self.covered
 
     def history_actions(self, actions):
         return [a["action"] for a in actions]
@@ -145,7 +142,7 @@ class SignTests(unittest.TestCase):
 
     def test_not_sent_over_another_screen(self):
         t = turn()
-        t.assistant.covered = True
+        t.assistant.features = [SimpleNamespace(covers_screen=True)]
         t.record.working_sign(True)
         self.assertEqual((t.session.screens, t.record.sign_shown), ([], False))
 

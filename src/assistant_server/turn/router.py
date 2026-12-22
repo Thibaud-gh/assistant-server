@@ -1,6 +1,6 @@
 """`Router`: where a request goes, before anything is planned.
 
-Given the words, the device's state and what the integration claimed (`Lane`), the router
+Given the words, the device's state and what the features claimed (`Lane`), the router
 says whether a rule answers (its decision's actions) or the planner does (its decision's
 reason), and what a lone "stop" does. It reads only the assistant's rules and its
 settings (`lone_stop_actions`, `classify`, `commands_beside_skills`, `immediate_actions`):
@@ -8,8 +8,8 @@ nothing is sent, said or recorded, so the same request in the same state always 
 the same way.
 
 In order: a lone "no" that took back the request it continued ends the turn in silence; a
-lone "stop" is a rule everywhere; a request for a saved skill, or one an
-integration claims, goes to the planner, except a device command said in full beside an
+lone "stop" is a rule everywhere; a request for a saved skill, or one a
+feature claims, goes to the planner, except a device command said in full beside an
 open skill; an unsure hearing keeps a rule only when every other hearing leads to the
 same command; and the second part of a sentence whose first part already created
 something goes to the planner, which is told what was done.
@@ -64,7 +64,7 @@ class Route:
     """Where a request goes. decision: the rules' (actions: a rule answers; reason: the
     planner does). stop: what a lone "stop" does (a list of actions, empty while a skill
     is built), or None when the request is not one. lane and custom: what it was routed
-    with (the integration's claim; whether it is a request for a saved skill)."""
+    with (the features' claim; whether it is a request for a saved skill)."""
 
     decision: Decision
     stop: list | None

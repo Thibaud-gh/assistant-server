@@ -8,9 +8,9 @@ import threading
 import time
 import unittest
 
-from assistant_server import Assistant, DeviceSession
+from assistant_server import Assistant, DeviceSession, Feature
 from assistant_server.config import Config
-from assistant_server.planner.actions import CATALOG, ActionSet
+from assistant_server.planner.actions import CATALOG
 from assistant_server.rules import Decision
 from assistant_server.services.music import ACTIONS
 from assistant_server.testing import QUIET, Endpoint, Judge, Planner, Recogniser, Rules, speech, wait
@@ -72,19 +72,25 @@ class Commands:
         return Decision([VOLUME] if text == "Volume five." else [], "rule")
 
 
-class Device(Assistant):
-    """An assistant whose device takes DEVICE_S to confirm each action."""
+class Player(Feature):
+    """A player that takes DEVICE_S to confirm each action."""
 
-    immediate_actions = frozenset({"music.volume", "music.pause"})
+    name = "player"
+    actions = {action["name"]: action for action in ACTIONS}
     status = "completed"
 
-    def perform(self, turn, action, value, identity):
-        if action == "skills.state":
-            return None
+    def __init__(self, clock):
+        self.clock = clock
+
+    def perform(self, turn, action, arguments, identity):
         self.clock.note("action.start")
         time.sleep(DEVICE_S)
         self.clock.note("action.done")
         return {"status": self.status}
+
+
+class Device(Assistant):
+    immediate_actions = frozenset({"music.volume", "music.pause"})
 
     def rule_reply(self, actions, state, text):
         return text
@@ -108,8 +114,6 @@ class RuleLineAheadTests(unittest.TestCase):
     def setUp(self):
         before = list(CATALOG.sets)
         self.addCleanup(setattr, CATALOG, "sets", before)
-        CATALOG.sets = [s for s in CATALOG.sets if s.name != "device"]
-        CATALOG.register(ActionSet("device", {a["name"]: a for a in ACTIONS}))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
@@ -130,8 +134,8 @@ class RuleLineAheadTests(unittest.TestCase):
             tts=self.voice,
             config=Config(self.folder),
             log=log,
+            features=[Player(self.clock)],
         )
-        self.assistant.clock = self.clock
         self.assistant.judge_factory = self.assistant.barge_judge_factory = lambda: Judge("continue")
         self.addCleanup(self.assistant.close)
         self.session = DeviceSession(
@@ -165,8 +169,8 @@ class RuleLineAheadTests(unittest.TestCase):
         self.assertLessEqual(timeline["action.done"], timeline["tts.first_audio"])
 
     def test_a_failed_action_is_not_claimed(self):
-        Device.status = "error"
-        self.addCleanup(setattr, Device, "status", "completed")
+        Player.status = "error"
+        self.addCleanup(setattr, Player, "status", "completed")
         self.start("Volume five.")
         self.assertTrue(wait(lambda: self.voice.said[-1:] == [ACTION_FAILED], 2), self.voice.said)
         # The line was being made, then dropped: only the failure was heard.

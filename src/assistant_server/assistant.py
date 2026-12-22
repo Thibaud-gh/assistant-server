@@ -28,9 +28,10 @@ from .config import current
 from .features import register
 from .judges import resume as resume_rules
 from .memory.lists import RECENT_INTERACTION_LIMIT
+from .planner.actions import CATALOG
 from .planner.contract import Cancelled, CloudUnavailable
 from .rules import Decision, default_rules, first_answer_rule, unavailable_reply
-from .turn import AssistantTurn, Lane, SpeculativeTurn, limits as turn_limits
+from .turn import AssistantTurn, SpeculativeTurn, limits as turn_limits
 
 # A name said or answered this recently is in use: the recogniser favours it more.
 RECENT_NAME_S = 300
@@ -201,7 +202,6 @@ class Assistant:
         one per reply, from tts.styles.VOICES (plan["voice"], planner.actions.CATALOG.voices),
         and the planner is told how. An integration that set its own choices keeps them."""
         if voice and getattr(voice, "styles", False) is True:
-            from .planner.actions import CATALOG
             from .tts.styles import VOICES
 
             if CATALOG.voices == ("normal",):
@@ -377,7 +377,7 @@ class Assistant:
             reason=getattr(error, "reason", None),
             retry_at=getattr(error, "retry_at", None),
         )
-        return unavailable_reply(error, self.validate_plan), {
+        return unavailable_reply(error, CATALOG.validate_plan), {
             "planner": self.rules_name + ".cloud_unavailable",
             "cloud_retry_at": getattr(error, "retry_at", None),
             "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
@@ -562,6 +562,18 @@ class Assistant:
             if callable(getattr(part, "close", None)):
                 part.close()
 
+    # The features (assistant_server.features) the turn asks.
+
+    def feature_of(self, action):
+        """The feature whose action it is, or None (a saved skill's, or the device's)."""
+        return next((feature for feature in self.features if action in feature.actions), None)
+
+    def close_screens(self, keep=None):
+        """Another screen is about to be shown: the features' screens close (but `keep`'s)."""
+        for feature in self.features:
+            if feature is not keep:
+                feature.close_screen()
+
     # Hooks: who is speaking.
 
     def people_source(self, session):
@@ -574,37 +586,16 @@ class Assistant:
 
     # Hooks: what the planner is given (AssistantTurn.read_context, in this order).
 
-    def observe_state(self, turn, state):
-        """The device's state as read, before the clock is added: change it in place."""
-        for feature in self.features:
-            feature.observe(turn, state)
-
-    def memory_context(self, turn, state):
-        """After the user's profile: more of what is remembered."""
-
     def claims_request(self, turn, state):
         """True when an integration's own mode holds this request: the saved skills are not
-        offered and add_context is not called."""
+        offered and the features put in no context."""
         return False
-
-    def add_context(self, turn, state):
-        """Beside the saved skills: what else is on the device (a screen) and request flags."""
-        for feature in self.features:
-            feature.context(turn, state)
 
     def finish_context(self, turn, state):
         """The last word on the state (a location, say): returns the state to use."""
         return state
 
     # Hooks: where a request goes.
-
-    def lane(self, turn, text, state, custom):
-        """The features' claims on the request before the rules, as one (`Lane.join`). `custom`:
-        the request belongs to the saved skills (they claim it themselves)."""
-        lane = Lane()
-        for feature in self.features:
-            lane = lane.join(feature.lane(turn, text, state, custom))
-        return lane
 
     def classify(self, text, state):
         """The command rules' decision on a request (a device command said in full): the
@@ -648,64 +639,15 @@ class Assistant:
 
     # Hooks: the plan.
 
-    def planner_data(self, turn, timing):
-        """The planner's metrics for this turn: an integration takes its own data out of
-        them (screens to draw) and keeps it in turn.extras."""
-        turn.extras.update(timing.get("extras") or {})
-        return {k: v for k, v in timing.items() if k != "extras"}
-
-    def validate_plan(self, plan):
-        from .planner.actions import CATALOG
-
-        return CATALOG.validate_plan(plan)
-
-    def check_plan(self, turn, plan, text, state):
-        """The features' checks of a validated plan: returns the plan to carry out
-        (raise ValueError to refuse it)."""
-        for feature in self.features:
-            plan = feature.check(turn, plan, text, state)
-        return plan
-
     def redo_after_echo(self, action):
         """Whether an action of a reply cut short by its own echo is carried out again."""
         return False
 
-    def on_commit(self, turn, plan):
-        """The plan is committed and about to be carried out and spoken."""
-        for feature in self.features:
-            feature.committed(turn, plan)
-
     # Hooks: actions.
-
-    def feature_of(self, action):
-        """The feature whose action it is, or None (a saved skill's, or the device's)."""
-        return next((feature for feature in self.features if action in feature.actions), None)
-
-    def perform(self, turn, action, value, identity):
-        """Carry out a feature's action ({"status", "state"}), or None to leave it to the
-        saved skills or the device."""
-        feature = self.feature_of(action)
-        return feature.perform(turn, action, value["arguments"], identity) if feature else None
-
-    def screen_covered(self):
-        """True when a feature's screen covers the saved skill's (no "working" sign)."""
-        return any(feature.covers_screen for feature in self.features)
-
-    def close_screens(self, keep=None):
-        """Another screen is about to be shown: the features' screens close (but `keep`'s)."""
-        for feature in self.features:
-            if feature is not keep:
-                feature.close_screen()
 
     def retry_action(self, turn, action, index, result):
         """A device result: an integration may try again (returns the result to use)."""
         return result
-
-    def action_applied(self, turn, action, result):
-        """An action was accepted."""
-        feature = self.feature_of(action["action"])
-        if feature:
-            feature.applied(turn, action["action"], action["arguments"], result)
 
     def history_actions(self, actions):
         """The actions as the history keeps them (a skill's screen is not repeated)."""
