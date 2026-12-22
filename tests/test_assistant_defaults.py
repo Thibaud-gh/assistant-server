@@ -126,7 +126,9 @@ class SetupErrorTests(unittest.TestCase):
     def test_claude_signed_out(self):
         done = mock.Mock(stdout='{"loggedIn": false}')
         with (
-            mock.patch("assistant_server.planner.claude_process.claude_executable", return_value="/bin/claude"),
+            mock.patch(
+                "assistant_server.planner.claude_process.claude_executable", return_value="/bin/claude"
+            ),
             mock.patch("subprocess.run", return_value=done),
         ):
             with self.assertRaises(defaults.SetupError) as raised:
