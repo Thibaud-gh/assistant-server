@@ -297,10 +297,9 @@ class OwnListenerTests(unittest.TestCase):
             self.assertFalse((profile / "skills" / "third.json").exists())
 
     def test_the_store_never_writes_a_listener(self):
-        source = (Path(installer.__file__).with_name("store.py")).read_text()
-        self.assertNotIn(
-            "write_text", source[source.index("    def listener(self):") :].split("\n    def ")[0]
-        )
+        source = (Path(installer.__file__).with_name("view.py")).read_text()
+        self.assertIn("    def listener(self):", source)
+        self.assertNotIn("write", source)
 
 
 def _write(folder, skill):

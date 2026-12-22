@@ -18,6 +18,7 @@ import time
 
 from .. import wording
 from ..memory.lists import LIMIT as MEMORY_LIMIT
+from ..skills.pages import LIBRARIES
 
 INSTRUCTIONS_FILE = Path(__file__).with_name("instructions.md")
 
@@ -233,8 +234,6 @@ def turn_notes(state):
         notes.append(PICTURE_NOTE if (custom.get("draft") or {}).get("kind") == "picture" else BUILDING_NOTE)
     if state.get("_page_libraries"):
         # A skill turn on a device that serves page libraries: what each one offers.
-        from ..skills.pages import LIBRARIES
-
         notes.extend(library.note for library in LIBRARIES.values())
     for name in (state.get("user_profile") or {}).get("full") or ():
         notes.append(FULL_NOTE % (name, MEMORY_LIMIT))

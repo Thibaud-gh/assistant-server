@@ -22,9 +22,6 @@ from pathlib import Path
 from typing import Callable
 
 
-SKILL_ACTIONS_FILE = Path(__file__).resolve().parents[1] / "skills/actions.json"
-
-
 def load_actions(path):
     """{name: action} from a JSON action file: {"version", "name", "actions": [{"name",
     "description", "arguments_schema"}]}."""
@@ -369,32 +366,6 @@ def memory_schema(catalog=None):
     }
 
 
-def _custom_check(action, arguments):
-    from ..skills.store import validate_payload
-
-    validate_payload(action, arguments)
-
-
-def _custom_instructions():
-    from ..skills.store import instructions
-
-    return instructions()
-
-
-# The process's catalog. Custom skills (assistant_server.skills) are part of the package;
-# an integration registers its devices' actions, its own tools and its screens.
+# The process's catalog. The features' actions (features.register) and the saved skills'
+# (assistant_server.skills.actions) are put in it, and those of the devices' sessions.
 CATALOG = Catalog()
-CATALOG.register(
-    ActionSet(
-        "custom",
-        load_actions(SKILL_ACTIONS_FILE),
-        order=50,
-        optional=True,
-        typed=True,
-        check=_custom_check,
-        refusal="Custom skill action without any custom skill",
-    )
-)
-CATALOG.register_section(
-    Section("Custom skills skill", _custom_instructions, order=50, name="custom", optional=True)
-)
