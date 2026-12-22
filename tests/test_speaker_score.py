@@ -144,9 +144,9 @@ class FirstSecondsTests(unittest.TestCase):
 
     def speak(self, endpoint, pieces):
         placed = place(endpoint, pieces)
-        endpoint.request_voice += placed
-        endpoint.own_voice += placed
-        endpoint._name_speaker()
+        endpoint.naming.request_voice += placed
+        endpoint.naming.own_voice += placed
+        endpoint.naming.name()
 
     def test_a_request_is_named_from_its_first_seconds_of_speech(self):
         endpoint, models = self.endpoint()
@@ -168,12 +168,12 @@ class FirstSecondsTests(unittest.TestCase):
         self.speak(endpoint, voice(BEA, 0.6))
         self.assertEqual(endpoint.speaker()["id"], "b")
         endpoint, models = self.endpoint()
-        endpoint.recent = ANN
+        endpoint.naming.recent = ANN
         self.speak(endpoint, voice(BEA, 0.6))
         self.assertEqual(endpoint.speaker()["id"], "b")
         # Under half a second only carry can name it.
         endpoint, models = self.endpoint()
-        endpoint.recent = ANN
+        endpoint.naming.recent = ANN
         self.speak(endpoint, voice(ANN, 0.45))
         self.assertEqual(endpoint.speaker()["id"], "a")
         endpoint, models = self.endpoint()
@@ -184,7 +184,7 @@ class FirstSecondsTests(unittest.TestCase):
     def test_the_same_speech_is_not_embedded_twice(self):
         endpoint, models = self.endpoint()
         self.speak(endpoint, voice(ANN, 1.0))
-        endpoint._name_speaker()
+        endpoint.naming.name()
         self.assertEqual(len(models.embedded), 1)
 
 
@@ -203,14 +203,14 @@ class ResumeVoiceCheckTests(unittest.TestCase):
         )
         self.addCleanup(endpoint.close)
         candidate = vp.Speech.whole(np.concatenate(voice(ANN, 0.5)))
-        best, in_turn, profile, _ = endpoint._similarity(candidate)
+        match = endpoint.naming.compare(candidate)
         # The candidate is Ann's voice: raw 0 against the reference, 1 against Ann.
-        self.assertAlmostEqual(in_turn, vp.adjusted_pair(0.0, samples, len(candidate)), places=5)
-        self.assertAlmostEqual(profile, vp.adjusted(1.0, len(candidate)), places=5)
-        self.assertAlmostEqual(best, profile)
-        self.assertAlmostEqual(endpoint.voice_raw[0], 1.0, places=5)
-        self.assertEqual(endpoint.people_scores["a"], 1.0)
-        self.assertAlmostEqual(endpoint.people_adjusted["a"], vp.adjusted(1.0, len(candidate)), places=4)
+        self.assertAlmostEqual(match.in_turn, vp.adjusted_pair(0.0, samples, len(candidate)), places=5)
+        self.assertAlmostEqual(match.profile, vp.adjusted(1.0, len(candidate)), places=5)
+        self.assertAlmostEqual(match.similarity, match.profile)
+        self.assertAlmostEqual(match.raw_similarity, 1.0, places=5)
+        self.assertEqual(match.raw_people["a"], 1.0)
+        self.assertAlmostEqual(match.people["a"], vp.adjusted(1.0, len(candidate)), places=4)
 
 
 if __name__ == "__main__":

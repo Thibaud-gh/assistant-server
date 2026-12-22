@@ -63,7 +63,11 @@ said over the reply.
 ### Where it lives in the code
 
 - [`endpoint/speech.py`](../src/assistant_server/endpoint/speech.py): one capture's end
-  proposals, resume and voice checks.
+  proposals and resume, on its own thread.
+- [`endpoint/ends.py`](../src/assistant_server/endpoint/ends.py): what a decider of the end
+  of speech does, and the one for a device's score.
+- [`endpoint/naming.py`](../src/assistant_server/endpoint/naming.py): whose voice it is, and
+  whether new speech is the same person's.
 - [`endpoint/rules.py`](../src/assistant_server/endpoint/rules.py): the end rule with a
   device score, and the resume rule.
 - [`endpoint/free.py`](../src/assistant_server/endpoint/free.py): the learned end and the

@@ -5,14 +5,15 @@ alone decides when the request is done and whether the person went on after a pa
 It decides from the audio and its own CPU models, plus, when the device has one, the
 device's own detector read as one score with one weight per device.
 
-- `SpeechEndpoint` (speech.py): one capture's end-of-speech proposals, resume and
-  voice checks, on its own thread.
+- `SpeechEndpoint` (speech.py): one capture's end-of-speech proposals and resume, on its own
+  thread.
+- ends.py: what a decider of the end of speech does, and `DeviceEnd`, the one for a device score.
+- naming.py: `Naming`, whose voice it is and whether new speech is the same person's.
 - `EndRules`, `ResumeRules` (rules.py): the evidence arithmetic both use, shared with
   the benchmarks. `ResumeSettings`: a per-install voice floor read from a file.
 - `DeviceScore`, `ScoreStream`, `Continuation` (device.py): the device score.
 - free.py: `SpeechEnd`, `ResumeEvidence` and `OnsetTracker`, what decides without a device
   score (a learned end of speech; acoustic onset and loudness for resume).
-
 """
 
 from .speech import ASSISTANT_HEARD, ASSISTANT_VOICE, PLAYBACK_TAIL, RATE, SpeechEndpoint
