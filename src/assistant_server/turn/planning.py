@@ -26,7 +26,7 @@ import time
 
 from ..planner.contract import Cancelled, capture_state
 from ..skills.routing import close_request, is_action as custom_action
-from .commit import Commit
+from .commit import DONE, Commit
 from .listening import SkillListening
 from .router import Router
 from .text import second_view
@@ -88,6 +88,12 @@ class Planning:
                 ),
                 **({"already_done": turn.carry["done"]} if turn.carry.get("done") else {}),
             }
+        done = self.done_for_mishearing()
+        if done:
+            state["request_corrected"] = {
+                "first_heard": turn.corrects.request_text[:600],
+                "already_done": done,
+            }
         # How the capture began and whether the device's capture limit ended it.
         whole = turn.root or turn
         state["capture"] = capture_state(
@@ -95,6 +101,16 @@ class Planning:
             whole.audio_end - whole.started if whole.audio_end else None,
             turn.assistant.capture_limit_s,
         )
+
+    def done_for_mishearing(self):
+        """What the device did for the early answer this attempt corrects (AssistantTurn.corrects):
+        that attempt has ended when this one plans, so its results are known."""
+        corrects = getattr(self.turn, "corrects", None)
+        return [
+            {"action": a["action"], "arguments": a["arguments"]}
+            for a in (corrects.action_records if corrects is not None else [])
+            if a["status"] in DONE
+        ]
 
     def route(self, text, state):
         """Where the request goes (Router), with the integration's claim on it, reported."""
@@ -224,10 +240,11 @@ class Planning:
             {"action": a["action"], "arguments": a.get("arguments", {})}
             for a in (turn.carry or {}).get("done", [])
         ]
-        repeated = bool(done) and done == [
-            {"action": a["action"], "arguments": a.get("arguments", {})} for a in actions
+        repeated = [{"action": a["action"], "arguments": a.get("arguments", {})} for a in actions] in [
+            d for d in (done, self.done_for_mishearing()) if d
         ]
-        # Already carried out for the first part of this sentence: confirm, do not repeat.
+        # Already carried out for the first part of this sentence, or for other words heard
+        # for the same request: confirm, do not repeat.
         return {"actions": [] if repeated else actions, "speech": speech}
 
     def ask(self, text, state, lane, custom):
