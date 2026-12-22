@@ -25,7 +25,12 @@ class GpuHandoff:
         self.owner = None
         self.asr_token = None
         self.speech_token = None
+        self.speech_owner = None
         self.speech_cancel = None
+        # The turn whose speech goes on beside the next capture (keep_speech), then beside
+        # the one that has begun.
+        self.keep_next = None
+        self.kept = None
         self.closed = False
         self.fault = None
 
@@ -54,14 +59,29 @@ class GpuHandoff:
             self.offload_aux = offload_aux
             self.overlap = overlap
 
+    def keep_speech(self, owner):
+        """The reply of turn `owner` is paused for the capture about to begin: that capture
+        does not end its speech, which goes on being made beside the recognition, so that the
+        reply can resume. False when that cannot be: it is still being made, and speech and
+        recognition cannot share the GPU (no overlap). Holds for the next capture only."""
+        with self.condition:
+            if self.speech_token is not None and not self.overlap:
+                return False
+            self.keep_next = owner
+            return True
+
     def new_turn(self, owner):
         with self.condition:
             self.generation += 1
             self.owner = owner
-            if self.speech_cancel is not None:
+            self.kept, self.keep_next = self.keep_next, None
+            if self.speech_cancel is not None and not self._speech_kept():
                 self.speech_cancel.set()
             self.condition.notify_all()
             return self.generation
+
+    def _speech_kept(self):
+        return self.overlap and self.kept is not None and self.speech_owner == self.kept
 
     def _check(self, cancel, generation=None, owner=None, startup=False):
         if self.closed or cancel.is_set():
@@ -70,7 +90,7 @@ class GpuHandoff:
             raise RuntimeError("GPU handoff recovery failed") from self.fault
         if generation is not None and generation != self.generation:
             raise HandoffCancelled("ASR turn superseded")
-        if owner is not None and owner != self.owner:
+        if owner is not None and owner not in (self.owner, self.kept):
             raise HandoffCancelled("Speech turn superseded")
         if startup and self.generation:
             raise HandoffCancelled("Startup speech lease cannot follow a capture")
@@ -98,14 +118,16 @@ class GpuHandoff:
         with self.condition:
             while True:
                 self._check(cancel, generation=generation)
-                if self.asr_token is None and self.speech_token is None:
+                if self.asr_token is None and (self.speech_token is None or self._speech_kept()):
                     break
                 self.condition.wait(0.05)
             self.asr_token = token
+            beside_speech = self.speech_token is not None
         try:
             # A speech exit normally already does this. Repeating it is cheap
             # and idempotent, and also covers the first capture after startup.
-            if self.backend is not None:
+            # Not beside a paused reply still being made: it parks when it has ended.
+            if self.backend is not None and not beside_speech:
                 self.backend.park()
                 self._aux("cuda:0")
             with self.condition:
@@ -131,6 +153,7 @@ class GpuHandoff:
                     break
                 self.condition.wait(0.05)
             self.speech_token = token
+            self.speech_owner = owner
             self.speech_cancel = cancel
             beside_asr = self.asr_token is not None
         started = time.perf_counter()
@@ -172,6 +195,7 @@ class GpuHandoff:
                     self.fault = recovery_error
                 if self.speech_token is token:
                     self.speech_token = None
+                    self.speech_owner = None
                     self.speech_cancel = None
                 self.condition.notify_all()
             if recovery_error is not None:

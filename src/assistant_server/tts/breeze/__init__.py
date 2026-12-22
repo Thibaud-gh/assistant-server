@@ -60,6 +60,9 @@ def loading_line(config):
 
 
 class _Cancellation:
+    """One speech request's cancel: the caller's (`outer`, a turn's own), or this request's
+    alone (`stop`), which set() sets: losing the GPU does not cancel the turn."""
+
     def __init__(self, outer, stop):
         self.outer = outer
         self.stop = stop
@@ -68,7 +71,6 @@ class _Cancellation:
         return self.outer.is_set() or self.stop.is_set()
 
     def set(self):
-        self.outer.set()
         self.stop.set()
 
 
@@ -449,6 +451,8 @@ class BreezeVoice:
         worker.start()
         try:
             while not cancel.is_set():
+                if stop.is_set():
+                    raise RuntimeError("The voice was stopped: a newer capture has the GPU, or it is closing")
                 try:
                     value = ready.get(timeout=0.1)
                 except queue.Empty:

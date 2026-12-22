@@ -12,7 +12,8 @@ Use it directly only for a device with its own wire that must follow it frame by
 `DeviceSession` is this engine with a built-in adapter, for every other device.
 
 Collaborators are passed in: the recogniser (`asr`: begin(turn, publish, complete) -> a
-streaming turn with feed, count, condition, request_snapshot, finish), the assistant, an
+streaming turn with feed, count, condition, request_snapshot, finish; optionally
+keep_speech(turn): a paused reply's voice may go on beside the next capture), the assistant, an
 optional recording store (`begin(turn, connection)` -> a turn's recording: see "Recordings"
 below), and optionally the end-of-speech and resume detector
 (`endpoint`: a pair (Endpoint class, ResumeRules class)). Without one the engine builds
@@ -821,8 +822,9 @@ class TurnEngine:
     def pause_voice(self, owner, data, onset):
         """Speech over the reply: hold it and let a judge decide whether the speech was
         meant for the assistant. False when this reply cannot be paused (no capability, a
-        request that would continue in the next turn, the reply already sent whole): the
-        barge-in then cuts the answer."""
+        request that would continue in the next turn, the reply already sent whole, or still
+        being made by a voice that must leave the GPU to the recognisers): the barge-in then
+        cuts the answer."""
         turn = self.brain_turn
         carries = getattr(turn, "carries", None)
         if not self.barge_ready() or turn is None or getattr(turn, "owner", None) != owner:
@@ -844,6 +846,10 @@ class TurnEngine:
         with self.lock:
             if self.speaking != owner or self.barge is not None or self.closed.is_set():
                 # The reply has been sent whole: nothing is left to hold.
+                return False
+            keep = getattr(self.recognisers, "keep_speech", None)
+            if callable(keep) and not keep(owner):
+                # Its audio is still being made and cannot go on beside the new capture.
                 return False
             warm, self.barge_warm = self.barge_warm, None
             if warm is not None and warm[0] != owner:

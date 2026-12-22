@@ -151,6 +151,33 @@ class GpuHandoffTests(unittest.TestCase):
         recognizer.join()
         self.assertIsNone(handoff.phase)
 
+    def test_a_paused_reply_goes_on_being_made_beside_the_next_capture_only(self):
+        handoff, events = GpuHandoff({"qwen": Model("qwen", [])}), []
+        handoff.set_backend(Backend(events), offload_aux=False, overlap=True)
+        handoff.new_turn("reply")
+        cancel = threading.Event()
+        with handoff.speech_lease("reply", cancel):
+            self.assertTrue(handoff.keep_speech("reply"))
+            generation = handoff.new_turn("heard over it")
+            self.assertFalse(cancel.is_set())
+            before = list(events)
+            with handoff.asr_lease(generation, threading.Event()):
+                self.assertEqual(events, before, "the voice is not parked while it is still in use")
+            # The paused turn may speak again once it goes on, and only until the next capture.
+            handoff._check(cancel, owner="reply")
+            handoff.new_turn("wake word")
+            self.assertTrue(cancel.is_set())
+            with self.assertRaises(HandoffCancelled):
+                handoff._check(threading.Event(), owner="reply")
+        self.assertIsNone(handoff.phase)
+
+    def test_without_overlap_a_reply_still_being_made_cannot_be_kept(self):
+        handoff, models, backend, events = self.create(offload_aux=False)
+        handoff.new_turn("reply")
+        with handoff.speech_lease("reply", threading.Event()):
+            self.assertFalse(handoff.keep_speech("reply"))
+        self.assertTrue(handoff.keep_speech("reply"), "made whole: nothing of it needs the GPU")
+
     def test_without_overlap_speech_waits_for_recognition(self):
         handoff, models, backend, events = self.create(offload_aux=False)
         generation = handoff.new_turn("turn")
