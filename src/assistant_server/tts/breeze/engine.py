@@ -3,7 +3,7 @@
 Breeze TTS 2 as the voice runs it: the semantic backbone in 4-bit NF4 and the text encoder's
 linear layers in INT8 (bitsandbytes), the depth decoder in bfloat16 with CUDA graphs, the
 large text-embedding tables on the CPU, and the audio tokenizer in float32. It speaks as a
-voice (tts.styles.load_voice): a description, made the same person in every style by a
+voice (tts.voices.load_voice): a description, made the same person in every style by a
 reference clip of it, with one seed (42) for every part of every reply.
 """
 
@@ -158,7 +158,7 @@ def joint_branches(runtime):
 
 class BreezeEngine:
     """The model, loaded from `folder` (the downloaded Breeze TTS 2), speaking as `voice`
-    (tts.styles.load_voice). gpu_fraction: the share of the card's memory this process may
+    (tts.voices.load_voice). gpu_fraction: the share of the card's memory this process may
     take. resident: keep the weights on the GPU between replies (park() then does nothing)."""
 
     def __init__(self, folder, voice, gpu_fraction=0.45, resident=False):

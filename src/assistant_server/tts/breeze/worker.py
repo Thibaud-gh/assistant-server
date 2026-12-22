@@ -188,14 +188,14 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(prog="python -m assistant_server.tts.breeze.worker", description=__doc__)
     parser.add_argument("--model", type=Path, required=True, help="the downloaded Breeze TTS 2")
-    parser.add_argument("--voice", type=Path, required=True, help="a voice folder (tts.styles.load_voice)")
+    parser.add_argument("--voice", type=Path, required=True, help="a voice folder (tts.voices.load_voice)")
     parser.add_argument("--resident", action="store_true", help="keep the weights on the GPU between replies")
     args = parser.parse_args(argv)
     # The protocol owns stdout; anything else printed goes to stderr.
     wire, sys.stdout = sys.stdout, sys.stderr
-    from .. import styles
+    from .. import voices
 
-    voice = styles.load_voice(args.voice)
+    voice = voices.load_voice(args.voice)
 
     def make_engine():
         from .engine import BreezeEngine

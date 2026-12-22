@@ -9,7 +9,7 @@ beside the recognisers it takes turns on the GPU through their handoff (share_gp
 Assistant calls). The weights and the audio they make are for research and non-commercial
 use only (the model's licence, printed by the download command).
 
-Its voice is a voice folder (tts.styles.load_voice); the package's own is Young Velvet,
+Its voice is a voice folder (tts.voices.load_voice); the package's own is Young Velvet,
 `VOICES / "young-velvet"`. Design another from a description:
 
     python -m assistant_server.tts.breeze design NAME "A description of the voice."
@@ -33,7 +33,7 @@ import numpy as np
 from ... import models
 from ...config import current
 from ...gpu_handoff import HandoffCancelled
-from .. import styles
+from .. import voices
 from .worker import MAX_TEXT, PREFIX
 
 # The voices that come with the package.
@@ -91,7 +91,7 @@ class BreezeVoice:
     def __init__(self, voice=None, resident=True, config=None, log=None):
         self.config = config or current()
         self.voice = Path(voice or DEFAULT_VOICE)
-        styles.load_voice(self.voice)  # refuses a voice that cannot be used, now
+        voices.load_voice(self.voice)  # refuses a voice that cannot be used, now
         self.resident = resident
         self.log = log or (lambda *a, **kw: None)
         # The recognisers' GPU handoff (share_gpu), or None for a voice alone on the GPU.

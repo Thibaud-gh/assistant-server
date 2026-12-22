@@ -22,7 +22,7 @@ from assistant_server.config import Config
 from assistant_server.devices.local import EventPrinter
 from assistant_server.planner import contract
 from assistant_server.planner.actions import CATALOG
-from assistant_server.tts import TTS, styles
+from assistant_server.tts import TTS, styles, voices
 from assistant_server.tts.breeze import DEFAULT_VOICE, BreezeVoice
 from assistant_server.tts.breeze import __main__ as command
 
@@ -120,7 +120,7 @@ class StylesTests(unittest.TestCase):
         self.assertEqual(Assistant(planner=False, tts=False).unstyled("Hm (cough) yes."), "Hm yes.")
 
     def test_the_voice_that_ships_is_young_velvet_with_its_clip(self):
-        voice = styles.load_voice(DEFAULT_VOICE)
+        voice = voices.load_voice(DEFAULT_VOICE)
         self.assertEqual(voice["name"], "young-velvet")
         self.assertTrue(voice["description"].startswith("A young adult American woman in her mid-twenties"))
         clip, words = voice["reference"]
@@ -139,12 +139,12 @@ class StylesTests(unittest.TestCase):
             folder = Path(folder)
             (folder / "voice.json").write_text("{}")
             with self.assertRaises(ValueError):
-                styles.load_voice(folder)
+                voices.load_voice(folder)
             (folder / "voice.json").write_text(json.dumps({"description": "A calm voice.", "gain_db": 40}))
             with self.assertRaises(ValueError):
-                styles.load_voice(folder)
+                voices.load_voice(folder)
             (folder / "voice.json").write_text(json.dumps({"description": "A  calm voice."}))
-            self.assertEqual(styles.load_voice(folder)["description"], "A calm voice.")
+            self.assertEqual(voices.load_voice(folder)["description"], "A calm voice.")
 
 
 class PlannerTests(unittest.TestCase):
