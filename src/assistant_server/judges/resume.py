@@ -136,7 +136,7 @@ def rule(first, now, names=NAMES):
 
 
 def command(model=MODEL, effort=EFFORT, prompt=PROMPT):
-    from ..planner.claude_cli import claude_executable
+    from ..planner.claude_process import claude_executable
 
     return [
         claude_executable() or "claude", "-p",
@@ -166,7 +166,7 @@ class Judge:
     folder (Config.judge by default); `prompt`: the wording (the barge-in judge has its own)."""
 
     def __init__(self, directory=None, effort=EFFORT, prompt=PROMPT, model=MODEL):
-        from ..planner.claude_cli import Worker, planner_cwd
+        from ..planner.claude_process import Worker, planner_cwd
 
         if directory is None:
             from ..config import current

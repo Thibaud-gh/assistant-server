@@ -12,8 +12,8 @@ from unittest import mock
 import urllib.error
 from zoneinfo import ZoneInfo
 
-from assistant_server import services
 from assistant_server.config import Config
+from assistant_server.features import Setup
 from assistant_server.planner import claude_cli
 from assistant_server.services import tools as tool_server
 from assistant_server.services import travel
@@ -115,28 +115,27 @@ class TravelTests(unittest.TestCase):
         )
 
     def test_set_up_is_the_key_file_or_the_variable(self):
-        self.assertFalse(TRAVEL.set_up(self.config, ()))
-        self.assertEqual(services.local_ready(self.config), [])
+        setup = Setup(self.config)
+        self.assertFalse(TRAVEL.ready(setup))
         (self.config.planner / "google-maps.key").write_text(" %s\n" % FAKE_KEY)
-        self.assertTrue(TRAVEL.set_up(self.config, ()))
+        self.assertTrue(TRAVEL.ready(setup))
         self.assertEqual(travel.google_key(self.config), FAKE_KEY)
-        self.assertEqual(services.local_ready(self.config), ["travel"])
         (self.config.planner / "google-maps.key").write_text("\n")
-        self.assertFalse(TRAVEL.set_up(self.config, ()))
+        self.assertFalse(TRAVEL.ready(setup))
         with mock.patch.dict(os.environ, {"GOOGLE_MAPS_API_KEY": FAKE_KEY}):
-            self.assertTrue(TRAVEL.set_up(self.config, ()))
-            self.assertNotIn(FAKE_KEY, TRAVEL.detail(self.config))
+            self.assertTrue(TRAVEL.ready(setup))
+            self.assertNotIn(FAKE_KEY, TRAVEL.detail(setup))
 
     def test_the_planner_gets_the_tool_server_or_the_sentence(self):
         planner = claude_cli.ClaudeCLIPlanner(directory=self.config.planner, config=self.config)
-        self.assertEqual(planner.tool_servers(), {})
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         system = command[command.index("--system-prompt") + 1]
         self.assertIn(TRAVEL.missing, system)
+        self.assertNotIn("mcp__services", command)
         (self.config.planner / "google-maps.key").write_text(FAKE_KEY)
         servers = planner.tool_servers()
         self.assertNotIn(FAKE_KEY, json.dumps(servers))
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         system = command[command.index("--system-prompt") + 1]
         self.assertIn("mcp__services__travel_options", system)
         self.assertNotIn(TRAVEL.missing, system)
@@ -184,7 +183,7 @@ class TravelTests(unittest.TestCase):
         def call(arguments, opener):
             original = TRAVEL.call
             with mock.patch.object(TRAVEL, "call", lambda t, a, c: original(t, a, c, opener=opener)):
-                return tool_server.call("travel_options", arguments, self.config)
+                return tool_server.call("travel_options", arguments, Setup(self.config, features=[TRAVEL]))
 
         good = call({"origin": "SW1A 1AA", "destination": "Oxford Circus"}, google(ANSWERS))
         self.assertEqual(json.loads(good["content"][0]["text"])["source"], "Google Maps")

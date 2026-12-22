@@ -2,7 +2,7 @@
 
 It runs on the user's own Claude subscription login (`claude auth login`), never an API
 key: variables that would make the CLI bill an API account (CLAUDE_CODE_*, ANTHROPIC_*)
-are stripped from its environment (claude_env). The model returns the constrained JSON
+are stripped from its environment (claude_process.claude_env). The model returns the constrained JSON
 plan (--json-schema); the host validates every action before anything is carried out.
 
 Each request runs in a CLI process started when listening starts (stream-json input keeps
@@ -13,13 +13,12 @@ read from the prompt cache instead of being written again. Which session a proce
 from, and when each saved session is deleted, is decided by sessions.SavedSessions; this
 module starts the processes and runs the requests.
 
-By default it offers the services that are set up (assistant_server.services: the
-calendar, travel times, music) and tells the planner which are not, with the sentence to
-say. An integration subclasses ClaudeCLIPlanner and overrides its plug-in points: the
-standing rules and the skills' instructions, the tool servers and account connectors it
-offers, the response schema, its own request shape (mode_of) and environment (variant),
-what a request reads through its tools (_on_block) and what the plan becomes after
-validation (_finish).
+It offers the actions, connectors and tools of the assistant's features that are ready
+(assistant_server.features; by default the services: the calendar, travel times, music) and
+tells the planner which are not, with the sentence to say. An integration subclasses
+ClaudeCLIPlanner and overrides its plug-in points: the standing rules, its tool server, the
+response schema, its own request shape (mode_of) and environment (variant), and what the plan
+becomes after validation (_finish).
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ import os
 from pathlib import Path
 import queue
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -39,9 +37,11 @@ from typing import NamedTuple
 
 from .. import services
 from ..config import current
+from ..features import Setup, register
 from ..skills.edits import EditRefused, check_edits
 from ..tool_timing import ToolTiming
 from .actions import CATALOG, tolerate_mixed_slots
+from .claude_process import Worker, claude_executable, list_connectors, planner_cwd
 from .contract import (
     Cancelled,
     UsageLimitMemory,
@@ -77,39 +77,6 @@ MAX_WEB_CALLS = 6
 
 def is_claude_model(model):
     return isinstance(model, str) and model.lower().startswith(CLAUDE_MODELS)
-
-
-def claude_env():
-    # A desktop Claude session's variables (CLAUDE_CODE_SIMPLE, its proxy base URL) would
-    # force API-key auth; the CLI must use its own subscription login.
-    return {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE", "ANTHROPIC_"))}
-
-
-def claude_executable():
-    return shutil.which("claude") or next(
-        (
-            str(p)
-            for p in (Path.home() / ".local/bin/claude", Path("/usr/local/bin/claude"))
-            if p.is_file() and os.access(p, os.X_OK)
-        ),
-        None,
-    )
-
-
-def list_connectors(timeout=40):
-    """Names of the claude.ai connectors connected on the CLI's account. Raises OSError or
-    SubprocessError when the CLI could not say (no network yet, too slow)."""
-    done = subprocess.run(
-        [claude_executable(), "mcp", "list"],
-        env=claude_env(),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=True,
-    )
-    return [
-        match[1].strip() for match in re.finditer(r"^claude\.ai (.+?): \S+ - .*Connected", done.stdout, re.M)
-    ]
 
 
 def answer_shape(answer):
@@ -164,123 +131,6 @@ def limit_error(text, reset=None, reason="usage_limit"):
     return CloudUnavailable("Claude usage limit reached", retry_at=retry, reason=reason)
 
 
-# Files the CLI reads as project instructions when it finds them in the folder it
-# runs in or in any folder above it.
-CONTEXT_FILES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")
-
-
-def context_files(folder):
-    """Instruction files the CLI would pick up when started in `folder`."""
-    folder = Path(folder).resolve()
-    return [
-        str(above / name)
-        for above in (folder, *folder.parents)
-        for name in CONTEXT_FILES
-        if (above / name).exists()
-    ]
-
-
-def planner_cwd(directory, log=lambda *a, **kw: None):
-    """An empty folder outside any repository for the CLI to run in.
-
-    Started inside a repository, the CLI adds the repository's AGENTS.md or CLAUDE.md (a
-    developer's notes) to every request: thousands of tokens the planner has no use for,
-    placed after the cached prompt, so processed again on each turn (measured: about
-    6,400 tokens written to the cache per request inside a repository, 940 outside it).
-    A folder below one that holds such a file is refused in favour of `directory`/cwd.
-    ASSISTANT_SERVER_PLANNER_CWD names the folder; ~/.cache/assistant-server/planner-cwd
-    by default.
-    """
-    wanted = Path(
-        os.environ.get("ASSISTANT_SERVER_PLANNER_CWD") or Path.home() / ".cache/assistant-server/planner-cwd"
-    )
-    try:
-        wanted.mkdir(parents=True, exist_ok=True, mode=0o700)
-    except OSError:
-        wanted = None
-    if wanted is None or context_files(wanted):
-        wanted = Path(directory) / "cwd"
-        wanted.mkdir(exist_ok=True, mode=0o700)
-    found = context_files(wanted)
-    if found:
-        log("planner.context_files", cwd=str(wanted), files=found)
-    return wanted
-
-
-class Worker:
-    """One CLI process for a single request, usually started before the request is known."""
-
-    def __init__(self, command, cwd, key):
-        self.key = key
-        self.started = time.monotonic()
-        self.process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=claude_env(),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-        )
-        self.events = queue.Queue()
-        self.stderr = []
-        threading.Thread(target=self._read, daemon=True, name="claude-out").start()
-        threading.Thread(target=self._drain, daemon=True, name="claude-err").start()
-
-    def _read(self):
-        try:
-            for line in self.process.stdout:
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(message, dict):
-                    self.events.put(message)
-        finally:
-            self.process.stdout.close()
-            self.events.put({"type": "transport_closed"})
-
-    def _drain(self):
-        try:
-            for line in self.process.stderr:
-                if len(self.stderr) < 50:
-                    self.stderr.append(line.rstrip()[:300])
-        finally:
-            self.process.stderr.close()
-
-    def alive(self):
-        return self.process.poll() is None
-
-    def send(self, text):
-        self.process.stdin.write(
-            json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
-        )
-        self.process.stdin.flush()
-
-    def finish(self, kill=False, then=None):
-        """Close input and reap in the background (the CLI takes ~0.7 s to exit); `then`
-        is called once the process has exited (it no longer writes its session)."""
-        try:
-            self.process.stdin.close()
-        except OSError:
-            pass
-        if kill:
-            self.process.terminate()
-
-        def reap():
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-            finally:
-                if then is not None:
-                    then()
-
-        threading.Thread(target=reap, daemon=True).start()
-
-
 class Key(NamedTuple):
     """The shape of a request, which decides its process's command (and so its core)."""
 
@@ -319,7 +169,13 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     CONNECTOR_SETTLE_S = 2.0
 
     def __init__(
-        self, model="sonnet", effort="medium", directory=None, log=lambda *a, **kw: None, config=None
+        self,
+        model="sonnet",
+        effort="medium",
+        directory=None,
+        log=lambda *a, **kw: None,
+        config=None,
+        features=None,
     ):
         if effort not in {"low", "medium", "high"}:
             effort = "medium"
@@ -328,6 +184,8 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         self.log = log
         # The data folder the services are read from (config.current() when not given).
         self._config = config
+        # What it offers beyond talking: the assistant's features, once it belongs to one.
+        self.features = services.services() if features is None else features
         self.directory = Path(directory if directory is not None else self.config.planner).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.directory.chmod(0o700)
@@ -343,11 +201,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         self.release_timer = None
         self.closed = False
         self.mcp_config = self.directory / "mcp.json"
-        # Filled at start(): the claude.ai connectors connected on the CLI's account, and
-        # the services with local tools that are set up (their tool server is started).
+        # Filled at start(): the claude.ai connectors connected on the CLI's account.
         self.connectors = []
         self.connectors_unknown = False
-        self.local_services = []
         self._started = False
         # Which saved session each process forks from, and when each may be deleted.
         self.saved = SavedSessions(self._on_disk)
@@ -359,6 +215,15 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         if self._config is None:
             self._config = current()
         return self._config
+
+    @property
+    def features(self):
+        return self._features
+
+    @features.setter
+    def features(self, features):
+        self._features = list(features)
+        register(self._features)
 
     @property
     def label(self):
@@ -373,61 +238,51 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     def prepare(self):
         """Once before the first request: start what the tool servers need."""
 
-    @property
-    def TOOL_SERVERS(self):
-        """Names of the local tool servers (MCP) this planner offers: their tools are
-        mcp__<name>__*. By default the services' tool server, when a service with local
-        tools is set up."""
-        return (services.TOOL_SERVER,) if self.local_services else ()
+    # The local tool server (MCP) with the features' tools, started when a feature that has some
+    # is ready: they are mcp__<name>__*.
+    tool_server = services.TOOL_SERVER
 
     def tool_servers(self):
-        """{name: MCP server config} for TOOL_SERVERS, written for the CLI at start."""
-        self.local_services = services.local_ready(self.config)
-        if not self.local_services:
+        """{name: MCP server config} of the local tool server, written for the CLI at start."""
+        local = [type(feature) for feature in self.features if feature.tools]
+        if not local:
             return {}
+        if any(kind.__module__ == "__main__" for kind in local):
+            raise ValueError("Put a feature with tools in a module: another process imports it")
         return {
-            services.TOOL_SERVER: {
+            self.tool_server: {
                 "command": sys.executable,
                 "args": ["-m", "assistant_server.services.tools"],
-                "env": {"ASSISTANT_SERVER_DATA": str(self.config.data)},
+                "env": {
+                    "ASSISTANT_SERVER_DATA": str(self.config.data),
+                    "ASSISTANT_SERVER_FEATURES": " ".join(k.__module__ + ":" + k.__qualname__ for k in local),
+                    "PYTHONPATH": os.pathsep.join(path or os.getcwd() for path in sys.path),
+                },
             }
         }
 
-    def services_ready(self):
-        """Names of the services set up on this install (services.ready)."""
-        return services.ready(self.config, self.connectors, self.local_services)
+    def setup(self, key=Key(), variant=None):
+        """What a command for requests of this shape is made from: the features ready now."""
+        setup = Setup(self.config, self.connectors, variant, key.mode, key.custom)
+        return setup.of(self.features, CATALOG.everything())
 
     def connector_names(self):
         """The account's connectors this planner uses (for the log, and the wait for them)."""
-        ready, actions = self.services_ready(), CATALOG.everything()
-        used = {s.connector for s in services.services() if s.name in ready and services.offered(s, actions)}
+        used = {feature.connector for feature in self.setup().ready}
         return [name for name in self.connectors if name in used]
-
-    def _connector_flags(self, variant=None):
-        """(allowed tools, disallowed tools, prompt notes) for the account's connectors: the
-        services that are set up and apply to the device, and the rule for those that are
-        not (services.flags). Every other connector is switched off."""
-        return services.flags(self.services_ready(), self.connectors, self.config, CATALOG.everything())
 
     def base_instructions(self):
         """The standing rules, first in the system prompt (with the voice's styles, when it
         has any)."""
         return instructions() + voice_note()
 
-    def active(self, key, variant=None):
-        """The optional action sets a request of this shape is offered."""
-        return {"custom"} if key.custom else set()
-
-    def skill_instructions(self, key, variant=None):
-        return CATALOG.developer_instructions(self.active(key, variant))
-
-    def tool_note(self, key, variant=None):
-        """What the system prompt says about the tools, after the skills' instructions."""
+    def tool_note(self):
+        """What the system prompt says about the tools, after the features' instructions."""
         return ""
 
-    def schema(self, key, variant=None):
-        """The response schema of a request of this shape."""
-        return tolerate_mixed_slots(CATALOG.plan_schema(self.active(key, variant)))
+    def schema(self, setup):
+        """The response schema of the requests of this setup."""
+        return tolerate_mixed_slots(CATALOG.plan_schema(setup.active))
 
     def variant(self):
         """What a process was started for besides its key (an integration's demo mode): a
@@ -449,8 +304,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     @contextlib.contextmanager
     def _request(self, state, cancel):
         """One request's own context (what it reads through its tools), for the hooks below:
-        by default the services' tool calls ({id: [service, tool, result]})."""
-        yield {"service_calls": {}}
+        by default the calls to the features' tools ({id: {"feature", "tool", "input", "result",
+        "failed"}}). The setup its process was started with is added as "setup"."""
+        yield {"calls": {}}
 
     def _before_send(self, worker, state, cancel, request):
         """The request's process is chosen; the turn is sent next (it may wait here).
@@ -459,7 +315,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         CONNECTOR_SETTLE_S waits: the connectors attach about half a second after the CLI
         starts, and a request sent before then plans without them. A process started when
         listening started is older than that already."""
-        if not self.connector_names():
+        if not any(feature.connector for feature in worker.setup.ready):
             return
         while time.monotonic() - worker.started < self.CONNECTOR_SETTLE_S:
             if cancel.is_set():
@@ -471,40 +327,39 @@ class ClaudeCLIPlanner(UsageLimitMemory):
 
     def _on_block(self, kind, block, tools, open_tools, counts, progress, request):
         """A content block of the stream: an assistant's tool call or a tool's result.
-        By default: the web search, and the services' tools (labelled, checked, and their
-        results kept for the services' checks of the plan)."""
+        By default: the web search, and the features' tools (labelled, checked, and their
+        results kept for the features' `finish`)."""
         if kind == "assistant":
             self._tool_started(block, tools, open_tools, counts, progress)
-            self._service_started(block, tools, open_tools, request)
-        self._service_finished(block, request)
+            self._feature_called(block, tools, open_tools, request)
+        elif str(block.get("type", "")).endswith("tool_result"):
+            call = request["calls"].get(block.get("tool_use_id"))
+            if call:
+                call.update(result=block.get("content"), failed=bool(block.get("is_error")))
         self._tool_finished(block, tools, open_tools)
 
-    def _service_started(self, block, tools, open_tools, request):
+    def _feature_called(self, block, tools, open_tools, request):
         if not isinstance(block, dict) or block.get("type") != "tool_use":
             return
         identity, name = block.get("id"), str(block.get("name", ""))
-        service, tool = services.owner(name)
-        if service is None or not identity or identity in open_tools:
+        feature, tool = services.owner(self.features, name, self.tool_server)
+        if feature is None or not identity or identity in open_tools:
             return
-        service.check_call(tool, block.get("input") or {}, self.config)
-        request.setdefault("service_calls", {})[identity] = [service, tool, None]
-        open_tools[identity] = service.label(tool)
-        tools.begin(identity, service.label(tool))
-
-    @staticmethod
-    def _service_finished(block, request):
-        calls = request.get("service_calls") or {}
-        if isinstance(block, dict) and str(block.get("type", "")).endswith("tool_result"):
-            if block.get("tool_use_id") in calls:
-                calls[block["tool_use_id"]][2] = block.get("content")
+        asked = block.get("input") or {}
+        feature.check_call(tool, asked, request["setup"])
+        request["calls"][identity] = {"feature": feature, "tool": tool, "input": asked, "result": None}
+        open_tools[identity] = feature.label(tool)
+        tools.begin(identity, open_tools[identity])
 
     def _finish(self, plan, state, request):
-        """(plan, extra metrics) once the plan is valid and its speech clean. By default
-        each service checks the plan against its own tools' results in this request."""
-        calls = list((request.get("service_calls") or {}).values())
-        for service in services.services():
-            service.check_plan(plan, [(tool, result) for owner, tool, result in calls if owner is service])
-        return plan, {}
+        """(plan, extra metrics) once the plan is valid and its speech clean: each feature
+        refuses or completes it from its own tools' results in this request. What they keep
+        for when it is carried out is the metrics' "extras"."""
+        extras = {}
+        for feature in self.features:
+            calls = [call for call in request["calls"].values() if call["feature"] is feature]
+            plan = feature.finish(plan, state, calls, extras)
+        return plan, {"extras": extras} if extras else {}
 
     # ---- start --------------------------------------------------------------------------
     def start(self):
@@ -541,18 +396,19 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             self.connectors_unknown = True
             self.log("planner.connectors_failed", error=type(error).__name__)
 
-    def _command(self, key, variant=None):
-        allowed, blocked, notes = self._connector_flags(variant)
+    def _command(self, setup):
+        allowed, blocked, notes = services.flags(setup)
         system = (
             self.base_instructions()
             + "\n"
-            + self.skill_instructions(key, variant)
-            + self.tool_note(key, variant)
+            + CATALOG.developer_instructions(setup.active)
+            + self.tool_note()
             + notes
         )
-        # Without connectors only the local tool servers load; with them, every
+        tools = any(feature.tools for feature in setup.ready)
+        # Without connectors only the local tool server loads; with them, every
         # connector that is not explicitly allowed above is disallowed by name.
-        servers = (["--mcp-config", str(self.mcp_config)] if self.TOOL_SERVERS else []) + (
+        servers = (["--mcp-config", str(self.mcp_config)] if tools else []) + (
             [] if self.connectors else ["--strict-mcp-config"]
         )
         return [
@@ -564,10 +420,10 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             "--disable-slash-commands",
             *servers,
             "--tools", "WebSearch",
-            "--allowedTools", "WebSearch", *["mcp__" + name for name in self.TOOL_SERVERS], *allowed,
+            "--allowedTools", "WebSearch", *(["mcp__" + self.tool_server] if tools else []), *allowed,
             *(["--disallowedTools", *blocked] if blocked else []),
             "--system-prompt", system,
-            "--json-schema", json.dumps(self.schema(key, variant)),
+            "--json-schema", json.dumps(self.schema(setup)),
             "--input-format", "stream-json",
             "--output-format", "stream-json",
             "--verbose",
@@ -579,14 +435,14 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             and worker.alive()
             and time.monotonic() - worker.started < self.WARM_MAX_AGE_S
             # A process started for another variant (demo mode switched) is not this one.
-            and getattr(worker, "variant", None) == self.variant()
+            and worker.setup.variant == self.variant()
         )
 
     def _worker(self, key):
         """A process for one request of shape `key`: a fork of the conversation so far, else
         of the core session, else (no core yet) a fresh process that saves nothing."""
-        variant = self.variant()
-        command = self._command(key, variant)
+        setup = self.setup(key, self.variant())
+        command = self._command(setup)
         fork = self.saved.fork(command)
         self._forget(*fork.forget)
         if fork.build is not None:
@@ -603,7 +459,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         except BaseException:
             self._exited(fork.source, fork.session)
             raise
-        worker.variant, worker.command, worker.core, worker.thread = variant, command, fork.core, fork.thread
+        worker.setup, worker.command, worker.core, worker.thread = setup, command, fork.core, fork.thread
         worker.source, worker.session = fork.source, fork.session
         return worker
 
@@ -851,6 +707,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             custom = custom_mode_of(state)
             key = Key(mode, custom)
             worker, prewarmed = self._take(key)
+            request["setup"] = worker.setup
             tools = ToolTiming(progress)
             first = None
             open_tools = {}
@@ -964,9 +821,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
                             self.log("claude.edits_asked_again", reason=asked_again[:300])
                             worker.send(json.dumps({"host_notes": [EDIT_AGAIN % asked_again]}))
                             continue
-                    CATALOG.refuse_inactive(
-                        plan["actions"], self.active(key, getattr(worker, "variant", None))
-                    )
+                    CATALOG.refuse_inactive(plan["actions"], worker.setup.active)
                     plan = {**plan, "speech": spoken_text(plan["speech"])}
                     plan, extra = self._finish(plan, state, request)
                     session_id = event.get("session_id")

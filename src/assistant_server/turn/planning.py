@@ -3,7 +3,7 @@
 In order: the device's state is read (AssistantTurn.read_context) and the request's own
 notes added for the planner (other hearings, the first part of a continued sentence, how
 the capture began); the request is routed (`Router`); the plan is made by the first of
-- the integration's own plan (Lane.plan), or "close" said to an open saved skill;
+- a feature's own plan (Lane.plan), or "close" said to an open saved skill;
 - a lone "stop" in the builder or a lone "no" taking a request back (silence), or the
   assistant's own reply heard back;
 - a rule's actions with its short confirmation;
@@ -12,7 +12,7 @@ the capture began); the request is routed (`Router`); the plan is made by the fi
   repeat), with an effort chosen for it and the second recogniser's hearing when it
   differs;
 then checked (a saved skill's actions against its revision, one screen per plan, the
-integration's check_plan) and kept as the last reply planned.
+features' checks) and kept as the last reply planned.
 
 Planning reads and writes the turn it is made with: its metrics, its route (fast or the
 planner's) and what the speculative turn watches while the plan is made (cloud_pending,
@@ -24,11 +24,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
+from ..planner.actions import CATALOG
 from ..planner.contract import Cancelled, capture_state
 from ..skills.routing import close_request, is_action as custom_action
 from .commit import DONE, Commit
 from .listening import SkillListening
-from .router import Router
+from .router import Lane, Router
 from .text import second_view
 
 
@@ -113,10 +114,12 @@ class Planning:
         ]
 
     def route(self, text, state):
-        """Where the request goes (Router), with the integration's claim on it, reported."""
+        """Where the request goes (Router), with the features' claims on it, reported."""
         turn, assistant = self.turn, self.turn.assistant
         custom = bool(state.get("_custom_skill_request"))
-        lane = assistant.lane(turn, text, state, custom)
+        lane = Lane()
+        for feature in assistant.features:
+            lane = lane.join(feature.lane(turn, text, state, custom))
         label = "Custom skill" if custom else lane.label
         turn.signal(
             "nlu",
@@ -151,7 +154,7 @@ class Planning:
         turn, assistant = self.turn, self.turn.assistant
         lane, custom, stop, decision = routing.lane, routing.custom, routing.stop, routing.decision
         if lane.plan is not None:
-            # Made by the integration without the planner (closing its screen, say).
+            # Made by a feature without the planner (closing its screen, say).
             turn.route = assistant.planner_route
             turn.metrics["planner"] = lane.planner
             if lane.note:
@@ -306,13 +309,15 @@ class Planning:
             process_age_ms=timing.get("claude_process_age_ms"),
         )
         turn.progress_voice.final_ready.set()
-        turn.metrics.update(assistant.planner_data(turn, timing))
+        # What the features read for their actions stays out of the metrics.
+        turn.extras.update(timing.get("extras") or {})
+        turn.metrics.update({name: value for name, value in timing.items() if name != "extras"})
         planner = timing.get("planner", "")
         planner_label = assistant.planner_label(planner) or assistant.label
         turn.signal("planner", planner_label + " plan ready", duration_ms=timing["planner_total_ms"])
         # What to save is the planner's judgement (a fact mentioned inside another
         # request, "from now on ..."): no keyword in the request is required.
-        return assistant.validate_plan(plan)
+        return CATALOG.validate_plan(plan)
 
     def second_opinion(self, text):
         """What the second ASR has heard so far, when it materially differs from `text` (else None).
@@ -359,7 +364,7 @@ class Planning:
 
     def check(self, plan, text, state, custom):
         """A plan the device can carry out: a saved skill's actions only with saved skills and
-        against the revision planned from, one screen at most, and the integration's check."""
+        against the revision planned from, one screen at most, and the features' checks."""
         turn = self.turn
         skill_actions = [a for a in plan["actions"] if custom_action(a["action"])]
         if skill_actions and not (custom or state.get("_custom_skills_available")):
@@ -373,7 +378,9 @@ class Planning:
         plan = one_screen(plan, state.get("custom_skill"))
         if skill_actions:
             turn.metrics["custom_skill_actions"] = [a["action"] for a in skill_actions]
-        return turn.assistant.check_plan(turn, plan, text, state)
+        for feature in turn.assistant.features:
+            plan = feature.check(turn, plan, text, state)
+        return plan
 
     def ready(self, plan, text, state, custom):
         """The checked plan, kept as the last reply planned and reported ready."""

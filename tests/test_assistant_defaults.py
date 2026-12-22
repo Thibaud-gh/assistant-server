@@ -118,7 +118,7 @@ class SetupErrorTests(unittest.TestCase):
         self.config = Config(Path(folder.name))
 
     def test_no_claude_command(self):
-        with mock.patch("assistant_server.planner.claude_cli.claude_executable", return_value=None):
+        with mock.patch("assistant_server.planner.claude_process.claude_executable", return_value=None):
             with self.assertRaises(defaults.SetupError) as raised:
                 defaults.planner(self.config)
         self.assertIn("claude auth login", str(raised.exception))
@@ -126,7 +126,7 @@ class SetupErrorTests(unittest.TestCase):
     def test_claude_signed_out(self):
         done = mock.Mock(stdout='{"loggedIn": false}')
         with (
-            mock.patch("assistant_server.planner.claude_cli.claude_executable", return_value="/bin/claude"),
+            mock.patch("assistant_server.planner.claude_process.claude_executable", return_value="/bin/claude"),
             mock.patch("subprocess.run", return_value=done),
         ):
             with self.assertRaises(defaults.SetupError) as raised:

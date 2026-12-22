@@ -46,7 +46,8 @@ class Commit:
         if self.ignored():
             return False
         self.repeat_after_echo(answer)
-        turn.assistant.on_commit(turn, answer.plan)
+        for feature in turn.assistant.features:
+            feature.committed(turn, answer.plan)
         turn.metrics["plan_ready_to_commit_ms"] = round((answer.committed_at - answer.ready_at) * 1000, 2)
         # With an early answer, actions that create something wait until the
         # request has settled; they run beside the spoken confirmation.
@@ -198,7 +199,9 @@ class Commit:
             if result.get("status") not in DONE:
                 okay = False
                 break
-            turn.assistant.action_applied(turn, action, result)
+            feature = turn.assistant.feature_of(action["action"])
+            if feature:
+                feature.applied(turn, action["action"], action["arguments"], result)
         turn.metrics["device_actions_ms"] = round((time.perf_counter() - started) * 1000, 2)
         return okay
 

@@ -8,6 +8,7 @@ import unittest
 
 from assistant_server import services
 from assistant_server.config import Config
+from assistant_server.features import Setup
 from assistant_server.planner import claude_cli
 from assistant_server.services.calendar import CALENDAR, chosen_calendars
 
@@ -25,13 +26,13 @@ class CalendarTests(unittest.TestCase):
     def command(self, connectors):
         planner = claude_cli.ClaudeCLIPlanner(directory=self.config.planner, config=self.config)
         planner.connectors = connectors
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         allowed = command[command.index("--allowedTools") + 1 : command.index("--disallowedTools")]
         refused = command[command.index("--disallowedTools") + 1 : command.index("--system-prompt")]
         return allowed, refused, command[command.index("--system-prompt") + 1]
 
     def test_connected_it_works_with_nothing_else_to_set_up(self):
-        self.assertIn("calendar", services.ready(self.config, ["Google Calendar"]))
+        self.assertTrue(CALENDAR.ready(Setup(self.config, ["Google Calendar"])))
         allowed, refused, system = self.command(["Google Calendar", "Gmail"])
         for tool in ("list_events", "get_event", "search_events", "list_calendars"):
             self.assertIn(PREFIX + tool, allowed)
@@ -62,11 +63,12 @@ class CalendarTests(unittest.TestCase):
             self.assertNotIn(PREFIX + tool, allowed)
             self.assertIn(PREFIX + tool, refused)
         self.assertIn('the Family calendar (calendarId "%s")' % FAMILY, system)
-        CALENDAR.check_call("list_events", {"calendarId": FAMILY}, self.config)
+        setup = Setup(self.config, ["Google Calendar"]).of([CALENDAR], ())
+        CALENDAR.check_call("list_events", {"calendarId": FAMILY}, setup)
         for other in ({}, {"calendarId": "primary"}):
             with self.assertRaises(RuntimeError):
-                CALENDAR.check_call("list_events", other, self.config)
-        self.assertEqual(CALENDAR.detail(self.config), "reads only: Family")
+                CALENDAR.check_call("list_events", other, setup)
+        self.assertEqual(CALENDAR.detail(setup), "reads only: Family")
 
     def test_a_slip_in_the_choice_file_opens_no_other_calendar(self):
         choice = self.config.planner / "calendars.json"
@@ -83,7 +85,7 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(chosen_calendars(choice), [])
 
     def test_calendar_calls_are_labelled(self):
-        self.assertEqual(services.owner(PREFIX + "list_events"), (CALENDAR, "list_events"))
+        self.assertEqual(services.owner([CALENDAR], PREFIX + "list_events"), (CALENDAR, "list_events"))
         self.assertEqual(CALENDAR.label("list_events"), "Google Calendar · list events")
 
 

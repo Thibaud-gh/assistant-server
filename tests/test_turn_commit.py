@@ -48,20 +48,18 @@ class Assistant:
         self.memory = memory
         self.history, self.said, self.history_lock = [], [], threading.Lock()
         self.committed, self.forgot, self.notes = [], [], []
+        self.features = [SimpleNamespace(committed=lambda turn, plan: self.committed.append(plan))]
         self.tts = Voice()
         self.custom_skills = SimpleNamespace(
             note_reply=lambda speech: self.notes.append(("reply", speech)),
             note_turn=lambda asked, building: self.notes.append(("turn", asked)),
         )
 
-    def on_commit(self, turn, plan):
-        self.committed.append(plan)
+    def feature_of(self, action):
+        return None
 
     def retry_action(self, turn, action, index, result):
         return result
-
-    def action_applied(self, turn, action, result):
-        pass
 
     def forgotten(self, changes):
         self.forgot.append(changes)

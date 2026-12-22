@@ -10,7 +10,7 @@ is the guide.
 import sys
 
 from ..config import current
-from ..planner.claude_cli import claude_executable, list_connectors
+from ..planner.claude_process import claude_executable, list_connectors
 from . import status
 
 
@@ -31,8 +31,8 @@ def main():
             print('          says: "%s"' % service.missing)
             if detail:
                 print("          " + detail)
-        if service.action:
-            print("          offered on devices that declare the %s action" % service.action)
+        if service.device_action:
+            print("          offered on devices that declare the %s action" % service.device_action)
     print("Setup and limits: docs/services.md")
     return 0
 

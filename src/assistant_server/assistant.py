@@ -10,9 +10,10 @@ the data folder (assistant_server.config):
 
 A device session (assistant_server.session) asks it for a turn when listening starts
 (`begin(session, turn_id)`); the turn hears, plans, carries out and speaks
-(assistant_server.turn). An integration adds its own features by subclassing and
-overriding the hooks below (its screens, its own action sets, a journal, its wording);
-each default is what an assistant without that feature does.
+(assistant_server.turn). What it can do beyond talking is its features
+(assistant_server.features): `Assistant(features=[...])`. The hooks below are the
+integration's policy and wording (which action waits, what a rule's reply says, a journal);
+it subclasses to change them.
 """
 
 from __future__ import annotations
@@ -21,14 +22,16 @@ from collections import deque
 import threading
 import time
 
-from . import defaults
+from . import defaults, services
 from .asr.limits import MAX_CAPTURE_SECONDS
 from .config import current
+from .features import register
 from .judges import resume as resume_rules
 from .memory.lists import RECENT_INTERACTION_LIMIT
+from .planner.actions import CATALOG
 from .planner.contract import Cancelled, CloudUnavailable
 from .rules import Decision, default_rules, first_answer_rule, unavailable_reply
-from .turn import Lane, SpeculativeTurn, limits as turn_limits
+from .turn import SpeculativeTurn, limits as turn_limits
 
 # A name said or answered this recently is in use: the recogniser favours it more.
 RECENT_NAME_S = 300
@@ -66,6 +69,9 @@ class Assistant:
         folder.
     skills: the saved skills (skills.store.SkillStore; `assistant.custom_skills`).
         Default: in the data folder.
+    features: what it can do beyond talking (features.Feature), in the order they are asked.
+        Default: the services of the user's own accounts (services.services(): the calendar,
+        travel times, music). `[*services(), MyFeature()]` adds one.
     config: the data folder (config.Config). Default: `config.current()`.
     log: `log(event, **fields)` for the pipeline's events. Default: none.
 
@@ -123,11 +129,14 @@ class Assistant:
         skills=None,
         config=None,
         log=None,
+        features=None,
     ):
         self.config = config or current()
         self.log = log or (lambda *a, **kw: None)
         self.rules = default_rules() if rules is None else list(rules)
-        self._planner = planner
+        self.features = list(services.services() if features is None else features)
+        register(self.features)
+        self.planner = planner
         self._asr = asr
         self._own_asr = False
         self._tts = tts
@@ -158,12 +167,15 @@ class Assistant:
     @property
     def planner(self):
         if self._planner is None:
-            self._planner = defaults.planner(self.config, self.log)
+            self.planner = defaults.planner(self.config, self.log)
         return self._planner or None
 
     @planner.setter
     def planner(self, value):
         self._planner = value
+        if hasattr(value, "features"):
+            # The planner offers what this assistant can carry out.
+            value.features = self.features
 
     @property
     def asr(self):
@@ -190,7 +202,6 @@ class Assistant:
         one per reply, from tts.styles.VOICES (plan["voice"], planner.actions.CATALOG.voices),
         and the planner is told how. An integration that set its own choices keeps them."""
         if voice and getattr(voice, "styles", False) is True:
-            from .planner.actions import CATALOG
             from .tts.styles import VOICES
 
             if CATALOG.voices == ("normal",):
@@ -366,7 +377,7 @@ class Assistant:
             reason=getattr(error, "reason", None),
             retry_at=getattr(error, "retry_at", None),
         )
-        return unavailable_reply(error, self.validate_plan), {
+        return unavailable_reply(error, CATALOG.validate_plan), {
             "planner": self.rules_name + ".cloud_unavailable",
             "cloud_retry_at": getattr(error, "retry_at", None),
             "planner_total_ms": round((time.perf_counter() - started) * 1000, 2),
@@ -529,6 +540,12 @@ class Assistant:
 
     def begin(self, session, owner):
         """A turn starts on `session` (a DeviceSession): the turn that will hear and answer it."""
+        for feature in self.features:
+            feature.begin(session)
+        return self.new_turn(session, owner)
+
+    def new_turn(self, session, owner):
+        """The turn itself, once every feature knows that a request begins."""
         self.expect_words(session)
         # Planner processes are started when listening starts, not kept idle between turns,
         # for the kind of request the device's state makes likely (expected_custom).
@@ -542,6 +559,18 @@ class Assistant:
             if callable(getattr(part, "close", None)):
                 part.close()
 
+    # The features (assistant_server.features) the turn asks.
+
+    def feature_of(self, action):
+        """The feature whose action it is, or None (a saved skill's, or the device's)."""
+        return next((feature for feature in self.features if action in feature.actions), None)
+
+    def close_screens(self, keep=None):
+        """Another screen is about to be shown: the features' screens close (but `keep`'s)."""
+        for feature in self.features:
+            if feature is not keep:
+                feature.close_screen()
+
     # Hooks: who is speaking.
 
     def people_source(self, session):
@@ -554,30 +583,16 @@ class Assistant:
 
     # Hooks: what the planner is given (AssistantTurn.read_context, in this order).
 
-    def observe_state(self, turn, state):
-        """The device's state as read, before the clock is added: change it in place."""
-
-    def memory_context(self, turn, state):
-        """After the user's profile: more of what is remembered."""
-
     def claims_request(self, turn, state):
         """True when an integration's own mode holds this request: the saved skills are not
-        offered and add_context is not called."""
+        offered and the features put in no context."""
         return False
-
-    def add_context(self, turn, state):
-        """Beside the saved skills: what else is on the device (a screen) and request flags."""
 
     def finish_context(self, turn, state):
         """The last word on the state (a location, say): returns the state to use."""
         return state
 
     # Hooks: where a request goes.
-
-    def lane(self, turn, text, state, custom):
-        """An integration's claim on the request before the rules (`Lane`). `custom`: the
-        request belongs to the saved skills (they claim it themselves)."""
-        return Lane()
 
     def classify(self, text, state):
         """The command rules' decision on a request (a device command said in full): the
@@ -621,48 +636,15 @@ class Assistant:
 
     # Hooks: the plan.
 
-    def planner_data(self, turn, timing):
-        """The planner's metrics for this turn: an integration takes its own data out of
-        them (screens to draw) and keeps it in turn.extras."""
-        return timing
-
-    def validate_plan(self, plan):
-        from .planner.actions import CATALOG
-
-        return CATALOG.validate_plan(plan)
-
-    def check_plan(self, turn, plan, text, state):
-        """The integration's checks of a validated plan: returns the plan to carry out
-        (raise ValueError to refuse it)."""
-        return plan
-
     def redo_after_echo(self, action):
         """Whether an action of a reply cut short by its own echo is carried out again."""
         return False
 
-    def on_commit(self, turn, plan):
-        """The plan is committed and about to be carried out and spoken."""
-
     # Hooks: actions.
-
-    def perform(self, turn, action, value, identity):
-        """Carry out an integration's own action ({"status", "state"}), or None to leave it
-        to the saved skills or the device."""
-        return None
-
-    def screen_covered(self):
-        """True when an integration's screen covers the saved skill's (no "working" sign)."""
-        return False
-
-    def close_screens(self):
-        """A saved skill's screen is about to be shown: an integration's screens close."""
 
     def retry_action(self, turn, action, index, result):
         """A device result: an integration may try again (returns the result to use)."""
         return result
-
-    def action_applied(self, turn, action, result):
-        """The device accepted an action."""
 
     def history_actions(self, actions):
         """The actions as the history keeps them (a skill's screen is not repeated)."""

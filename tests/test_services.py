@@ -4,6 +4,7 @@ Fake services and a fake `claude` command: no account, no network, no model."""
 
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,12 +12,13 @@ from unittest import mock
 
 from assistant_server import services
 from assistant_server.config import Config
+from assistant_server.features import Feature, Setup
 from assistant_server.planner import claude_cli
 from assistant_server.planner.actions import CATALOG, ActionSet
 from assistant_server.services import tools as tool_server
 
 
-class Agenda(services.Service):
+class Agenda(Feature):
     name = "agenda"
     title = "Agenda"
     needs = "the user's agenda"
@@ -25,25 +27,25 @@ class Agenda(services.Service):
     reads = ("list_items",)
     writes = ("delete_item",)
 
-    def note(self, config):
+    def note(self, setup):
         return "\nAgenda: read it with list_items."
 
-    def check_call(self, tool, arguments, config):
+    def check_call(self, tool, arguments, setup):
         if arguments.get("folder") == "private":
             raise RuntimeError("Folder outside the choice")
 
 
-class Ferry(services.Service):
+class Ferry(Feature):
     name = "ferry"
     title = "Ferry times"
     needs = "ferry crossings"
     missing = "Ferry times aren't set up yet: add the ferry key to the data folder."
     tools = ({"name": "ferry_times", "description": "Ferry times.", "inputSchema": {"type": "object"}},)
 
-    def set_up(self, config, connectors):
-        return (config.planner / "ferry.key").exists()
+    def ready(self, setup):
+        return (setup.config.planner / "ferry.key").exists()
 
-    def call(self, tool, arguments, config):
+    def call(self, tool, arguments, setup):
         if arguments.get("port") == "nowhere":
             raise ValueError("Unknown port")
         if arguments.get("port") == "down":
@@ -51,20 +53,21 @@ class Ferry(services.Service):
         return {"next": "09:10", "port": arguments.get("port")}
 
 
-class Records(services.Service):
+class Records(Feature):
     name = "records"
     title = "Records"
     needs = "playing a record"
     missing = "Records aren't connected yet: connect Records in your Claude account."
     connector = "Records"
     reads = ("search",)
-    action = "records.play"
+    device_action = "records.play"
 
-    def check_plan(self, plan, results):
-        found = "".join(str(result) for _, result in results)
+    def finish(self, plan, state, results, extras):
+        found = "".join(str(call["result"]) for call in results)
         for action in plan["actions"]:
             if action["action"] == "records.play" and action["arguments"]["id"] not in found:
                 raise ValueError("A record played must come from this request's search")
+        return plan
 
 
 AGENDA, FERRY, RECORDS = Agenda(), Ferry(), Records()
@@ -80,10 +83,13 @@ class ServicesTestCase(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def setup(self, connectors=(), device=()):
+        return Setup(self.config, list(connectors)).of((AGENDA, FERRY, RECORDS), device)
+
 
 class FlagsTests(ServicesTestCase):
     def test_a_service_set_up_is_offered_read_only_and_every_other_connector_is_refused(self):
-        allowed, refused, note = services.flags(["agenda"], ["Agenda", "Mail"], self.config, {})
+        allowed, refused, note = services.flags(self.setup(["Agenda", "Mail"]))
         self.assertEqual(allowed, ["mcp__claude_ai_Agenda__list_items"])
         self.assertIn("mcp__claude_ai_Agenda__delete_item", refused)
         self.assertIn("mcp__claude_ai_Mail", refused)
@@ -92,55 +98,57 @@ class FlagsTests(ServicesTestCase):
         self.assertNotIn("agenda (", note)
 
     def test_a_service_not_set_up_gets_its_sentence_and_nothing_to_call(self):
-        allowed, refused, note = services.flags([], ["Agenda"], self.config, {})
+        allowed, refused, note = services.flags(self.setup(["Mail"]))
         self.assertEqual(allowed, [])
-        self.assertIn("mcp__claude_ai_Agenda", refused)
+        self.assertEqual(refused, ["mcp__claude_ai_Mail"])
         self.assertIn('agenda (the user\'s agenda): say "%s"' % AGENDA.missing, note)
         self.assertIn('ferry (ferry crossings): say "%s"' % FERRY.missing, note)
         self.assertIn("never silence", note)
         self.assertEqual(note.count("Not set up on this install"), 1)
 
     def test_a_service_that_needs_a_device_action_applies_only_to_a_device_that_declared_it(self):
-        allowed, refused, note = services.flags(["records"], ["Records"], self.config, {})
+        allowed, refused, note = services.flags(self.setup(["Records"]))
         self.assertNotIn("records", note)
         self.assertIn("mcp__claude_ai_Records", refused)
-        allowed, refused, note = services.flags(["records"], ["Records"], self.config, {"records.play": {}})
+        allowed, refused, note = services.flags(self.setup(["Records"], {"records.play": {}}))
         self.assertEqual(allowed, ["mcp__claude_ai_Records__search"])
-        allowed, refused, note = services.flags([], [], self.config, {"records.play": {}})
+        allowed, refused, note = services.flags(self.setup([], {"records.play": {}}))
         self.assertIn(RECORDS.missing, note)
 
     def test_with_every_service_set_up_there_is_no_rule_about_missing_ones(self):
         (self.config.planner / "ferry.key").write_text("k")
-        ready = services.ready(self.config, ["Agenda", "Records"])
-        self.assertEqual(ready, ["agenda", "ferry", "records"])
-        self.assertNotIn("Not set up", services.flags(ready, [], self.config, {"records.play": {}})[2])
+        setup = self.setup(["Agenda", "Records"], {"records.play": {}})
+        self.assertEqual(setup.ready, [AGENDA, FERRY, RECORDS])
+        self.assertNotIn("Not set up", services.flags(setup)[2])
 
     def test_set_up_is_decided_from_the_connectors_and_the_key_file(self):
-        self.assertEqual(services.ready(self.config, []), [])
-        self.assertEqual(services.ready(self.config, ["Agenda"]), ["agenda"])
+        self.assertEqual(self.setup().ready, [])
+        self.assertEqual(self.setup(["Agenda"]).ready, [AGENDA])
         (self.config.planner / "ferry.key").write_text("k")
-        self.assertEqual(services.local_ready(self.config), ["ferry"])
+        self.assertEqual(self.setup().ready, [FERRY])
         self.assertEqual(
             [(s.name, ready) for s, ready, _ in services.status(self.config, ["Records"])],
             [("agenda", False), ("ferry", True), ("records", True)],
         )
 
     def test_a_tool_name_finds_its_service(self):
-        self.assertEqual(services.owner("mcp__claude_ai_Agenda__list_items"), (AGENDA, "list_items"))
-        self.assertEqual(services.owner("mcp__services__ferry_times"), (FERRY, "ferry_times"))
-        self.assertEqual(services.owner("mcp__services__other"), (None, None))
-        self.assertEqual(services.owner("WebSearch"), (None, None))
+        for name, found in (
+            ("mcp__claude_ai_Agenda__list_items", (AGENDA, "list_items")),
+            ("mcp__services__ferry_times", (FERRY, "ferry_times")),
+            ("mcp__services__other", (None, None)),
+            ("WebSearch", (None, None)),
+        ):
+            self.assertEqual(services.owner((AGENDA, FERRY, RECORDS), name), found)
 
 
 class PlannerTests(ServicesTestCase):
     def planner(self, connectors=()):
         planner = claude_cli.ClaudeCLIPlanner(directory=self.config.planner, config=self.config)
         planner.connectors = list(connectors)
-        planner.local_services = services.local_ready(self.config)
         return planner
 
     def command(self, planner):
-        command = planner._command(claude_cli.Key())
+        command = planner._command(planner.setup(claude_cli.Key()))
         return command, command[command.index("--system-prompt") + 1]
 
     def test_the_default_planner_tells_the_model_which_services_are_not_set_up(self):
@@ -159,7 +167,10 @@ class PlannerTests(ServicesTestCase):
         planner = self.planner(["Agenda", "Mail"])
         servers = planner.tool_servers()
         self.assertEqual(servers["services"]["args"], ["-m", "assistant_server.services.tools"])
-        self.assertEqual(servers["services"]["env"], {"ASSISTANT_SERVER_DATA": str(self.config.data)})
+        told = servers["services"]["env"]
+        self.assertEqual(told["ASSISTANT_SERVER_DATA"], str(self.config.data))
+        self.assertEqual(told["ASSISTANT_SERVER_FEATURES"], Ferry.__module__ + ":Ferry")
+        self.assertIn(str(Path(services.__file__).parents[2]), told["PYTHONPATH"].split(":"))
         command, system = self.command(planner)
         self.assertNotIn("Not set up", system)
         allowed = command[command.index("--allowedTools") + 1 : command.index("--disallowedTools")]
@@ -197,7 +208,8 @@ class PlannerTests(ServicesTestCase):
 
     def test_service_calls_are_labelled_checked_and_their_results_kept_for_the_plan(self):
         planner = self.planner(["Agenda", "Records"])
-        timing, open_tools, request = mock.Mock(), {}, {"service_calls": {}}
+        timing, open_tools = mock.Mock(), {}
+        request = {"calls": {}, "setup": planner.setup()}
         call = {"type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Records__search", "input": {}}
         planner._on_block(
             "assistant", call, timing, open_tools, {"web_calls": 0}, lambda *a, **k: None, request
@@ -223,15 +235,16 @@ class PlannerTests(ServicesTestCase):
             planner._on_block("assistant", refused, timing, open_tools, {}, lambda *a, **k: None, request)
 
     def test_a_fresh_process_waits_for_the_connectors_only_while_they_are_in_use(self):
-        worker = mock.Mock(started=claude_cli.time.monotonic())
         cancel = claude_cli.threading.Event()
         planner = self.planner([])
+        worker = mock.Mock(started=claude_cli.time.monotonic(), setup=planner.setup())
         planner.CONNECTOR_SETTLE_S = 0.3
         started = claude_cli.time.monotonic()
         planner._before_send(worker, {}, cancel, {})
         self.assertLess(claude_cli.time.monotonic() - started, 0.1)
         planner = self.planner(["Agenda"])
         planner.CONNECTOR_SETTLE_S = 0.3
+        worker.setup = planner.setup()
         planner._before_send(worker, {}, cancel, {})
         self.assertGreaterEqual(claude_cli.time.monotonic() - worker.started, 0.3)
 
@@ -239,7 +252,10 @@ class PlannerTests(ServicesTestCase):
 class ToolServerTests(ServicesTestCase):
     def run_server(self, *messages):
         out = io.StringIO()
-        with mock.patch.object(tool_server, "current", return_value=self.config):
+        with (
+            mock.patch.object(tool_server, "current", return_value=self.config),
+            mock.patch.dict(os.environ, ASSISTANT_SERVER_FEATURES=Ferry.__module__ + ":Ferry"),
+        ):
             tool_server.main([json.dumps(m) + "\n" for m in messages], out)
         return [json.loads(line) for line in out.getvalue().splitlines()]
 
