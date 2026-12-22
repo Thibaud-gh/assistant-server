@@ -190,7 +190,7 @@ class BreezeVoice:
                         process.terminate()
                     except ProcessLookupError:
                         pass
-                    self.log("tts.worker.protocol_error", error=type(error).__name__)
+                    self.log("tts.worker.protocol_error", error=type(error).__name__, detail=str(error)[:200])
                 finally:
                     # Nonblocking insertion isn't required: every live RPC polls
                     # the process as well, so a full queue cannot hide its death.
@@ -330,7 +330,7 @@ class BreezeVoice:
                 # gone, so auxiliary ASRs may safely return to the GPU.
                 if self.process is not None:
                     raise
-                self.log("tts.breeze.worker_reset", error=type(error).__name__)
+                self.log("tts.breeze.worker_reset", error=type(error).__name__, detail=str(error)[:200])
                 return {"worker_reset": True}
             self.log("tts.breeze.parked", **stats)
             return stats

@@ -1038,4 +1038,11 @@ class SpeechEndpoint:
                     self._wake(*data)
         except Exception as error:
             self.closed.set()
-            self.callback("error", {"reason": "desktop_endpoint_model_error", "error": type(error).__name__})
+            self.callback(
+                "error",
+                {
+                    "reason": "desktop_endpoint_model_error",
+                    "error": type(error).__name__,
+                    "detail": str(error)[:300],
+                },
+            )

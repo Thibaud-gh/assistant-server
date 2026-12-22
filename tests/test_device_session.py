@@ -231,6 +231,18 @@ class EchoTests(SessionTest):
         self.assertEqual(self.assistant.sources, ["button", "bargein"])
         self.assertIn("stop", self.device.calls)
 
+    def test_speech_over_a_reply_recognised_late_keeps_its_last_seconds(self):
+        # The voice check first passed 9 s after the person began: more than the stream
+        # keeps. The request goes on without its first words; it was lost, with the reply.
+        self.make(listen_ms=0, reply_frames=100, echo_cancelled=True, stop=self.device.stop)
+        turn = self.start_reply()
+        self.say(9 * 50)
+        self.resume_over_the_reply(turn)
+        self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
+        heard = self.asr.turns[self.assistant.turns[1].owner].count
+        self.assertEqual(heard, 7 * 16000)
+        self.assertEqual([fields for event, fields in self.logged if "error" in event], [])
+
     def test_echo_cancellation_may_come_later(self):
         session = self.make(listen_ms=0, reply_frames=100)
         self.assertFalse(session.echo_cancelled)

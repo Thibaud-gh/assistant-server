@@ -213,6 +213,21 @@ class ReviewFixTests(unittest.TestCase):
     def test_a_question_s_answer_is_a_follow_up_for_the_assistant(self):
         self.assertEqual(Trigger.FOLLOW_UP.value, "followup")
 
+    def test_an_endpoint_that_fails_says_why(self):
+        told = []
+
+        def callback(kind, data):
+            told.append((kind, data))
+            if kind == "endpoint":
+                raise ValueError("outside the kept audio")
+
+        endpoint = SpeechEndpoint(TurnModels(), callback, detector=ScoreStream())
+        self.addCleanup(endpoint.close)
+        endpoint.feed(speech(40))
+        endpoint.feed(speech(120, 0))
+        self.assertTrue(wait(lambda: told and told[-1][0] == "error"))
+        self.assertEqual(told[-1][1]["detail"], "outside the kept audio")
+
     def test_a_carried_device_end_reaches_the_package_endpoint_as_its_score(self):
         seen = []
         endpoint = type("E", (), {"device_score": lambda self, sample, p: seen.append((sample, p))})()
