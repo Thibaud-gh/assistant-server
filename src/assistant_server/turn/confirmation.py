@@ -75,8 +75,6 @@ class Confirmation:
         the transcript to be confirmed. The final transcript confirms it afterwards
         (`result`), and more speech before limits.SETTLE_S continues the same sentence."""
         turn = self.turn
-        if not getattr(turn.session, "ready_response", False):
-            return
         child.wait_barge()
         turn.judging.wait(child)
         with turn.lock:
@@ -113,8 +111,6 @@ class Confirmation:
 
     def ready(self, child):
         turn = self.turn
-        if not getattr(turn.session, "ready_response", False):
-            return
         child.wait_barge()
         refresh = getattr(turn.session, "refresh_input", None)
         while True:

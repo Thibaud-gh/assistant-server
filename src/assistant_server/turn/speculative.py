@@ -489,7 +489,7 @@ class SpeculativeTurn(AssistantTurn):
             self.mark("confirmed")
             child.confirmed.set()
             if not child.commit.is_set():
-                # Not committed early (a device without ready_response): committed here.
+                # Not committed early: committed here.
                 self._hand_over(child)
                 child.commit.set()
         elif same and child.early and (not alternatives or self.same_command(child, alternatives)):

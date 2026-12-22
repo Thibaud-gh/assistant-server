@@ -677,11 +677,7 @@ class _Adapter:
         self.session._queue(self.session._stopped, turn_id)
         return True
 
-    def continue_turn(
-        self, turn_id, start_sample, reason, interactive, pause_playback=False, next_turn_id=None
-    ):
-        if next_turn_id is None:
-            return False
+    def continue_turn(self, turn_id, start_sample, reason, interactive, pause_playback, next_turn_id):
         source = "followup" if interactive else "bargein"
         self.session._queue(self.session._hand_over, turn_id, next_turn_id, source, bool(pause_playback))
         return True

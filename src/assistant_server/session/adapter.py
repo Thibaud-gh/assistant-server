@@ -35,7 +35,7 @@ class Speech:
     """One piece of speech the engine plays through the adapter, frame by frame."""
 
     turn_id: str
-    speech_id: str | None  # set when the device reports drained speech by id (interim speech)
+    speech_id: str  # how the device names it when it reports interim speech drained
     interim: bool = False  # an acknowledgement; more speech follows
     state: Any = None  # the adapter's own per-speech state (an encoder, a stream)
 
@@ -63,13 +63,12 @@ class DeviceAdapter(Protocol):
         start_sample: int,
         reason: str,
         interactive: bool,
-        pause_playback: bool = False,
-        next_turn_id: str | None = None,
+        pause_playback: bool,
+        next_turn_id: str,
     ) -> bool: ...
 
-    # The speaker went on (`interactive`: a new request in the window after a reply). With
-    # `next_turn_id` (one capture stream across turns) the device hands its stream over: it
-    # ends `turn_id` (turn_cancelled with continuous_capture) and starts `next_turn_id`
+    # The speaker went on (`interactive`: a new request in the window after a reply), on the
+    # one capture stream that spans turns: the device hands it over. It ends `turn_id` (turn_cancelled with continuous_capture) and starts `next_turn_id`
     # (start_turn with continuous=True), or lets TurnEngine.hand_over do both.
     # `start_sample` is TurnEngine.LEAD_IN samples after the engine's origin for the new
     # turn, for a device that keeps 0.2 s of lead-in before the onset it is given.

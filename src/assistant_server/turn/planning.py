@@ -305,8 +305,7 @@ class Planning:
             prestarted=timing.get("claude_prewarmed"),
             process_age_ms=timing.get("claude_process_age_ms"),
         )
-        if turn.progress_voice:
-            turn.progress_voice.final_ready.set()
+        turn.progress_voice.final_ready.set()
         turn.metrics.update(assistant.planner_data(turn, timing))
         planner = timing.get("planner", "")
         planner_label = assistant.planner_label(planner) or assistant.label
@@ -340,8 +339,7 @@ class Planning:
             turn.signal("tool", name, state=state, **kw)
             return
         if event == "planner.commentary":
-            if turn.progress_voice:
-                turn.progress_voice.submit(kw.get("text", ""))
+            turn.progress_voice.submit(kw.get("text", ""))
             return
         label = kw.pop("planner_label", assistant.label)
         turn.signal(

@@ -187,8 +187,6 @@ class StreamingTests(unittest.TestCase):
 class Ending(Session):
     """A device that commits a capture when asked, and records what happens to it."""
 
-    ready_response = True
-
     def __init__(self):
         super().__init__(True)
         self.committed = threading.Event()
