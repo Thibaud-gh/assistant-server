@@ -52,10 +52,6 @@ class DeviceScore:
         `low` and `high` (inclusive)."""
         return Continuation(None)
 
-    def voiced(self, low, high):
-        """Whether the device heard voice in [low, high) (EndRules.device_voicing)."""
-        return False
-
 
 class ScoreStream(DeviceScore):
     """The plain device score: `observe((sample, p))` for each `device_score(sample, p)`.
@@ -98,6 +94,3 @@ class ScoreStream(DeviceScore):
             return Continuation(None)
         best = max(values)
         return Continuation(best, best >= self.sure, {"device_continued": round(best, 3)})
-
-    def voiced(self, low, high):
-        return any(low <= n < high and p <= self.begin for n, p in self.scores)

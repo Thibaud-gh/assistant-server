@@ -10,8 +10,8 @@ device's own detector read as one score with one weight per device.
 - `EndRules`, `ResumeRules` (rules.py): the evidence arithmetic both use, shared with
   the benchmarks. `ResumeSettings`: a per-install voice floor read from a file.
 - `DeviceScore`, `ScoreStream`, `Continuation` (device.py): the device score.
-- free.py: `SpeechEnd`, `ResumeEvidence` and `OnsetTracker`, a second device-free design
-  (a silence ladder on a turn-end score; acoustic onset and loudness for resume).
+- free.py: `SpeechEnd`, `ResumeEvidence` and `OnsetTracker`, what decides without a device
+  score (a learned end of speech; acoustic onset and loudness for resume).
 
 """
 

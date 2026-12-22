@@ -247,7 +247,7 @@ class EndRules:
     The end is proposed when the weighted mean reaches `threshold` after at least
     `min_silence_s` of silence, and in any case after `max_silence_s`. The resume rule
     (ResumeRules) then decides whether the person went on. Without a device score
-    (`device_weight` 0) the endpoint uses the learned end instead (free.LEARNED).
+    (`device_weight` 0) the endpoint uses the learned end instead (free.LEARNED_MODEL).
     """
 
     # How much this device's detector counts, for both the end of speech and the resume

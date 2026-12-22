@@ -322,7 +322,7 @@ class BreezeVoice:
     def share_gpu(self, recognisers):
         """Take turns on the GPU with `recognisers` (asr.recognisers.Recognisers): they park
         this voice while they work, and it activates before each reply. Before any capture."""
-        recognisers.set_speech_backend(self, offload_aux=False, overlap=self.resident)
+        recognisers.set_speech_backend(self, overlap=self.resident)
         self.gpu = recognisers
 
     def prepare(self):

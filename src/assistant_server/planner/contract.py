@@ -291,13 +291,13 @@ STABLE_KEYS = ("user_profile", "long_term_memory", "saved_skills")
 CATALOG_KEYS = ("name", "description", "interactive", "triggers")
 
 
-def turn_input(text, state, read_only=False, known=None, history=None):
+def turn_input(text, state, known=None, history=None):
     """The JSON user turn: request, context and fresh device state (no `_` flags).
     known: the stable parts the planner already has (its core session): those that
     are unchanged are left out, those that changed are sent.
     history: the exchanges to send when the planner's session already holds the others
     (planner.sessions, a conversation's session): only those, and none when it holds all."""
-    message = _turn_input(text, state, read_only)
+    message = _turn_input(text, state)
     if history is not None:
         if history:
             message["recent_interactions"] = with_ages(history)
@@ -315,7 +315,7 @@ def stable_context(state):
     return {key: message[key] for key in STABLE_KEYS if key in message}
 
 
-def _turn_input(text, state, read_only=False):
+def _turn_input(text, state):
     state = as_heard(state)
     notes = turn_notes(state)
     custom = state.get("custom_skill")
@@ -332,11 +332,6 @@ def _turn_input(text, state, read_only=False):
     return {
         **({"saved_skills": catalog} if catalog is not None else {}),
         "request": text,
-        **(
-            {"response_mode": "information_only: answer the request; no device changes or preference saves"}
-            if read_only
-            else {}
-        ),
         "recent_interactions": with_ages(state.get("recent_interactions", [])),
         "user_profile": profile,
         "long_term_memory": state.get("long_term_memory", []),

@@ -1,7 +1,7 @@
 """A DeviceSession with nothing injected: the package's own end of speech, for any device.
 
 The session builds its own SpeechEndpoint: without a device score the learned end of
-speech (endpoint.free.LEARNED) on a fresh streaming end-of-turn stream per capture, with
+speech (endpoint.free.LEARNED_MODEL) on a fresh streaming end-of-turn stream per capture, with
 one the fused rule. Whole turns run from a FileDevice (synthetic audio) through the real
 endpoint code, with stand-ins for the CPU models (loud audio is speech) so no model file
 is needed, and a scripted recogniser. Also: the window after a reply without echo

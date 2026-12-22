@@ -81,30 +81,12 @@ def audio_levels(frames):
     )
 
 
-class DeviceActions:
-    """The device's state and declared actions, as an assistant turn asks for them
-    (`engine.gateway.dispatch(request)`), from the adapter's optional `state()` and
-    `perform(action, arguments, request_id)`."""
-
-    def __init__(self, device):
-        self.device = device
-
-    def dispatch(self, request):
-        action = request.get("action")
-        if action == "skills.state":
-            state = getattr(self.device, "state", None)
-            return {"status": "completed", "state": dict(state()) if callable(state) else {}}
-        perform = getattr(self.device, "perform", None)
-        if not callable(perform):
-            return {"status": "unavailable"}
-        result = perform(action, dict(request.get("arguments") or {}), request.get("request_id"))
-        return result if isinstance(result, dict) else {"status": str(result)}
-
-
 class TurnEngine:
     """The turn state machine for one device connection (see the module docstring)."""
 
-    # Device state and actions for the assistant's turns (DeviceActions), or None.
+    # The device's state and actions for the assistant's turns: an object whose
+    # dispatch(request) answers "skills.state" and carries out the device's own actions.
+    # Whoever builds the engine sets it (DeviceSession does).
     gateway = None
 
     # (Endpoint class, ResumeRules class), when the engine decides end of speech itself.
@@ -112,8 +94,6 @@ class TurnEngine:
     # The CPU models of the package's own endpoint (endpoint.models.EndpointModels, or any
     # object with `turn` and `turn_stream()`); None: those of the data folder.
     models = None
-    # A local sink for the microphone audio (a speaker to monitor it), or None.
-    monitor_output = None
     # The voice bar in the window after a reply when demo_people() gives stand-in voices.
     DEMO_WINDOW_SPEAKER = None
     # Samples of audio before a speech onset a handed-over turn starts with (0.2 s): a
@@ -169,7 +149,6 @@ class TurnEngine:
         )
         self.endpoint_types = endpoint
         self.models = models
-        self.gateway = DeviceActions(adapter)
         self._init_state(log or (lambda event, **fields: None), assistant, asr, recordings)
         self.closes_window = True
         self.echo_cancellation = bool(echo_cancellation)
@@ -249,15 +228,11 @@ class TurnEngine:
         # current capture stream began on that clock (for device_score positions).
         self.fed = 0
         self.stream_base = 0
-        # The turn whose capture its wake word opened (start_turn, not a handoff), and what
-        # the wake word's own audio is used for (wake_audio), read once:
-        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0 turns its use for the speaker's name off.
-        # Its use by the recogniser is experimental and off unless
-        # ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=1: on a first check it heard no short
-        # request better, and sometimes merged the wake word into the request.
+        # The turn whose capture its wake word opened (start_turn, not a handoff), and whether
+        # the wake word's own audio helps name its speaker (wake_audio; off with
+        # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0).
         self.wake_capture = None
         self.wake_naming = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_NAMING", "1") != "0"
-        self.wake_recognition = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION") == "1"
 
     @property
     def adapter(self):
@@ -281,12 +256,8 @@ class TurnEngine:
         """What an assistant turn sends its device: its progress and its end."""
         data = dict(data or {})
         turn = data.get("session", owner)
-        if name == "assistant.done":
-            return self._tell(owner, scope, self.adapter.end_turn, turn, data)
-        if name == "assistant.event":
-            return self._tell(owner, scope, self.adapter.show_progress, turn, data)
-        handler = getattr(self.adapter, "event", None)
-        return self._tell(owner, scope, handler, name, data) if callable(handler) else False
+        call = {"assistant.done": self.adapter.end_turn, "assistant.event": self.adapter.show_progress}[name]
+        return self._tell(owner, scope, call, turn, data)
 
     # Plug-in points. A device adapter overrides what it supports.
 
@@ -583,9 +554,6 @@ class TurnEngine:
             return bool(endpoint is not None and endpoint.cross_talk())
         except Exception:
             return False
-
-    # The device keeps the microphone open after a reply when it is told how long.
-    listens_after_reply = True
 
     def offer_listening(self, owner, quiet_ms):
         """After the reply to this turn, more speech needs no wake word for quiet_ms."""
@@ -1434,11 +1402,7 @@ class TurnEngine:
         where the turn's own audio begins (a device whose stream starts before the wake word
         has ended passes the clip cut there, so nothing is heard twice), starting a moment
         before the word. It may come at any time while the turn's capture is open; its
-        speech then counts as the request's first for its name (SpeechEndpoint.wake_audio),
-        and, with ASSISTANT_SERVER_WAKE_AUDIO_RECOGNITION=1 (experimental, off by default),
-        the main recogniser's later hearings have it in front (the recogniser's
-        `lead_in(pcm)`, when it has one: asr.recognisers.AudioTurn.lead_in), the wake word
-        it writes first removed from the text and every position still the turn's own audio's.
+        speech then counts as the request's first for its name (SpeechEndpoint.wake_audio).
         Only the capture the wake word opened takes it: never a handoff (a follow-up or a
         barge-in) or a capture that inherited another's speech. Returns the uses it was
         given to; a turn unknown or over drops it. `speech_from`: the sample of `pcm` where
@@ -1463,10 +1427,6 @@ class TurnEngine:
             if self.wake_naming and callable(getattr(endpoint, "wake_audio", None)):
                 endpoint.wake_audio(pcm, speech_from)
                 uses.append("naming")
-            asr_turn = self.asr_turn
-            if self.wake_recognition and callable(getattr(asr_turn, "lead_in", None)):
-                if asr_turn.lead_in(pcm):
-                    uses.append("recognition")
             self.log("wake_audio.given", session=turn, samples=len(pcm), speech_from=speech_from, uses=uses)
             return uses
 
@@ -1505,8 +1465,6 @@ class TurnEngine:
             carrier.feed(frame)
         if self.turn_endpoint:
             self.turn_endpoint.feed(frame)
-        if self.monitor_output is not None:
-            self.monitor_output.write(frame)
         if self.session is not None:
             # Retain at most the current bounded utterance, never an idle-room stream.
             if len(self.frames) >= MAX_FRAMES:

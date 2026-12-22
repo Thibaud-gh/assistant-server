@@ -325,14 +325,6 @@ class SkillStore:
             skill = self._open_skill()
             return bool(skill and skill.get("interactive"))
 
-    def hears(self):
-        """What the saved skill open on screen asks to hear (skills.hearing): ("numbers",)
-        or nothing."""
-        with self.lock:
-            self._sync()
-            skill = self._open_skill()
-            return tuple((skill or {}).get("hears") or ())
-
     def listener(self):
         """The open saved skill's listener (skills.listeners) as (name, hear, data), or None:
         its own file under listeners/ (put there by `install --listener` only), else the

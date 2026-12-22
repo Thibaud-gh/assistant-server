@@ -250,7 +250,6 @@ class Planning:
     def ask(self, text, state, lane, custom):
         """The planner's plan, or a fixed tool's answer (Assistant.ask decides which)."""
         turn, assistant = self.turn, self.turn.assistant
-        effort = None
         fixed_tool = assistant.rule_route(text, state) if lane.fixed_tools else None
         if fixed_tool not in ("weather", "clock", "thanks", "repeat"):
             fixed_tool = None
@@ -259,13 +258,7 @@ class Planning:
             # recogniser now, beside it, whether it is unsure of a word.
             turn.root.confirmation.ask_doubts(turn)
         if fixed_tool:
-            turn.metrics.update(
-                effort_router_skipped="fixed_tool_route",
-                fixed_tool_route=fixed_tool,
-                effort_router_ms=0,
-            )
-        if lane.effort_routing and not fixed_tool:
-            effort = assistant.choose_effort(turn, text, state)
+            turn.metrics["fixed_tool_route"] = fixed_tool
         turn.route = assistant.planner_route
         turn.signal(
             "planner",
@@ -299,7 +292,6 @@ class Planning:
                 state,
                 turn.cancelled,
                 progress=self.progress,
-                effort=effort,
                 # Writing a skill's screen is a long answer.
                 **({"timeout": 120} if custom else {}),
             )
@@ -352,10 +344,6 @@ class Planning:
                 turn.progress_voice.submit(kw.get("text", ""))
             return
         label = kw.pop("planner_label", assistant.label)
-        if kw.get("effort") == "none":
-            kw.pop("effort")
-            turn.signal("planner", label + " · local planning", state="active", **kw)
-            return
         turn.signal(
             "planner",
             (

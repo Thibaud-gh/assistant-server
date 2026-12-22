@@ -174,8 +174,6 @@ class Reply:
     def listen_after(self):
         """Milliseconds the device keeps listening once this reply has been spoken."""
         turn = self.turn
-        if not getattr(turn.session, "listens_after_reply", False):
-            return 0
         if turn.assistant.custom_skills.conversing():
             return limits.BUILDER_QUIET_MS
         # After "stop" the assistant is quiet and deaf until the wake word: what is said

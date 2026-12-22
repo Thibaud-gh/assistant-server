@@ -39,7 +39,6 @@ from typing import NamedTuple
 
 from .. import services
 from ..config import current
-from ..services import connector_tool
 from ..skills.edits import EditRefused, check_edits
 from ..tool_timing import ToolTiming
 from .actions import CATALOG, tolerate_mixed_slots
@@ -286,7 +285,6 @@ class Key(NamedTuple):
     """The shape of a request, which decides its process's command (and so its core)."""
 
     mode: object = False  # the integration's own request shape (mode_of)
-    read_only: bool = False  # an information-only lookup: no actions, no memory updates
     custom: object = False  # custom skills take part
 
 
@@ -429,11 +427,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
 
     def schema(self, key, variant=None):
         """The response schema of a request of this shape."""
-        schema = CATALOG.plan_schema(self.active(key, variant))
-        if key.read_only:
-            for name in ["actions", "memory_updates"]:
-                schema["properties"][name] = {**schema["properties"][name], "maxItems": 0}
-        return tolerate_mixed_slots(schema)
+        return tolerate_mixed_slots(CATALOG.plan_schema(self.active(key, variant)))
 
     def variant(self):
         """What a process was started for besides its key (an integration's demo mode): a
@@ -776,7 +770,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
                 self.release_timer = None
             self.in_turn = True
             if custom is not None:
-                self.pool_key = self.pool_key._replace(read_only=False, custom=custom)
+                self.pool_key = self.pool_key._replace(custom=custom)
             key = self.pool_key
             discard = [w for w in self.pool if not self._usable(w, key)]
             self.pool = [w for w in self.pool if self._usable(w, key)]
@@ -829,40 +823,22 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             return worker, True
         return self._worker(key), False
 
-    def invalidate(self):
-        # Every request is a fresh fork; nothing to retire.
-        pass
-
-    def select_effort(self, text):
-        return self.effort
-
     # ---- one request ---------------------------------------------------------------
-    def ask(
-        self,
-        text,
-        state,
-        cancel=None,
-        progress=lambda *a, **kw: None,
-        timeout=50,
-        effort=None,
-        read_only=False,
-    ):
+    def ask(self, text, state, cancel=None, progress=lambda *a, **kw: None, timeout=50):
         state = self.prepare_state(state)
         cancel = cancel or threading.Event()
         if cancel.is_set():
             raise Cancelled()
-        if effort is not None and effort not in {"low", "medium", "high"}:
-            raise ValueError("Invalid routed effort")
         cached = self.cloud_unavailable_error()
         if cached is not None:
             raise cached
         try:
-            return self._ask(text, state, cancel, progress, timeout, read_only)
+            return self._ask(text, state, cancel, progress, timeout)
         except CloudUnavailable as error:
             self._mark_unavailable(error)
             raise
 
-    def _ask(self, text, state, cancel, progress, timeout, read_only):
+    def _ask(self, text, state, cancel, progress, timeout):
         with self.start_lock:
             if not self.started:
                 self.start()
@@ -873,7 +849,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
                 raise Cancelled()
             mode = self.mode_of(state)
             custom = custom_mode_of(state)
-            key = Key(mode, bool(read_only), custom)
+            key = Key(mode, custom)
             worker, prewarmed = self._take(key)
             tools = ToolTiming(progress)
             first = None
@@ -899,7 +875,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
                 covered = {tuple(k) for k in thread["covered"]} if thread else set()
                 sent = [e for e in history if exchange_key(e) not in covered] if thread else None
                 known = thread["stable"] if thread else (core.stable if core else None)
-                worker.send(json.dumps(turn_input(text, state, read_only, known=known, history=sent)))
+                worker.send(json.dumps(turn_input(text, state, known=known, history=sent)))
                 if getattr(worker, "command", None):
                     # The core is made again by code when what it holds changed.
                     self._refresh_core(worker.command, stable)
@@ -988,8 +964,6 @@ class ClaudeCLIPlanner(UsageLimitMemory):
                             self.log("claude.edits_asked_again", reason=asked_again[:300])
                             worker.send(json.dumps({"host_notes": [EDIT_AGAIN % asked_again]}))
                             continue
-                    if read_only and (plan["actions"] or plan["memory_updates"]):
-                        raise ValueError("Information-only lookup proposed an effect")
                     CATALOG.refuse_inactive(
                         plan["actions"], self.active(key, getattr(worker, "variant", None))
                     )
@@ -1030,7 +1004,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             finally:
                 self._end(worker, kill=not finished)
                 # A skill conversation usually continues; anything else returns to plain.
-                self.pool_key = Key(mode, False, custom) if not read_only else Key()
+                self.pool_key = Key(mode, custom)
 
     @staticmethod
     def _tool_started(block, tools, open_tools, counts, progress):

@@ -66,9 +66,6 @@ class SpeculativeTurn(AssistantTurn):
         if previous is not None:
             previous.cancel(reason)
             self.invalidations += 1
-            invalidate = getattr(self.assistant.planner, "invalidate", None)
-            if invalidate:
-                invalidate()
         self.active = None
         return previous
 

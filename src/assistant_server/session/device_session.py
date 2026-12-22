@@ -604,7 +604,6 @@ class _Engine(TurnEngine):
             and getattr(self.assistant, "barge_pause", True)
             and self.echo_cancellation
             and self.capture_continuity
-            and self.capture_source != "replay"
         )
 
     def monitor_ended(self, turn):

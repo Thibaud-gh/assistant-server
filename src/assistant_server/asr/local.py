@@ -215,7 +215,6 @@ class LocalASR:
 
             model_root = current().asr_models
         self.directory = Path(model_root) / name
-        self.cache_reclaims = 0
         self.compact_cache = compact_cache
         from ..models import require
 
@@ -242,26 +241,6 @@ class LocalASR:
             torch.empty(self.reserve_bytes, dtype=torch.uint8, device="cuda") if reserve_vram_mib else None
         )
 
-    def move_to(self, device):
-        """Move an idle adapter only; the Recognisers' GPU lease excludes inference.
-
-        Streaming attention/conv caches belong to generate()'s local model_kwargs,
-        not the adapter. Worker joins discard those before a model can move.
-        Module.to() also moves registered positional/rotary buffers. Processor
-        state stays on CPU and the next turn initializes fresh streaming caches.
-        """
-        torch = self.torch
-        target = torch.device(device)
-        if self.model.device == target:
-            return
-        torch.cuda.synchronize()
-        self.model.to(target)
-        if self.capacity_reservation is not None:
-            self.capacity_reservation = self.capacity_reservation.to(target)
-        torch.cuda.synchronize()
-        if target.type == "cpu":
-            torch.cuda.empty_cache()
-
     @staticmethod
     def validate(audio):
         value = np.asarray(audio, dtype=np.float32)
@@ -284,7 +263,6 @@ class LocalASR:
         unused = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
         if free < 1024 * 1024**2 and unused >= 256 * 1024**2:
             torch.cuda.empty_cache()
-            self.cache_reclaims += 1
             return True
         return False
 

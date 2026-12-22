@@ -31,11 +31,8 @@ class Assistant:
     def rule_route(self, text, state):
         return self.tool
 
-    def choose_effort(self, turn, text, state):
-        return "low"
-
-    def ask(self, text, state, cancel, progress=None, effort=None, **kw):
-        self.asked.append((text, effort, dict(state), kw))
+    def ask(self, text, state, cancel, progress=None, **kw):
+        self.asked.append((text, dict(state), kw))
         progress("planner.tool", tool_name="Search", state="done")
         return {"speech": "Blue light scatters.", "actions": []}, {"planner_total_ms": 5, "planner": "cloud"}
 
@@ -117,21 +114,20 @@ class PlanTests(unittest.TestCase):
         plan = Planning(turn).plan("Close it.", state, routed(custom=True))
         self.assertEqual(plan["actions"], [{"action": "skill.close", "arguments": {"expected_revision": 4}}])
 
-    def test_the_planner_with_its_effort(self):
+    def test_the_planner_is_asked(self):
         turn = Turn()
         plan = Planning(turn).plan("Why is the sky blue?", {}, routed())
-        ((text, effort, state, kw),) = turn.assistant.asked
-        self.assertEqual((text, effort, kw), ("Why is the sky blue?", "low", {}))
+        ((text, state, kw),) = turn.assistant.asked
+        self.assertEqual((text, kw), ("Why is the sky blue?", {}))
         self.assertTrue(plan["validated"])
         self.assertEqual(turn.signs, [True], "the working sign goes up")
         self.assertEqual(turn.marks, ["planner.start", "planner.ready"])
         self.assertEqual(turn.tool_uses, [{"tool_name": "Search", "state": "done"}])
         self.assertFalse(turn.cloud_pending)
 
-    def test_a_fixed_tool_has_no_effort_and_no_sign(self):
+    def test_a_fixed_tool_shows_no_sign(self):
         turn = Turn(Assistant(tool="clock"))
         Planning(turn).plan("What time is it?", {}, routed())
-        self.assertEqual(turn.assistant.asked[0][1], None)
         self.assertEqual(
             (turn.signs, turn.marks[0], turn.metrics["fixed_tool_route"]), ([], "rule.match", "clock")
         )
@@ -141,7 +137,7 @@ class PlanTests(unittest.TestCase):
         Planning(turn).plan(
             "Make a quiz.", {"custom_skill": {"status": "building", "revision": 1}}, routed(custom=True)
         )
-        self.assertEqual(turn.assistant.asked[0][3], {"timeout": 120})
+        self.assertEqual(turn.assistant.asked[0][2], {"timeout": 120})
 
     def test_a_cancelled_turn_does_not_ask(self):
         turn = Turn()

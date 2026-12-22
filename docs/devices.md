@@ -136,6 +136,6 @@ assistant on another.
 adapter. A device whose protocol must follow the engine frame by frame (its own framing of
 the reply audio, its own capture state, its own pause) can instead implement the engine's
 callbacks itself: `assistant_server.session.adapter.DeviceAdapter` lists them. Most devices
-never need this. Such a device declares its page libraries with
+never need this. Such a device sets `gateway` on its engine (its state and actions), declares its page libraries with
 `assistant_server.skills.pages.declare_libraries(...)` and sets `page_libraries = True` on its
 engine for the planner to read their notes.

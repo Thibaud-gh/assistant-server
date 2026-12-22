@@ -7,7 +7,6 @@ class ToolTiming:
     def __init__(self, progress):
         self.progress = progress
         self.active = {}
-        self.records = []
 
     def begin(self, identity, name):
         if identity in self.active:
@@ -26,5 +25,4 @@ class ToolTiming:
             "state": "cancelled" if cancelled else "error" if failed else "complete",
             "duration_ms": round((time.perf_counter() - started) * 1000, 3),
         }
-        self.records.append(row)
         self.progress("planner.tool", **row)

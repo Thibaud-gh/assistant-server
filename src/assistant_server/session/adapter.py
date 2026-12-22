@@ -14,9 +14,9 @@ the device refused it (the engine then treats the turn as gone).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
 
 RATE = 16000  # samples per second, everywhere inside the engine
 FRAME = 320  # samples per frame: 20 ms at 16 kHz
@@ -28,7 +28,6 @@ class Trigger(str, Enum):
     WAKE_WORD = "wakeword"  # the device heard its wake word
     BUTTON = "button"  # a short press: pressed once, not held
     FOLLOW_UP = "followup"  # the reply asked a question and the device listens again
-    REPLAY = "replay"  # a recorded request played in for testing
 
 
 @dataclass
@@ -39,10 +38,8 @@ class Speech:
     speech_id: str | None  # set when the device reports drained speech by id (interim speech)
     interim: bool = False  # an acknowledgement; more speech follows
     state: Any = None  # the adapter's own per-speech state (an encoder, a stream)
-    extra: dict = field(default_factory=dict)
 
 
-@runtime_checkable
 class DeviceAdapter(Protocol):
     """The callbacks an adapter implements. Those that concern ownership are called with the
     engine's lock held: a callback must not block on the engine (queue work instead)."""

@@ -83,9 +83,9 @@ class Recognisers:
         self.calls = []
         self.backend = None
 
-    def set_speech_backend(self, speech, offload_aux=True, overlap=False):
+    def set_speech_backend(self, speech, overlap=False):
         self.backend = speech
-        self.calls.append(("backend", offload_aux, overlap))
+        self.calls.append(("backend", overlap))
 
     @contextmanager
     def speech_lease(self, owner, cancel):
@@ -212,9 +212,7 @@ class WorkerTests(unittest.TestCase):
         recognisers = Recognisers()
         voice, events = self.voice(recognisers)
         list(voice.chunks("Hi.", threading.Event(), owner="turn-1"))
-        self.assertEqual(
-            recognisers.calls, [("backend", False, True), ("lease", "turn-1"), ("released", "turn-1")]
-        )
+        self.assertEqual(recognisers.calls, [("backend", True), ("lease", "turn-1"), ("released", "turn-1")])
         self.assertIn("tts.breeze.parked", [e for e, _ in events])
 
     def test_a_cancelled_reply_stops(self):

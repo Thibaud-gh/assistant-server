@@ -1,10 +1,9 @@
-"""Household voice profile for the resume check: one averaged speaker embedding.
+"""Whose voice it is: which audio the speaker model is given, its scores adjusted for the
+length of speech, and the enrolled people's profiles (averaged speaker embeddings).
 
-A continuation is compared with the words just spoken (often one or two, too
-short to match reliably) and with this profile, and the better score counts.
-It is coarse voice consistency, not identification of a person. The profile is
-a local file built from the household's own recordings; it never leaves the
-desktop.
+A continuation is compared with the words just spoken (often one or two, too short to match
+reliably) and with these profiles, and a request is named from them. It is coarse voice
+consistency. The profiles are local files; they never leave the computer.
 """
 
 import json
@@ -203,14 +202,12 @@ def chunk_ends(rows):
 # samples too. The audio scored is the recording from the start of the first chosen chunk
 # to the end of the last one, pauses inside included (speech_span): a voice was told apart
 # better from its speech with the pauses between its words kept than from the same speech
-# with its pauses cut out. A gap longer than LONGEST_GAP samples (None: no limit) is not
-# kept: with GAP_PARTS "join" the parts on either side are joined, each whole; with "most"
-# only the part with the most speech is kept. One second, joined (12 Dec 2026): as good as
-# no limit on the household's recordings (resume, speaker and naming checks), keeping the
-# part with the most speech was worse, and a request that waited in silence is not given
-# to the model as up to a minute of room noise.
+# with its pauses cut out. A gap longer than LONGEST_GAP samples is not kept: the parts on
+# either side are joined, each whole. One second (12 Dec 2026): as good as no limit on the
+# household's recordings (resume, speaker and naming checks), keeping only the part with the
+# most speech was worse, and a request that waited in silence is not given to the model as up
+# to a minute of room noise.
 LONGEST_GAP = RATE
-GAP_PARTS = "join"
 # The audio given is at most SPAN_LIMIT times the speech chosen: past it, the longest
 # pauses are left out first (the earliest of equal ones), the parts on either side joined
 # as for LONGEST_GAP. The model's time grows with the audio it is given, and a few voiced
@@ -220,7 +217,7 @@ GAP_PARTS = "join"
 SPAN_LIMIT = 2
 
 
-def speech_span(audio, chunks, joined=False, longest_gap=None, gap_parts=None):
+def speech_span(audio, chunks):
     """The audio the speaker model is given for chosen chunks of a recording.
 
     `audio`: the recording (1-D int16). `chunks`: [(start, stop, stretch)], the sample
@@ -229,24 +226,16 @@ def speech_span(audio, chunks, joined=False, longest_gap=None, gap_parts=None):
     from the first one's start to the last one's stop, pauses included, nothing before or
     after. Consecutive chunks of different stretches (speech that is not contiguous by
     nature, such as a request and its continuation after an accepted pause) are kept each
-    whole and joined, without the audio between them. `joined`: the chunks alone, joined
-    (the cut used before 12 Dec 2026, for comparisons). `longest_gap`, `gap_parts`: see
-    LONGEST_GAP (None: the module's values)."""
+    whole and joined, without the audio between them."""
     audio = np.asarray(audio)
     if not len(chunks):
         return np.empty(0, dtype=audio.dtype)
-    if joined:
-        return np.concatenate([audio[start:stop] for start, stop, _ in chunks])
-    longest_gap = LONGEST_GAP if longest_gap is None else longest_gap
-    gap_parts = GAP_PARTS if gap_parts is None else gap_parts
-    if gap_parts not in ("join", "most"):
-        raise ValueError("gap_parts is 'join' or 'most'")
-    # Where a new part starts: a new stretch, a gap over longest_gap, and then the longest
+    # Where a new part starts: a new stretch, a gap over LONGEST_GAP, and then the longest
     # pauses until the span is within SPAN_LIMIT times the voiced samples.
     cuts, pauses, reach = set(), [], chunks[0][1]
     for index, chunk in enumerate(chunks[1:], 1):
         gap = chunk[0] - reach
-        if chunk[2] != chunks[index - 1][2] or (longest_gap is not None and gap > longest_gap):
+        if chunk[2] != chunks[index - 1][2] or gap > LONGEST_GAP:
             cuts.add(index)
         elif gap > 0:
             pauses.append((gap, index))
@@ -264,8 +253,6 @@ def speech_span(audio, chunks, joined=False, longest_gap=None, gap_parts=None):
             parts.append([chunk])
         else:
             parts[-1].append(chunk)
-    if gap_parts == "most" and len(parts) > 1:
-        parts = [max(parts, key=lambda part: sum(stop - start for start, stop, _ in part))]
     return np.concatenate([audio[part[0][0] : max(stop for _, stop, _ in part)] for part in parts])
 
 
@@ -302,9 +289,9 @@ class Speech:
             at += stop - start
         return Speech(self.audio, chosen)
 
-    def span(self, **options):
-        """The audio for the speaker model (speech_span; joined=True: the chunks joined)."""
-        return speech_span(self.audio, self.chunks, **options)
+    def span(self):
+        """The audio for the speaker model (speech_span)."""
+        return speech_span(self.audio, self.chunks)
 
     def compact(self, tag, to_end=False, from_start=False):
         """The same speech in an audio of its own, so spans are unchanged: each stretch from
@@ -389,73 +376,10 @@ def turn_speech(folder, whole=False):
     )
 
 
-def voiced_before_endpoint(folder, whole=False, joined=False):
+def voiced_before_endpoint(folder, whole=False):
     """The audio the speaker model is given for one recorded turn: the span of its chosen
-    speech (turn_speech), pauses kept. `joined`: its chunks joined, as before 12 Dec 2026
-    (for comparisons and tests only)."""
-    return turn_speech(folder, whole).span(joined=joined)
-
-
-def build(models, folders, limit=200):
-    """(unit vector, turns used) from the most recent recorded turns with enough speech."""
-    vectors = []
-    for folder in sorted(folders, key=lambda p: (Path(p) / "session.json").stat().st_mtime, reverse=True):
-        try:
-            speech = turn_speech(folder)
-        except (OSError, ValueError, KeyError):
-            continue
-        if len(speech) >= MINIMUM_TURN:
-            vectors.append(models.speaker(speech[: 2 * RATE].span())[0])
-            if len(vectors) >= limit:
-                break
-    if len(vectors) < 10:
-        raise ValueError("Not enough recorded speech for a voice profile")
-    mean = np.mean(vectors, axis=0)
-    return mean / np.linalg.norm(mean), len(vectors)
-
-
-def save(path, vector, turns):
-    path = Path(path)
-    temporary = path.with_suffix(".new")
-    temporary.write_text(
-        json.dumps(
-            {
-                "model": model_tag(),
-                "turns": turns,
-                "created_at": time.time(),
-                "vector": [float(v) for v in vector],
-            }
-        )
-        + "\n"
-    )
-    temporary.chmod(0o600)
-    temporary.replace(path)
-
-
-def load(path, log=lambda *a, **kw: None):
-    """The stored profile as a unit vector, or None (missing or invalid file, or made with
-    another speaker model: no profile)."""
-    tag = model_tag()
-    try:
-        value = json.loads(Path(path).read_text())
-        if value.get("model") != tag:
-            log(
-                "endpoint.voice_profile_error",
-                reason="other_speaker_model",
-                model=value.get("model"),
-                using=tag,
-            )
-            return None
-        vector = np.asarray(value["vector"], dtype=np.float32)
-        norm = float(np.linalg.norm(vector))
-        if vector.ndim != 1 or len(vector) < 64 or not math.isfinite(norm) or norm < 1e-6:
-            raise ValueError("Invalid voice profile")
-        return vector / norm
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, KeyError, TypeError):
-        log("endpoint.voice_profile_error", reason="ignoring_invalid_profile")
-        return None
+    speech (turn_speech), pauses kept."""
+    return turn_speech(folder, whole).span()
 
 
 def read_people(path):
