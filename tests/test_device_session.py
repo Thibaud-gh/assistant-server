@@ -8,6 +8,7 @@ import unittest
 
 import numpy as np
 
+from assistant_server.judges.barge import Barge
 from assistant_server.planner.actions import CATALOG
 from assistant_server.session import DeviceSession
 from assistant_server.testing import (
@@ -289,6 +290,7 @@ class PauseTests(SessionTest):
         self.assertEqual(self.device.calls, ["stop", "pause", "resume"], "the first stop: the trigger")
         self.assertNotIn("cancel:speech_barge_in", turn.calls)
         self.assertIn("cancel:barge_ignored", self.assistant.turns[1].calls)
+        self.assertEqual(self.device.states()[-2:], ["listening", "speaking"])
         self.assertTrue(wait(turn.finished.is_set, 6), "the reply went on to its end")
 
     def test_a_request_over_the_reply_stops_it(self):
@@ -319,6 +321,40 @@ class PauseEdgeTests(SessionTest):
         self.assertEqual(self.assistant.turns[2].calls, [])
         self.assertIn("cancel:speech_barge_in", turn.calls)
         self.assertNotIn("resume", self.device.calls)
+
+    def test_the_assistant_s_switch_turns_the_pause_off(self):
+        self.make(
+            listen_ms=0,
+            reply_frames=150,
+            echo_cancelled=True,
+            pause=self.device.pause,
+            resume=self.device.resume,
+        )
+        self.assistant.barge_pause = False
+        self.request()
+        self.assertTrue(wait(lambda: self.device.played), self.logged)
+        turn = self.assistant.turns[0]
+        self.resume_over_the_reply(turn)
+        self.assertTrue(wait(lambda: len(self.assistant.turns) == 2), self.logged)
+        self.assertIn("cancel:speech_barge_in", turn.calls)
+        self.assertNotIn("pause", self.device.calls)
+
+    def test_a_pause_that_ended_before_it_started_leaves_no_judge(self):
+        for during in (False, True):
+            judges = []
+
+            def factory():
+                judges.append(Judge())
+                if during:
+                    barge.abandon("new_wake")
+                return judges[-1]
+
+            barge = Barge("turn", None, "Hi.", lambda *a: None, lambda *a, **k: None, factory=factory)
+            if not during:
+                barge.abandon("new_wake")
+            barge.start()
+            self.assertEqual([judge.closed for judge in judges], [True] * during)
+            self.assertEqual(barge.timers, [])
 
 
 class Recordings:

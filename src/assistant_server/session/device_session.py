@@ -580,9 +580,10 @@ class _Engine(TurnEngine):
     session_owner = None
 
     def barge_ready(self):
-        # The device's pause= is the switch (no assistant flag), with echo cancellation.
+        # Only with echo cancellation: the session listens over a held reply.
         return bool(
             self.can_pause_playback
+            and getattr(self.assistant, "barge_pause", True)
             and self.echo_cancellation
             and self.capture_continuity
             and self.capture_source != "replay"
@@ -642,6 +643,7 @@ class _Adapter:
         if self.session._resume is None:
             return False
         self.session._out("resume")
+        self.session._queue(self.session._speaking)
         return True
 
     def stop_reply(self, turn_id, reason):
