@@ -432,7 +432,7 @@ class DeviceSession:
             self._set_state("listening")
         elif self._unplayed or self._interim:
             self._set_state("speaking")
-        elif engine.monitor_owner is not None and engine.interactive_waiting:
+        elif engine.monitor_owner is not None and engine.capture.window:
             self._set_state("listening")
         elif thinking:
             self._set_state("thinking")
@@ -492,7 +492,7 @@ class DeviceSession:
             or _working(brain)
             # The end of the reply is still being heard, or the window after it is open.
             or owner in self._unplayed
-            or (engine.interactive_waiting and engine.monitor_owner == owner)
+            or (engine.capture.window and engine.monitor_owner == owner)
         )
         if not active or owner is None:
             return

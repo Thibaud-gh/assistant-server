@@ -314,14 +314,14 @@ class WholePathTests(unittest.TestCase):
         # The device listens on, as long as for any interactive skill.
         self.assertEqual(self.ended()[0]["listen_ms"], limits.BUILDER_QUIET_MS)
         # The next answer needs no wake word and is a request of its own.
-        self.assertTrue(wait(lambda: self.session.engine.interactive_waiting, 5), self.errors)
+        self.assertTrue(wait(lambda: self.session.engine.capture.window, 5), self.errors)
         self.say(20)
         self.say(12, QUIET)
         self.assertTrue(wait(lambda: len(self.ended()) == 2, 10), self.errors)
         self.assertEqual(self.heard[1], ("Sum Drop", 7, "Seven, no, eight."))
         self.assertEqual(self.planner.asked, [])
         # Words without a number take the ordinary path.
-        self.assertTrue(wait(lambda: self.session.engine.interactive_waiting, 5), self.errors)
+        self.assertTrue(wait(lambda: self.session.engine.capture.window, 5), self.errors)
         self.say(20)
         self.say(12, QUIET)
         self.assertTrue(wait(lambda: len(self.ended()) == 3, 10), self.errors)

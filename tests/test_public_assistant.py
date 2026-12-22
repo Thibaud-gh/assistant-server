@@ -122,7 +122,7 @@ class PublicAssistantTests(unittest.TestCase):
             self.assertIn(mark, self.timelines[0])
         # In the window after the reply the same voice goes on, with no button: a new
         # request, which the planner answers with a question.
-        self.assertTrue(wait(lambda: self.session.engine.interactive_waiting, 5), self.errors)
+        self.assertTrue(wait(lambda: self.session.engine.capture.window, 5), self.errors)
         self.say(20)
         self.say(12, QUIET)
         self.assertTrue(wait(lambda: len(self.ended()) == 2, 10), self.errors)

@@ -19,6 +19,7 @@ from assistant_server.devices import FileDevice, ScriptedRecogniser
 from assistant_server.endpoint import SpeechEndpoint
 from assistant_server.endpoint.device import ScoreStream
 from assistant_server.session import DeviceSession, Trigger
+from assistant_server.session.capture import Capture, Voice
 from assistant_server.testing import Endpoint, Recogniser, Rules, ScriptedAssistant, speech, wait
 
 RATE = 16000
@@ -173,7 +174,7 @@ class WindowTests(unittest.TestCase):
         session.feed(speech(12, 0))
         turn = assistant.turns[0] if wait(lambda: assistant.turns) else None
         self.assertTrue(wait(turn.finished.is_set))
-        self.assertTrue(wait(lambda: engine.interactive_waiting))
+        self.assertTrue(wait(lambda: engine.capture.window))
         if engine.playback.audible():
             window = Endpoint.made[-1]
             before = window.voiced
@@ -202,9 +203,17 @@ class ReviewFixTests(unittest.TestCase):
         cancelled = []
         turn = type("Turn", (), {"owner": "old", "cancel": lambda self, why: cancelled.append(why)})()
         engine.asr_owner = engine.session = "new"
-        engine.brain_turn = turn
+        engine.capture.brain = turn
         barge = type(
-            "Barge", (), {"owner": "old", "next": "new", "next_turn": None, "turn": turn, "source": "button"}
+            "Barge",
+            (),
+            {
+                "owner": "old",
+                "next": "new",
+                "next_turn": None,
+                "turn": turn,
+                "capture": Capture(voice=Voice()),
+            },
         )()
         engine.pause._resume(barge, 0, "judge")
         session.idle()

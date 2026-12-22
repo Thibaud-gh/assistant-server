@@ -57,9 +57,7 @@ class ReplyPause:
         child = getattr(turn, "accepted", None) or turn
         reply = getattr(child, "planned_speech", "") or ""
         request = getattr(child, "request_text", "") or getattr(turn, "candidate_text", "") or ""
-        endpoint = engine.turn_endpoint
-        reference = endpoint.speaker_reference() if endpoint else None
-        rules = getattr(endpoint, "rules", None)
+        rules = getattr(engine.turn_endpoint, "rules", None)
         with engine.lock:
             if engine.playback.speaking != owner or self.barge is not None or engine.closed.is_set():
                 # The reply has been sent whole: nothing is left to hold.
@@ -86,14 +84,8 @@ class ReplyPause:
                 spoken_s=spoken,
                 request=request,
             )
-            barge.source = engine.capture_source
-            # The voice of the request this reply answers, for listening over it again.
-            barge.sample = (
-                reference,
-                endpoint.who if endpoint else None,
-                endpoint.heard() if endpoint else None,
-                getattr(endpoint, "reference_samples", None),
-            )
+            # The reply's own capture, to listen over it again (TurnEngine.take_back).
+            barge.capture = engine.capture
             self.barge = barge
         barge.start()
         spoken_ms = None if spoken is None else round(spoken * 1000)

@@ -38,10 +38,22 @@ stopped part way). `speech` is the Speech being played (one per piece: interim s
 reply), so a recording can tell the pieces apart. The recording is that of the turn whose
 reply it is, kept while the reply plays even if another turn has begun meanwhile.
 
-The names of the state below are those of the code this was extracted from: `session`
-is the turn whose capture is open, `asr_owner` the turn the recogniser and the device's
-capture belong to, `reply_owner` the turn allowed to play, `monitor_owner` the turn
-listening after its capture closed (for a resume, a barge-in or a follow-up).
+Its parts: `capture` (capture.Capture) is what the latest turn's capture holds, `playback`
+(playback.Playback) sends the reply, and `pause` (pause.ReplyPause) holds it at a barge-in.
+Who owns what stays here: `session` is the turn whose capture is open, `asr_owner` the turn
+the recogniser and the device's capture belong to, `reply_owner` the turn allowed to play,
+`monitor_owner` the turn listening after its capture closed (for a resume, a barge-in or a
+follow-up).
+
+Locks, always taken in this order:
+1. `packet_lock`: one device signal, or one verdict on a paused reply, at a time. All of a
+   turn's start runs under it, `assistant.begin` and the recogniser's `begin` included.
+2. the recogniser's own lock: its transcripts arrive under it (start_turn: publish).
+3. the assistant turn's lock (turn.lock): its attempts, judging and confirmation.
+4. `lock`: the owners, and what the playback and the pause note; every callback to the device
+   is made under it (tell), so it must not block.
+The endpoint decides on a thread of its own, outside `packet_lock`: endpoint_decision
+therefore checks the owner again after every step that may have let a signal in.
 """
 
 from __future__ import annotations
@@ -57,6 +69,7 @@ import numpy as np
 
 from ..asr.limits import MAX_FRAMES
 from .adapter import FRAME, RATE, Trigger
+from .capture import Capture, Voice
 from .pause import ReplyPause
 from .playback import Playback
 
@@ -99,6 +112,8 @@ class TurnEngine:
     # Samples of audio before a speech onset a handed-over turn starts with (0.2 s): a
     # device may keep this much lead-in before the onset it is given (continue_turn).
     LEAD_IN = 3200
+    # How long the device has to begin the turn it is asked for in continue_turn.
+    HANDOFF_S = 3
     # A capture in which nothing was said for this long ends (a button pressed by mistake).
     NOTHING_SAID_S = 8
 
@@ -151,48 +166,34 @@ class TurnEngine:
 
     def _init_state(self, log, assistant, asr, recordings):
         self.log = log
-        # Reentrant: a frame of a reply is checked against a pause and sent under it (send_speech).
+        # Reentrant: a frame of a reply is checked against a pause and sent under it (Playback).
         self.lock = threading.RLock()
         # One device signal or audio frame at a time against a barge-in verdict acted on
         # from another thread (ReplyPause.settled).
         self.packet_lock = threading.RLock()
-        self.reply_owner = None
-        self.asr_owner = None
+        # Who owns what: the turn whose capture is open, the turn the recogniser and the device's
+        # capture belong to, the turn allowed to play, and the turn listening after its capture
+        # closed. Written under `lock`, or by the thread that handles the device's signals.
         self.session = None
-        self.frames = []
+        self.asr_owner = None
+        self.reply_owner = None
+        self.monitor_owner = None
+        self.capture = Capture()
         self.closed = threading.Event()
         self.recognisers = asr
-        self.asr_turn = None
         self.recording_store = recordings
-        self.recording = None
         self.assistant = assistant
-        self.brain_turn = None
-        self.capture_source = "wakeword"
-        self.capture_stopped = threading.Event()
-        self.capture_stopped.set()
-        self.turn_endpoint = None
-        self.monitor_owner = None
-        self.endpoint_boundary = None
-        # Whether a recogniser has written any word of the open capture (nothing_said).
-        self.words_heard = False
-        self.pending_resume = None
-        self.inherited_reference = None
-        self.resume_sent = False
-        self.capture_continuity = None
         self.playback = Playback(self)
-        # Speech over a reply pauses it while a judge decides, when the device can pause its
-        # speaker.
         self.pause = ReplyPause(self)
         self.can_pause_playback = False
-        self.endpoint_offset = 0
-        self.continuation_pending = None
-        self.interactive_waiting = False
+        # One physical stream of the microphone, across the turns handed over on it, and where on
+        # it the device last heard speech begin and end (an adapter with a detector notes it).
+        self.capture_continuity = None
+        self.device_speech_begin = self.device_speech_end = None
+        # The endpoint listening now: a callback or a timer of an earlier one is dropped.
+        self.endpoint_epoch = 0
         # (owner, quiet ms): after this reply more speech needs no wake word.
         self.listen_window = None
-        self.device_speech_begin = self.device_speech_end = None
-        self.wait_activity = False
-        self.endpoint_epoch = 0
-        self.recording_origin = 0
         # Whether the microphone is echo-cancelled by the device. An adapter that does not
         # go through __init__ keeps listening over its replies.
         self.echo_cancellation = True
@@ -203,10 +204,8 @@ class TurnEngine:
         # current capture stream began on that clock (for device_score positions).
         self.fed = 0
         self.stream_base = 0
-        # The turn whose capture its wake word opened (start_turn, not a handoff), and whether
-        # the wake word's own audio helps name its speaker (wake_audio; off with
+        # Whether the wake word's own audio helps name its speaker (wake_audio; off with
         # ASSISTANT_SERVER_WAKE_AUDIO_NAMING=0).
-        self.wake_capture = None
         self.wake_naming = os.environ.get("ASSISTANT_SERVER_WAKE_AUDIO_NAMING", "1") != "0"
 
     @property
@@ -321,16 +320,46 @@ class TurnEngine:
 
         return barge.new_judge(self.assistant)
 
+    # What a device's adapter and the assistant's turns read of the capture.
+
+    @property
+    def recording(self):
+        return self.capture.recording
+
+    @property
+    def turn_endpoint(self):
+        return self.capture.endpoint
+
+    @property
+    def brain_turn(self):
+        """The assistant's turn of the latest capture (it may have ended)."""
+        return self.capture.brain
+
+    @property
+    def capture_source(self):
+        return self.capture.source
+
+    @property
+    def recording_origin(self):
+        """Where on the capture stream the recording begins."""
+        return self.capture.origin
+
+    @property
+    def endpoint_offset(self):
+        """Where on the capture stream the endpoint listening now begins."""
+        return self.capture.offset
+
     def refresh_input(self, owner, revision):
         with self.lock:
             if self.closed.is_set() or owner != self.asr_owner:
                 raise RuntimeError("Stale input owner")
-            turn = self.asr_turn
+            capture = self.capture
+            turn = capture.asr_turn
             if self.session != owner or turn is None:
                 return None
         with turn.condition:
             target = turn.count
-        limit = self.endpoint_boundary
+        limit = capture.boundary
         if limit is not None:
             target = min(target, limit)
         turn.request_snapshot(revision, target, force=True, limit=limit)
@@ -345,24 +374,17 @@ class TurnEngine:
     def turn_assistant(self):
         """The assistant whose stores the latest turn uses: its own, when `assistant.begin` gave
         the turn to another one (a replay kept apart from what was saved)."""
-        return getattr(getattr(self, "brain_turn", None), "assistant", None) or self.assistant
+        return getattr(self.capture.brain, "assistant", None) or self.assistant
 
     def speaker(self):
         """Who the current request's voice was recognised as ({"id", "name"}), or None."""
-        endpoint = self.turn_endpoint
+        endpoint = self.capture.endpoint
         return endpoint.speaker() if endpoint else None
 
-    def new_endpoint(
-        self,
-        owner,
-        reference=None,
-        recording=None,
-        monitor=False,
-        quiet=False,
-        who=None,
-        heard=None,
-        reference_samples=None,
-    ):
+    def new_endpoint(self, owner, voice=Voice(), over="request"):
+        """The capture's endpoint, made anew for a spell of listening: "request", or over the
+        "reply", or in the "window" after it. `voice`: the one heard just before."""
+        capture = self.capture
         Endpoint, ResumeRules = self.endpoint_classes()
         options = self.endpoint_options(Endpoint)
 
@@ -371,7 +393,7 @@ class TurnEngine:
         settings = getattr(self.config, "resume_settings", None)
         rules = settings.snapshot() if settings else ResumeRules()
         demo_people = self.demo_people()
-        if demo_people is not None and monitor and quiet and self.DEMO_WINDOW_SPEAKER is not None:
+        if demo_people is not None and over == "window" and self.DEMO_WINDOW_SPEAKER is not None:
             # The window after a reply, with stand-in voices (a demo): their own, lower
             # voice bar. The assistant's own echo is still refused by its likeness to the
             # assistant's voice.
@@ -383,8 +405,8 @@ class TurnEngine:
             if epoch == self.endpoint_epoch:
                 self.endpoint_decision(owner, kind, data)
 
-        origin = self.endpoint_offset
-        skew = origin - self.recording_origin
+        recording, origin = capture.recording, capture.offset
+        skew = origin - capture.origin
 
         def trace(row):
             if not recording:
@@ -395,18 +417,19 @@ class TurnEngine:
                     row[field] += skew
             recording.endpoint_trace(row)
 
-        self.turn_endpoint = Endpoint(
+        capture.endpoint = Endpoint(
             self.config.turn_models,
             callback,
             trace=trace,
-            reference=reference,
+            reference=voice.reference,
             # How much speech that voice sample was made from (its scores are adjusted).
-            reference_samples=reference_samples,
+            reference_samples=voice.samples,
             rules=rules,
-            monitor=monitor,
+            monitor=over != "request",
             # Stand-in voices (a demo) are checked against themselves, not the people's.
             profile=None if demo_people is not None else getattr(self.config, "voice_profile", None),
-            quiet=quiet,
+            # The reply is over: nothing is playing in the window after it.
+            quiet=over == "window",
             people=(
                 demo_people
                 if demo_people is not None
@@ -417,9 +440,9 @@ class TurnEngine:
                 )
             ),
             # A voice sample handed on from the turn before keeps its name.
-            who=who if reference is not None else None,
+            who=voice.who if voice.reference is not None else None,
             # And what that voice said goes on counting towards its name.
-            heard=heard,
+            heard=voice.heard,
             # Who spoke in the minute before: a request too short to name may take it.
             recent=self.recent_speaker(),
             # While a skill is being built anyone known may speak next; with stand-in
@@ -437,7 +460,7 @@ class TurnEngine:
 
     def note_speaker(self):
         """Remember who the ending capture's voice was, before its endpoint goes."""
-        endpoint = self.turn_endpoint
+        endpoint = self.capture.endpoint
         if endpoint is not None and endpoint.who is not None:
             self.last_speaker = (endpoint.who, time.monotonic())
 
@@ -478,7 +501,7 @@ class TurnEngine:
 
     def reply_playing(self, owner, playing):
         """Tell the endpoint listening over a reply that it starts or stops being played."""
-        endpoint = self.turn_endpoint
+        endpoint = self.capture.endpoint
         if endpoint is not None and owner == self.asr_owner:
             self.endpoint_playback(endpoint, playing)
 
@@ -493,7 +516,7 @@ class TurnEngine:
 
     def assistant_likeness(self):
         """How much this capture sounds like the assistant itself (SpeechEndpoint.likeness)."""
-        endpoint = self.turn_endpoint
+        endpoint = self.capture.endpoint
         try:
             return None if endpoint is None else endpoint.likeness(self.assistant_voice())
         except Exception:
@@ -501,7 +524,7 @@ class TurnEngine:
 
     def cross_talk(self):
         """This capture sounds like people talking to each other (SpeechEndpoint.cross_talk)."""
-        endpoint = self.turn_endpoint
+        endpoint = self.capture.endpoint
         try:
             return bool(endpoint is not None and endpoint.cross_talk())
         except Exception:
@@ -518,50 +541,37 @@ class TurnEngine:
         offered a short window (3 s after a reply, 15 s while a skill is built).
         What is said then is a new request, never a continuation.
         """
-        store = self.interaction_store()
-        if self.interactive_waiting:
+        capture, store = self.capture, self.interaction_store()
+        if capture.window:
             return True
         activity = bool(store) and store.load().get("status") == "active"
         offered = self.listen_window is not None and self.listen_window[0] == owner
         if not (activity or offered) or not self.capture_continuity:
             return False
-        reference = self.turn_endpoint.speaker_reference() if self.turn_endpoint else None
+        voice = Voice.of(capture.endpoint)
         # A short request may leave no voice sample of its own; the shared
         # voice profile then stands in. An activity keeps its stricter rule.
-        if reference is None and (activity or getattr(self.config, "voice_profile", None) is None):
+        if voice.reference is None and (activity or getattr(self.config, "voice_profile", None) is None):
             if activity:
                 self.interaction_update(store.pause("speaker_reference_unavailable"))
             self.tell(owner, "audio", self.adapter.stop_turn, owner)
             return False
-        who = self.turn_endpoint.who if self.turn_endpoint else None
-        heard = self.turn_endpoint.heard() if self.turn_endpoint else None
-        samples = getattr(self.turn_endpoint, "reference_samples", None)
         self.note_speaker()
-        if self.turn_endpoint:
-            self.turn_endpoint.close()
-        self.endpoint_offset = self.capture_continuity.count
-        # The reply is over: nothing is playing while this monitor listens.
-        self.new_endpoint(
-            owner,
-            reference,
-            self.recording,
-            monitor=True,
-            quiet=True,
-            who=who,
-            heard=heard,
-            reference_samples=samples,
-        )
+        if capture.endpoint:
+            capture.endpoint.close()
+        capture.offset = self.capture_continuity.count
+        self.new_endpoint(owner, voice, over="window")
         self.monitor_owner = owner
-        self.interactive_waiting = True
-        self.wait_activity = activity
-        self.resume_sent = False
+        capture.window = True
+        capture.activity = activity
+        capture.resume_sent = False
         self.log(
             "interaction.listening",
             session=owner,
-            origin_samples=self.endpoint_offset,
+            origin_samples=capture.offset,
             activity=activity,
             quiet_ms=None if activity else self.listen_window[1],
-            own_voice_sample=reference is not None,
+            own_voice_sample=voice.reference is not None,
         )
         if self.closes_window and not activity:
             # The window closes by itself after its quiet time (from when the reply stops
@@ -579,7 +589,7 @@ class TurnEngine:
     def _window_over(self, owner, epoch):
         with self.packet_lock:
             if (
-                self.interactive_waiting
+                self.capture.window
                 and not self.closed.is_set()
                 and self.monitor_owner == owner
                 and self.session is None
@@ -592,46 +602,44 @@ class TurnEngine:
         """Inference callbacks never act on a superseded owner/connection."""
         if self.closed.is_set() or owner != self.asr_owner or owner not in {self.session, self.monitor_owner}:
             return
+        capture = self.capture
+        brain = capture.brain
         if kind == "endpoint":
-            if owner != self.session or self.asr_turn is None or not self.brain_turn:
+            if owner != self.session or capture.asr_turn is None or not brain:
                 return
-            if getattr(self.brain_turn, "accepted", None) is not None:
+            if getattr(brain, "accepted", None) is not None:
                 return
             samples = data["stream_samples"]
-            self.endpoint_boundary = samples
-            revision = self.brain_turn.endpoint()
+            capture.boundary = samples
+            revision = brain.endpoint()
             if revision is not None:
-                self.asr_turn.request_snapshot(revision, samples, limit=samples)
+                capture.asr_turn.request_snapshot(revision, samples, limit=samples)
         elif kind == "speaker":
             self.show_speaker(data)
         elif kind == "resume":
-            if (
-                self.brain_turn
-                and getattr(self.brain_turn, "accepted", None) is not None
-                and self.session == owner
-            ):
+            if brain and getattr(brain, "accepted", None) is not None and self.session == owner:
                 # Readiness and resume raced. Seal acknowledgement will dispatch
                 # this before allowing the old plan's execution gate to open.
-                self.pending_resume = dict(data)
+                capture.pending_resume = dict(data)
                 return
             if self.monitor_owner == owner:
                 self._endpoint_barge(owner, data)
-            elif self.session == owner and self.brain_turn:
+            elif self.session == owner and brain:
                 # The voice check's word on this sound goes to the judge of resumes as a hint.
-                needed = getattr(getattr(self.turn_endpoint, "rules", None), "speaker_precommit", None)
-                self.brain_turn.resume(voice=self.voice_hint(data.get("speaker_adjusted"), needed))
-                self.endpoint_boundary = None
-                self.brain_turn.metrics["resume_confirmation_ms"] = round(data["confirmation_ms"], 2)
+                needed = getattr(getattr(capture.endpoint, "rules", None), "speaker_precommit", None)
+                brain.resume(voice=self.voice_hint(data.get("speaker_adjusted"), needed))
+                capture.boundary = None
+                brain.metrics["resume_confirmation_ms"] = round(data["confirmation_ms"], 2)
         elif kind == "error":
             self.log("endpoint.error", session=owner, **data)
-            if self.brain_turn:
-                self.brain_turn.signal("endpoint", "Desktop speech detection unavailable", state="error")
-                self.brain_turn.cancel("desktop_endpoint_error")
+            if brain:
+                brain.signal("endpoint", "Desktop speech detection unavailable", state="error")
+                brain.cancel("desktop_endpoint_error")
             self.tell(owner, "audio", self.adapter.stop_turn, owner)
-        elif kind == "resume_evidence" and self.brain_turn and not data.get("accepted"):
+        elif kind == "resume_evidence" and brain and not data.get("accepted"):
             # Something that may be the speaker going on is being weighed: an answer
             # already being given holds its pending actions a little longer.
-            candidate = getattr(self.brain_turn, "speech_candidate", None)
+            candidate = getattr(brain, "speech_candidate", None)
             if callable(candidate):
                 candidate()
             label = {
@@ -640,29 +648,23 @@ class TurnEngine:
                 "speaker_mismatch": "Checking voice · match still low",
             }.get(data.get("reason"))
             if label:
-                self.brain_turn.signal("endpoint", label, state="active")
+                brain.signal("endpoint", label, state="active")
 
     def _endpoint_barge(self, owner, data):
-        if self.resume_sent or owner != self.asr_owner or self.closed.is_set():
+        capture = self.capture
+        if capture.resume_sent or owner != self.asr_owner or self.closed.is_set():
             return
-        interactive_turn = self.interactive_waiting
+        interactive_turn = capture.window
         if not interactive_turn and not self.barge_in_allowed():
             self.log("endpoint.resume_observed", session=owner, reason="playback_barge_in_disabled")
             return
-        self.resume_sent = True
-        reference = self.turn_endpoint.speaker_reference() if self.turn_endpoint else None
-        self.inherited_reference = (
-            owner,
-            reference,
-            self.turn_endpoint.who if self.turn_endpoint else None,
-            self.turn_endpoint.heard() if self.turn_endpoint else None,
-            getattr(self.turn_endpoint, "reference_samples", None),
-        )
-        onset = data["start_samples"] + self.endpoint_offset
+        capture.resume_sent = True
+        capture.voice = Voice.of(capture.endpoint)
+        onset = data["start_samples"] + capture.offset
         # The reply paused instead of cut, while a judge decides.
         paused = not interactive_turn and self.pause.begin(owner, data)
-        if self.brain_turn and not paused:
-            self.brain_turn.cancel("interactive_turn" if interactive_turn else "speech_barge_in")
+        if capture.brain and not paused:
+            capture.brain.cancel("interactive_turn" if interactive_turn else "speech_barge_in")
         # Cancellation can yield while a new wake, or the end of the reply, arrives on the
         # reader thread.
         carrier = self.capture_continuity
@@ -670,19 +672,21 @@ class TurnEngine:
             if paused:
                 self.pause.end("owner_changed")
             return
-        origin = carrier.earliest(max(self.endpoint_offset, onset - self.LEAD_IN))
+        origin = carrier.earliest(max(capture.offset, onset - self.LEAD_IN))
         # Validate availability before asking the device to change owners.
         carrier.prefix(origin)
         following = str(uuid.uuid4())
         pending = {"previous": owner, "next": following, "origin": origin, "stream": carrier.stream}
-        self.continuation_pending = pending
+        capture.handoff = pending
 
         def expired():
-            if self.continuation_pending is pending and not self.closed.is_set() and owner == self.asr_owner:
+            if self.capture is not capture or capture.handoff is not pending:
+                return
+            if not self.closed.is_set() and owner == self.asr_owner:
                 self.log("endpoint.error", session=owner, reason="continuation_ack_timeout")
                 self.tell(owner, "asr", self.adapter.stop_turn, owner)
 
-        timeout = threading.Timer(3, expired)
+        timeout = threading.Timer(self.HANDOFF_S, expired)
         timeout.daemon = True
         timeout.start()
         self.tell(
@@ -706,44 +710,30 @@ class TurnEngine:
         """What was heard over the paused reply was not for the assistant: that request is
         dropped whole (no plan, no answer, no recording) and the session listens over the
         reply again. False when the session is closed."""
-        old, new = barge.owner, barge.next
-        dropped = barge.next_turn
+        old, new, dropped = barge.owner, barge.next, barge.next_turn
         with self.lock:
             if self.closed.is_set():
                 return False
             self.asr_owner = old
             self.reply_owner = old
+        capture = self.capture
         if dropped is not None:
             dropped.cancel("barge_ignored")
         if self.recognisers:
             self.recognisers.cancel(new)
-        if self.asr_turn is not None and getattr(self.asr_turn, "owner", new) == new:
-            self.asr_turn = None
-        if self.recording and self.recording.owner == new:
-            self.recording.close_monitor()
-            self.recording.finish("barge_ignored")
-            self.recording = None
-        if self.turn_endpoint:
-            self.turn_endpoint.close()
-            self.turn_endpoint = None
+        if capture.recording:
+            capture.recording.close_monitor()
+            capture.recording.finish("barge_ignored")
+        if capture.endpoint:
+            capture.endpoint.close()
         self.session = None
-        self.frames = []
-        self.capture_stopped.set()
-        self.brain_turn = barge.turn
+        capture.stopped.set()
+        before, stream = barge.capture, self.capture_continuity
+        self.capture = Capture(old, before.source, offset=stream.count if stream else 0, brain=barge.turn)
         self.monitor_owner = old
-        self.capture_source = getattr(barge, "source", self.capture_source)
-        self.interactive_waiting = False
-        self.resume_sent = False
-        self.pending_resume = None
-        self.continuation_pending = None
-        self.endpoint_boundary = None
-        carrier = self.capture_continuity
-        if carrier is not None:
-            self.endpoint_offset = carrier.count
         # Listening over the reply again, as over any reply being played.
-        reference, who, heard, samples = getattr(barge, "sample", (None, None, None, None))
-        self.new_endpoint(old, reference, None, monitor=True, who=who, heard=heard, reference_samples=samples)
-        self.endpoint_playback(self.turn_endpoint, True)
+        self.new_endpoint(old, before.voice, over="reply")
+        self.endpoint_playback(self.capture.endpoint, True)
         return True
 
     def commit_input(self, owner, cancel):
@@ -751,7 +741,7 @@ class TurnEngine:
         with self.lock:
             if self.closed.is_set() or owner != self.asr_owner:
                 raise RuntimeError("Stale input owner")
-            stopped = self.capture_stopped
+            capture = self.capture
             capturing = self.session == owner
         if not capturing:
             return
@@ -765,7 +755,7 @@ class TurnEngine:
         ):
             raise RuntimeError("Input owner changed")
         deadline = time.monotonic() + 3
-        while not stopped.wait(0.02):
+        while not capture.stopped.wait(0.02):
             if cancel.is_set() or self.closed.is_set():
                 raise RuntimeError("Input commit cancelled")
             with self.lock:
@@ -774,8 +764,8 @@ class TurnEngine:
             if time.monotonic() > deadline:
                 self.tell(owner, "audio", self.adapter.stop_turn, owner)
                 raise TimeoutError("Device did not close capture")
-        if self.pending_resume is not None and owner == self.asr_owner:
-            data, self.pending_resume = self.pending_resume, None
+        if capture.pending_resume is not None and owner == self.asr_owner:
+            data, capture.pending_resume = capture.pending_resume, None
             self._endpoint_barge(owner, data)
 
     def stream_speech(self, chunks, owner, cancel, follow_up=False, intermediate=False, listen_ms=None):
@@ -820,8 +810,9 @@ class TurnEngine:
         if barge is not None and not (continuous and barge.next is None and interrupted == barge.owner):
             self.pause.end("new_wake")
             barge = None
+        before = self.capture
         if continuous:
-            pending = self.continuation_pending
+            pending = before.handoff
             carrier = self.capture_continuity
             if (
                 not carrier
@@ -853,35 +844,22 @@ class TurnEngine:
             # A new trigger interrupts the reply: the device drops what it was playing, so
             # the request after the wake word is heard at once.
             self.playback.audible_until = 0.0
-        self.endpoint_offset = origin
-        self.continuation_pending = None
-        self.recording_origin = origin
-        self.interactive_waiting = False
-        reference = inherited_who = inherited_heard = inherited_samples = None
-        if self.inherited_reference and interrupted == self.inherited_reference[0]:
-            reference, inherited_who, inherited_heard, inherited_samples = self.inherited_reference[1:5]
-        self.inherited_reference = None
+        # The voice that went on over the reply, or after it, is this turn's.
+        voice = before.voice if before.voice and interrupted == before.turn else Voice()
         self.note_speaker()
-        if self.turn_endpoint:
-            self.turn_endpoint.close()
-            self.turn_endpoint = None
+        if before.endpoint:
+            before.endpoint.close()
+        capture = self.capture = Capture(turn, source, origin=origin, offset=origin, woken=not continuous)
         self.monitor_owner = None
-        self.endpoint_boundary = None
-        self.words_heard = False
-        self.pending_resume = None
-        self.resume_sent = False
-        self.capture_source = source
-        self.wake_capture = None if continuous else turn
-        if self.brain_turn and not (barge is not None and self.brain_turn is barge.turn):
-            self.brain_turn.cancel("new_wake")
-        if self.recording:
-            self.recording.close_monitor()
-            self.recording.finish("new_wake")
-        self.recording = (
-            self.recording_store.begin(turn, self.connection_id) if self.recording_store else None
-        )
-        if self.recording:
-            self.recording.data["device_source"] = source
+        if before.brain and not (barge is not None and before.brain is barge.turn):
+            before.brain.cancel("new_wake")
+        if before.recording:
+            before.recording.close_monitor()
+            before.recording.finish("new_wake")
+        recording = self.recording_store.begin(turn, self.connection_id) if self.recording_store else None
+        capture.recording = recording
+        if recording:
+            recording.data["device_source"] = source
         with self.lock:
             self.reply_owner = None
             self.asr_owner = turn
@@ -890,41 +868,36 @@ class TurnEngine:
         if check is not None:
             check()
         self.session = turn
-        self.frames = []
-        self.capture_stopped = threading.Event()
         if self.recording_store:
-            self.tell(None, "audio", self.adapter.recording_enabled, turn, self.recording is not None)
+            self.tell(None, "audio", self.adapter.recording_enabled, turn, recording is not None)
         if not self.recognisers:
             return
         with self.lock:
             self.reply_owner = turn
         # A capture claimed by another tool is only recorded and recognised: no
         # planning, no speech, no actions, no end at a pause.
-        claimed = bool(self.claim_capture(turn, continuous, source))
-        if claimed:
-            self.brain_turn = None
+        if self.claim_capture(turn, continuous, source):
             self.capture_claimed(turn)
-        else:
-            self.brain_turn = self.assistant.begin(self, turn) if self.assistant else None
+        elif self.assistant:
+            capture.brain = self.assistant.begin(self, turn)
+        brain = capture.brain
         if barge is not None:
-            self.pause.attach(barge, turn, self.brain_turn)
-        brain = self.brain_turn
-        recording = self.recording
+            self.pause.attach(barge, turn, brain)
 
         def publish(data):
             data = dict(data)
             full_text = data.pop("full_text", data["text"])
             if full_text.strip() and not data["error"]:
-                self.words_heard = True
+                capture.words_heard = True
             if data["model"] != getattr(self.recognisers, "primary", data["model"]) and not data["error"]:
                 # The second (streaming) recogniser: word evidence for the resume
                 # rule and a second hearing for the planner. Never planned on.
                 samples = data.get("audio_samples")
-                if self.turn_endpoint and type(samples) is int and not data["final"]:
-                    self.endpoint_words(self.turn_endpoint, samples, len(full_text.split()))
+                if capture.endpoint and type(samples) is int and not data["final"]:
+                    self.endpoint_words(capture.endpoint, samples, len(full_text.split()))
                 if brain and callable(getattr(brain, "second_hearing", None)):
                     brain.second_hearing(data["model"], full_text, final=bool(data["final"]))
-            boundary = self.endpoint_boundary
+            boundary = capture.boundary
             tentative = bool(
                 boundary is not None and data.get("audio_samples", 0) > boundary and not data["final"]
             )
@@ -954,20 +927,13 @@ class TurnEngine:
                 self.tell(owner, "asr", self.adapter.transcript_done, owner)
             except OSError:
                 return
-            self.asr_turn = None
+            capture.asr_turn = None
             if recording:
                 recording.completed()
             self.log("asr.done", session=owner)
 
-        self.asr_turn = self.recognisers.begin(turn, publish, complete)
-        rules = self.new_endpoint(
-            turn,
-            reference,
-            recording,
-            who=inherited_who,
-            heard=inherited_heard,
-            reference_samples=inherited_samples,
-        )
+        capture.asr_turn = self.recognisers.begin(turn, publish, complete)
+        rules = self.new_endpoint(turn, voice)
         if recording:
             recording.data["desktop_endpointing"] = True
             recording.data["resume_speaker_min"] = rules.speaker
@@ -983,24 +949,22 @@ class TurnEngine:
             # real time.
             for offset in range(0, len(prefix), FRAME):
                 frame = prefix[offset : offset + FRAME].reshape(-1, 1)
-                self.frames.append(frame)
+                capture.frames.append(frame)
                 if recording:
                     recording.write(frame)
-                self.asr_turn.feed(frame)
-                if self.turn_endpoint:
-                    self.turn_endpoint.feed(frame)
+                capture.asr_turn.feed(frame)
+                capture.endpoint.feed(frame)
             # A short request said after a reply is over before it is recognised as one
             # (the device reported its end 0.8 s before the turn began, and the answer
             # waited 4 s for another).
             ended = self.device_speech_end
             if (
-                self.turn_endpoint
-                and ended is not None
+                ended is not None
                 and origin < ended <= origin + len(prefix)
                 and (self.device_speech_begin or 0) < ended
             ):
                 self.log("endpoint.end_carried", session=turn, end_samples=ended - origin)
-                self.carried_end(self.turn_endpoint, ended - origin)
+                self.carried_end(capture.endpoint, ended - origin)
 
     def wake_audio(self, turn, pcm, speech_from=None):
         """The audio of the wake word that started `turn`: 16 kHz int16 mono, ending exactly
@@ -1015,11 +979,11 @@ class TurnEngine:
         the reference then take `pcm[speech_from:]` as its speech)."""
         pcm = np.asarray(pcm, dtype=np.int16).reshape(-1)
         with self.packet_lock:
-            endpoint = self.turn_endpoint
+            endpoint = self.capture.endpoint
             reason = None
             if turn != self.session:
                 reason = "turn_over" if turn == self.asr_owner else "unknown_turn"
-            elif turn != self.wake_capture:
+            elif not self.capture.woken:
                 reason = "handoff"
             elif not len(pcm):
                 reason = "empty"
@@ -1054,28 +1018,29 @@ class TurnEngine:
         sound: they are kept as silence, so every clock stays in step."""
         if not self.echo_cancellation and self.playback.audible():
             frame = np.zeros_like(frame)
+        capture = self.capture
         carrier = self.capture_continuity
         if carrier:
             carrier.feed(frame)
-        if self.turn_endpoint:
-            self.turn_endpoint.feed(frame)
+        if capture.endpoint:
+            capture.endpoint.feed(frame)
         if self.session is not None:
             # Retain at most the current bounded utterance, never an idle-room stream.
-            if len(self.frames) >= MAX_FRAMES:
+            if len(capture.frames) >= MAX_FRAMES:
                 return self.capture_limit()
-            self.frames.append(frame)
-            if len(self.frames) == self.NOTHING_SAID_S * RATE // FRAME and self.nothing_said():
+            capture.frames.append(frame)
+            if len(capture.frames) == self.NOTHING_SAID_S * RATE // FRAME and self.nothing_said():
                 return self.capture_unused()
-            if self.recording and not self.recording.closed:
-                if not self.recording.write(frame):
+            if capture.recording and not capture.recording.closed:
+                if not capture.recording.write(frame):
                     self.tell(None, "audio", self.adapter.recording_enabled, self.asr_owner, False)
-            asr_turn = self.asr_turn
+            asr_turn = capture.asr_turn
             if asr_turn:
                 # Also after an end-of-speech proposal: new words are evidence that the
                 # speaker went on. Until then what they add is tentative (start_turn: publish).
                 asr_turn.feed(frame)
-        elif self.monitor_owner and (carrier or stream == self.monitor_owner) and self.recording:
-            self.recording.monitor_write(frame)
+        elif self.monitor_owner and (carrier or stream == self.monitor_owner) and capture.recording:
+            capture.recording.monitor_write(frame)
 
     def capture_limit(self):
         """The open capture is as long as one may be (asr.limits), with no end of speech: the
@@ -1095,8 +1060,9 @@ class TurnEngine:
     def nothing_said(self):
         """Whether no speech and no word was heard since the open capture began. Never for a
         capture another tool took (claim_capture): it records whatever there is."""
-        endpoint = self.turn_endpoint
-        if self.words_heard or endpoint is None or self.brain_turn is None:
+        capture = self.capture
+        endpoint = capture.endpoint
+        if capture.words_heard or endpoint is None or capture.brain is None:
             return False
         return not endpoint.heard()
 
@@ -1125,9 +1091,10 @@ class TurnEngine:
         ):
             # The device ended the request heard over the reply, or the reply: no resuming.
             self.pause.end("show_" + str(data.get("reason", "cancelled"))[:40])
+        capture = self.capture
         if (
-            self.continuation_pending
-            and self.continuation_pending["previous"] == turn
+            capture.handoff
+            and capture.handoff["previous"] == turn
             and (
                 (name == "session.cancel" and data.get("continuous_capture") is True)
                 # The cut reply reported drained while its stream is being handed over
@@ -1147,31 +1114,31 @@ class TurnEngine:
             and self.interactive_monitor(turn)
         ):
             return
-        if turn == self.asr_owner and self.turn_endpoint:
-            self.turn_endpoint.close()
-            self.turn_endpoint = None
+        if turn == self.asr_owner and capture.endpoint:
+            capture.endpoint.close()
+            capture.endpoint = None
         if turn == self.monitor_owner:
             self.monitor_owner = None
         if turn == self.asr_owner:
             self.capture_continuity = None
-        if self.recording and self.recording.owner == turn:
-            self.recording.close_monitor()
-        if self.recording and self.recording.owner == turn and name == "session.cancel":
-            self.recording.finish(data.get("reason", "cancelled"), data)
+        if capture.recording and capture.recording.owner == turn:
+            capture.recording.close_monitor()
+        if capture.recording and capture.recording.owner == turn and name == "session.cancel":
+            capture.recording.finish(data.get("reason", "cancelled"), data)
         if name == "session.cancel":
             self.capture_finished(turn, data.get("reason", "cancelled"))
         if self.recognisers and name == "session.cancel":
-            if self.brain_turn and self.brain_turn.owner == turn:
-                self.brain_turn.cancel(data.get("reason", "cancelled"))
+            if capture.brain and capture.brain.owner == turn:
+                capture.brain.cancel(data.get("reason", "cancelled"))
             with self.lock:
                 if turn == self.asr_owner:
                     self.asr_owner = None
             self.recognisers.cancel(turn)
-            if self.asr_turn and self.asr_turn.owner == turn:
-                self.asr_turn = None
+            if capture.asr_turn and capture.asr_turn.owner == turn:
+                capture.asr_turn = None
         if turn == self.session:
             self.session = None
-            self.frames = []
+            capture.frames = []
         with self.lock:
             if turn == self.reply_owner:
                 self.reply_owner = None
@@ -1180,56 +1147,59 @@ class TurnEngine:
         """The device closed the capture (`data`: reason, monitoring: it goes on streaming)."""
         if turn != self.session:
             return
-        if self.recording:
-            self.recording.finish(data.get("reason", "speech_end"), data)
+        capture = self.capture
+        if capture.recording:
+            capture.recording.finish(data.get("reason", "speech_end"), data)
         self.capture_finished(self.session, data.get("reason", "speech_end"))
-        if self.brain_turn:
-            self.brain_turn.end_audio()
+        if capture.brain:
+            capture.brain.end_audio()
         if data.get("monitoring") is True:
             self.monitor_owner = self.session
-            if self.turn_endpoint:
-                self.turn_endpoint.committed()
-        frames = self.frames
-        self.frames = []
+            if capture.endpoint:
+                capture.endpoint.committed()
+        frames = capture.frames
+        capture.frames = []
         self.log("capture.levels", session=self.session, **audio_levels(frames))
-        if self.recognisers and self.asr_turn:
+        if self.recognisers and capture.asr_turn:
             if frames and data.get("reason") in {
                 "hybrid_eos",
                 "duration_limit",
                 "max_stream",
                 "assistant_ready",
             }:
-                self.asr_turn.finish(limit=self.endpoint_boundary)
+                capture.asr_turn.finish(limit=capture.boundary)
             else:
                 self.recognisers.cancel(self.session)
-                self.asr_turn = None
+                capture.asr_turn = None
         self.captured(self.session, frames, data.get("reason"))
         self.session = None
-        self.capture_stopped.set()
+        capture.stopped.set()
 
     def monitor_ended(self, turn):
         """The device stopped streaming after the capture of `turn` closed."""
-        if turn == self.monitor_owner:
-            self.monitor_owner = None
-            if self.turn_endpoint:
-                self.turn_endpoint.close()
-                self.turn_endpoint = None
-            if self.recording:
-                self.recording.close_monitor()
-            if self.interactive_waiting:
-                store = self.interaction_store()
-                if store and self.wait_activity:
-                    self.interaction_update(store.pause("quiet_timeout"))
-                self.interactive_waiting = False
+        if turn != self.monitor_owner:
+            return
+        self.monitor_owner = None
+        capture = self.capture
+        if capture.endpoint:
+            capture.endpoint.close()
+            capture.endpoint = None
+        if capture.recording:
+            capture.recording.close_monitor()
+        if capture.window:
+            store = self.interaction_store()
+            if store and capture.activity:
+                self.interaction_update(store.pause("quiet_timeout"))
+            capture.window = False
 
     def handoff_rejected(self, turn):
         """The device refused continue_turn."""
-        if turn == self.asr_owner and self.continuation_pending:
+        if turn == self.asr_owner and self.capture.handoff:
             self.log("endpoint.error", session=self.asr_owner, reason="continuation_rejected")
             barge = self.pause.barge
             if barge is not None and barge.owner == self.asr_owner and barge.next is None:
                 # The reply was only held here, the device never paused: it goes on.
-                self.continuation_pending = None
+                self.capture.handoff = None
                 self.pause.end("continuation_rejected", verdict="ignore")
                 return
             owner = self.asr_owner
@@ -1244,8 +1214,9 @@ class TurnEngine:
 
     def resume_rejected(self, turn):
         """The device cannot resume a paused reply (it no longer holds it)."""
-        if turn == self.asr_owner and self.brain_turn and self.brain_turn.owner == turn:
-            self.brain_turn.cancel("speech_barge_in")
+        brain = self.capture.brain
+        if turn == self.asr_owner and brain and brain.owner == turn:
+            brain.cancel("speech_barge_in")
             self.tell(turn, "asr", self.adapter.stop_turn, turn)
 
     def close_turns(self):
@@ -1256,24 +1227,25 @@ class TurnEngine:
             store = self.interaction_store()
             if store:
                 store.pause("disconnect")
+            capture = self.capture
             self.capture_continuity = None
-            self.continuation_pending = None
-            if self.turn_endpoint:
-                self.turn_endpoint.close()
-                self.turn_endpoint = None
+            capture.handoff = None
+            if capture.endpoint:
+                capture.endpoint.close()
+                capture.endpoint = None
             self.monitor_owner = None
             # A paused reply cannot resume without the device.
             self.pause.close()
-            if self.brain_turn:
-                self.brain_turn.cancel("disconnect")
-            if self.recording:
-                self.recording.finish("disconnect")
-                self.recording.close_monitor()
-            if self.recognisers and self.asr_turn:
-                self.recognisers.cancel(self.asr_turn.owner)
-            self.asr_turn = None
+            if capture.brain:
+                capture.brain.cancel("disconnect")
+            if capture.recording:
+                capture.recording.finish("disconnect")
+                capture.recording.close_monitor()
+            if self.recognisers and capture.asr_turn:
+                self.recognisers.cancel(capture.asr_turn.owner)
+            capture.asr_turn = None
             self.session = None
-            self.frames = []
+            capture.frames = []
             self.reply_owner = None
             self.asr_owner = None
 
@@ -1318,10 +1290,10 @@ class TurnEngine:
         speaking or starting again (near 0). Counted with the device score weight;
         ignored at weight 0 (the engine then decides alone)."""
         with self.packet_lock:
-            endpoint = self.turn_endpoint
+            endpoint = self.capture.endpoint
             if not self.device_weight or endpoint is None or type(sample) is not int:
                 return False
-            at = sample - self.stream_base - self.endpoint_offset
+            at = sample - self.stream_base - self.capture.offset
             if at < 0:
                 return False
             return endpoint.device_score(at, probability)
@@ -1331,7 +1303,7 @@ class TurnEngine:
         stream does: the old turn ends and the next begins on the same stream. Returns
         the new turn's id, or None when no handoff is pending."""
         with self.packet_lock:
-            pending, carrier = self.continuation_pending, self.capture_continuity
+            pending, carrier = self.capture.handoff, self.capture_continuity
             if not pending or not carrier:
                 return None
             previous = pending["previous"]
