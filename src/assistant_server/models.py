@@ -367,8 +367,15 @@ def state(name, config=None, hash_files=False):
     return "partial (%s of %s)" % (size_label(have), size_label(model.size)) if have else "missing"
 
 
-def installed(name, config=None):
-    return state(name, config) == "ok"
+def remaining(name, config=None):
+    """The bytes a download of the model still has to fetch (a `.part` file is gone on with)."""
+    model = MODELS[name]
+    total = 0
+    for file in model.files:
+        if file_state(model, file, config) != "ok":
+            partial = model.folder(config) / (file.path + ".part")
+            total += file.bytes - (min(partial.stat().st_size, file.bytes) if partial.is_file() else 0)
+    return total
 
 
 def require(name, config=None, hash_files=True, folder=None):
@@ -585,7 +592,7 @@ def main(argv=None):
             print("to download%s: python -m assistant_server.models download" % resume)
         return 1 if missing else 0
     names = args.only or list(MODELS)
-    need = sum(MODELS[name].size for name in names if not installed(name, config))
+    need = sum(remaining(name, config) for name in names)
     free = shutil.disk_usage(config.data if config.data.exists() else Path.cwd()).free
     if need and free < need + 512 * 1024**2:
         print("Not enough disk space: %s needed, %s free" % (size_label(need), size_label(free)))

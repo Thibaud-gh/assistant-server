@@ -184,6 +184,22 @@ class ModelsTests(unittest.TestCase):
             out.getvalue(),
         )
 
+    def test_the_room_a_download_needs_is_what_is_left_of_it(self):
+        folder = self.model.folder(self.config)
+        folder.mkdir(parents=True)
+        (folder / "weights.bin.part").write_bytes(b"w" * 400)
+        self.assertEqual(models.remaining("toy", self.config), 602)
+        for free, code in ((601, 1), (602, 0)):
+            out = io.StringIO()
+            with (
+                mock.patch.dict("os.environ", {"ASSISTANT_SERVER_DATA": str(self.config.data)}),
+                mock.patch.object(models.shutil, "disk_usage") as disk,
+                contextlib.redirect_stdout(out),
+            ):
+                disk.return_value.free = free + 512 * 1024**2
+                self.assertEqual(models.main(["download"]), code, out.getvalue())
+        self.assertEqual(models.remaining("toy", self.config), 0)
+
     def test_a_missing_model_says_what_to_run(self):
         with self.assertRaises(models.MissingModel) as raised:
             models.require("toy", self.config)
