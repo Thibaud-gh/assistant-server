@@ -6,7 +6,7 @@
   model). Their ONNX sessions are stateless or give each stream its own state
   (`vad_stream()`), so every session uses the same object.
 - the streaming end-of-turn model (streaming_turn.StreamingTurn), needed by the end of
-  speech without a device score (free.LEARNED). Its graphs are loaded once; each capture
+  speech without a device score (free.LEARNED_MODEL). Its graphs are loaded once; each capture
   gets a fresh stream with its own state (`turn_stream()`).
 
 The models are not bundled: a missing or mismatched file raises when they are first loaded

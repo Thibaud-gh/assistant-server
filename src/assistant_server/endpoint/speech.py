@@ -15,14 +15,13 @@ when the answer is committed, and `wake_audio(pcm)`: the wake word that opened t
 """
 
 from dataclasses import replace
-import math
 import queue
 import threading
 
 import numpy as np
 
 from .device import Continuation
-from .free import LEARNED, OnsetTracker, ResumeEvidence, SpeechEnd
+from .free import LEARNED_MODEL, OnsetTracker, ResumeEvidence, SpeechEnd
 from .rules import EndRules, ResumeRules
 
 RATE = 16000
@@ -59,7 +58,7 @@ class SpeechEndpoint:
     Without device signals (no detector, or a device weight of 0) the end of speech is
     free.SpeechEnd's learned decision, which needs `turn_stream` (a fresh
     streaming_turn.StreamingTurn for this capture; `learned`: another free.LearnedEnd than
-    LEARNED's). The resume rule then takes its acoustic part (ResumeRules.weight_acoustic)
+    LEARNED_MODEL). The resume rule then takes its acoustic part (ResumeRules.weight_acoustic)
     from the server's own onset measurements (free.OnsetTracker,
     free.ResumeEvidence.acoustic).
     """
@@ -212,8 +211,7 @@ class SpeechEndpoint:
                 raise ValueError(
                     "Without a device score the end of speech needs the streaming end-of-turn model"
                 )
-            settings = LEARNED if learned is None else replace(LEARNED, learned=learned)
-            self.free_end = SpeechEnd(models, turn=turn_stream, settings=settings)
+            self.free_end = SpeechEnd(models, turn_stream, learned or LEARNED_MODEL)
             self.free_end.share(self.audio)
             if self.rules.weight_acoustic > 0:
                 self.onsets = OnsetTracker(speech=self.rules.cpu_speech)
