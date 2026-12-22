@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import unittest
 
-from assistant_server.rules.clock import read_clock, call_clock, direct_plan
+from assistant_server.rules.clock import read_clock, direct_plan
 
 
 class ClockTests(unittest.TestCase):
@@ -17,16 +17,10 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(after["time"], "02:01:00")
         self.assertEqual(after["utc_offset_seconds"], 3600)
 
-    def test_invalid_tools_cannot_read_arbitrary_files_or_change_clock(self):
-        for args in [
-            {"timezone": "../../etc/passwd"},
-            {"timezone": "/etc/localtime"},
-            {"timezone": "Not/AZone"},
-            {"timezone": 42},
-            {"set_time": "tomorrow"},
-        ]:
+    def test_a_zone_that_is_none_is_refused_and_reads_no_file(self):
+        for zone in ("../../etc/passwd", "/etc/localtime", "Not/AZone", 42):
             with self.assertRaises(ValueError):
-                call_clock(args)
+                read_clock(zone)
 
     def test_direct_requests_are_whole_utterance_only(self):
         for text in [

@@ -17,16 +17,6 @@ ALIASES = {
     "utc": "UTC",
     "gmt": "Etc/GMT",
 }
-TOOL = {
-    "type": "function",
-    "name": "clock_now",
-    "description": "Read the real current date, weekday and time, defaulting to the household timezone. Optionally supply an IANA timezone such as Asia/Tokyo. Read-only; no alarms or clock changes.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {"timezone": {"type": "string", "maxLength": 128}},
-        "additionalProperties": False,
-    },
-}
 
 
 def local_zone():
@@ -62,14 +52,6 @@ def read_clock(zone=None, *, now=None):
         "abbreviation": local.tzname(),
         "is_dst": bool(local.dst()),
     }
-
-
-def call_clock(arguments):
-    if not isinstance(arguments, dict) or set(arguments) - {"timezone"}:
-        raise ValueError("Invalid clock arguments")
-    if "timezone" in arguments and not isinstance(arguments["timezone"], str):
-        raise ValueError("Expected an IANA timezone string")
-    return read_clock(arguments.get("timezone"))
 
 
 def direct_plan(text):
