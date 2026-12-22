@@ -28,6 +28,7 @@ import threading
 import time
 
 from . import resume
+from .. import wording
 
 # With no end of speech this long after the pause, the words heard so far are judged.
 AFTER_S = resume.AFTER_S
@@ -81,7 +82,7 @@ def new_judge(assistant):
     factory = getattr(assistant, "barge_judge_factory", None)
     if factory is not None:
         return factory()
-    return resume.Judge(prompt=PROMPT)
+    return resume.Judge(prompt=wording.apply(PROMPT))
 
 
 class Barge:

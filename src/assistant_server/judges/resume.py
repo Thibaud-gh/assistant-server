@@ -20,14 +20,16 @@ a real request; the doubt alone decides nothing.
 
 A verdict takes about 0.7 s from a process started ahead (`Judge`). The turn uses this
 module through `Assistant.judge_rules` (AFTER_S, ROUNDS, rule(first, now), question(...))
-and `Assistant.make_judge()`; an integration with its own wording or wake-word spellings
-passes them in (`rule(..., names=)`, `Judge(prompt=)`).
+and `Assistant.make_judge()`. An integration rewords the prompt like the planner's texts
+(assistant_server.wording) and sets NAMES to its wake word as the recogniser writes it.
 """
 
 import json
 import queue
 import re
 import time
+
+from .. import wording
 
 MODEL, EFFORT = "sonnet", "low"
 # How long after a resume, with no end of speech, the words heard so far are judged.
@@ -117,25 +119,25 @@ def doubt(now, confidence):
 # request, so whatever comes next is: "continue" without asking. Yes and no are not
 # hesitations: they answer the assistant's questions.
 # The assistant's name as the recogniser writes it (its wake word and its mishearings):
-# given by the integration (`names=`).
+# set by the integration.
 NAMES = frozenset()
 HESITATIONS = frozenset("um umm uh uhh uhm er erm hmm hm mm mmm mhm ah ahh oh ooh eh huh so well hey".split())
 
 
-def nothing_said(text, names=NAMES):
+def nothing_said(text):
     """Only the assistant's name, hesitations, or no English word at all."""
-    return all(word in names or word in HESITATIONS for word in words(text))
+    return all(word in NAMES or word in HESITATIONS for word in words(text))
 
 
-def rule(first, now, names=NAMES):
+def rule(first, now):
     """What code decides before the judge: (verdict or None, why). A verdict from here is
     final; with None the judge is asked."""
-    if nothing_said(first, names):
+    if nothing_said(first):
         return "continue", "first_heard_nothing"
     return None, None
 
 
-def command(model=MODEL, effort=EFFORT, prompt=PROMPT):
+def command(model=MODEL, effort=EFFORT, prompt=None):
     from ..planner.claude_process import claude_executable
 
     return [
@@ -147,7 +149,7 @@ def command(model=MODEL, effort=EFFORT, prompt=PROMPT):
         "--disable-slash-commands",
         "--strict-mcp-config",
         "--tools", "",
-        "--system-prompt", prompt,
+        "--system-prompt", prompt or wording.apply(PROMPT),
         "--input-format", "stream-json",
         "--output-format", "stream-json",
         "--verbose",
@@ -163,9 +165,9 @@ class Judge:
     """One question to one fresh process. Start it ahead of its question: asked as it starts,
     a process answered 0.6 to 0.8 s later than one 1.5 s old (12 Dec 2026, a busy desktop),
     and TIMEOUT_S counts from the question. `directory`: its working
-    folder (Config.judge by default); `prompt`: the wording (the barge-in judge has its own)."""
+    folder (Config.judge by default); `prompt`: another than PROMPT (the barge-in judge's own)."""
 
-    def __init__(self, directory=None, effort=EFFORT, prompt=PROMPT, model=MODEL):
+    def __init__(self, directory=None, effort=EFFORT, prompt=None, model=MODEL):
         from ..planner.claude_process import Worker, planner_cwd
 
         if directory is None:
