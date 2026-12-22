@@ -172,7 +172,7 @@ def same_version(one, other):
 
 
 def voice(config=None, log=None):
-    """The voice: Breeze TTS 2 on the GPU, speaking as Young Velvet (tts.breeze.BreezeVoice)."""
+    """The voice: Breeze TTS 2 on the GPU (tts.breeze.BreezeVoice), speaking as the voice in use."""
     from .tts.breeze import BreezeVoice
 
     return BreezeVoice(config=config or current(), log=log)

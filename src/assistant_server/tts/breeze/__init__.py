@@ -1,4 +1,4 @@
-"""The voice: Breeze TTS 2 on the GPU, speaking as the designed voice Young Velvet (the default).
+"""The voice: Breeze TTS 2 on the GPU, speaking as Young Velvet unless you choose another.
 
     python -m assistant_server.models download --only voice
 
@@ -9,11 +9,11 @@ beside the recognisers it takes turns on the GPU through their handoff (share_gp
 Assistant calls). The weights and the audio they make are for research and non-commercial
 use only (the model's licence, printed by the download command).
 
-Its voice is a voice folder (tts.styles.load_voice); the package's own is Young Velvet,
-`VOICES / "young-velvet"`. Design another from a description:
+A voice is a folder (tts.voices). Design one from a description, or add one from a clip, then
+choose it; it speaks from the next reply on:
 
     python -m assistant_server.tts.breeze design NAME "A description of the voice."
-    Assistant(tts=BreezeVoice(voice=config.current().voices / NAME))
+    python -m assistant_server.tts.breeze use NAME
 """
 
 from contextlib import contextmanager
@@ -33,12 +33,9 @@ import numpy as np
 from ... import models
 from ...config import current
 from ...gpu_handoff import HandoffCancelled
-from .. import styles
+from ..voices import load_voice
 from .worker import MAX_TEXT, PREFIX
 
-# The voices that come with the package.
-VOICES = Path(__file__).with_name("voices")
-DEFAULT_VOICE = VOICES / "young-velvet"
 # Bounds of one worker answer and one PCM chunk (the worker's are smaller).
 MAX_LINE = 131072
 MAX_CHUNK = 65536
@@ -78,21 +75,27 @@ class _Cancellation:
 class BreezeVoice:
     """The TTS protocol (assistant_server.tts) over Breeze TTS 2 in a worker process.
 
-    voice: a voice folder (default: Young Velvet). resident: keep the weights on the GPU
-    between replies (measured: 3,941 MiB of the card, 3,540 MiB of it PyTorch's); False
-    moves what can move to the CPU while the recognisers work, and back before each reply
-    (about 0.3 s more before the first sound)."""
+    voice: a voice folder that always speaks (default: the voice in use, tts.voices.Voices: the
+    one named in the data folder's voices/active.json, else Young Velvet). resident: keep the
+    weights on the GPU between replies (measured: 3,941 MiB of the card, 3,540 MiB of it
+    PyTorch's); False moves what can move to the CPU while the recognisers work, and back
+    before each reply (about 0.3 s more before the first sound). work: the folder of the compile
+    caches (default: work_folder()). worker_log: the worker's log file (default: worker.log
+    there)."""
 
     voice_label = "Breeze TTS 2"
     needs_owner = True
     # It performs the delivery styles of tts.styles (the Assistant offers them to the planner).
     styles = True
 
-    def __init__(self, voice=None, resident=True, config=None, log=None):
+    def __init__(self, voice=None, resident=True, config=None, log=None, work=None, worker_log=None):
         self.config = config or current()
-        self.voice = Path(voice or DEFAULT_VOICE)
-        styles.load_voice(self.voice)  # refuses a voice that cannot be used, now
+        self.voice = voice
+        if voice is not None:
+            load_voice(voice)  # refuses a voice that cannot be used, now
         self.resident = resident
+        self.work = Path(work or work_folder(self.config))
+        self.worker_log = Path(worker_log or self.work / "worker.log")
         self.log = log or (lambda *a, **kw: None)
         # The recognisers' GPU handoff (share_gpu), or None for a voice alone on the GPU.
         self.gpu = None
@@ -117,18 +120,19 @@ class BreezeVoice:
     # ---- the worker process ------------------------------------------------------------
 
     def worker(self):
-        """(command, working folder, environment, log file) of the worker process."""
+        """(command, environment) of the worker process."""
         folder = models.require("voice", self.config, hash_files=False)
-        work = work_folder(self.config)
         command = [sys.executable, "-m", "assistant_server.tts.breeze.worker", "--model", str(folder)]
-        command += ["--voice", str(self.voice)] + (["--resident"] if self.resident else [])
+        command += ["--voices", str(self.config.voices)]
+        command += ["--voice", str(self.voice)] if self.voice else []
+        command += ["--resident"] if self.resident else []
         environment = dict(
             self.environment(),
             TORCHINDUCTOR_COMPILE_THREADS="1",
-            TORCHINDUCTOR_CACHE_DIR=str(work / "inductor-cache"),
-            TRITON_CACHE_DIR=str(work / "triton-cache"),
+            TORCHINDUCTOR_CACHE_DIR=str(self.work / "inductor-cache"),
+            TRITON_CACHE_DIR=str(self.work / "triton-cache"),
         )
-        return command, folder, environment, work / "worker.log"
+        return command, environment
 
     @staticmethod
     def environment():
@@ -149,13 +153,12 @@ class BreezeVoice:
                 self._terminate()
             if self.closing:
                 raise RuntimeError("TTS backend is closing")
-            command, cwd, env, log_file = self.worker()
-            log_file.parent.mkdir(parents=True, exist_ok=True)
-            self.stderr = log_file.open("ab")
-            os.chmod(log_file, 0o600)
+            command, env = self.worker()
+            self.worker_log.parent.mkdir(parents=True, exist_ok=True)
+            self.stderr = self.worker_log.open("ab")
+            os.chmod(self.worker_log, 0o600)
             self.process = subprocess.Popen(
                 command,
-                cwd=cwd,
                 env=env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,

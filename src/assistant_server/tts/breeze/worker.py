@@ -1,6 +1,6 @@
 """The voice's worker process: the model on the GPU, commands on stdin, audio on stdout.
 
-    python -m assistant_server.tts.breeze.worker --model FOLDER --voice FOLDER [--resident]
+    python -m assistant_server.tts.breeze.worker --model FOLDER --voices FOLDER [--voice FOLDER] [--resident]
 
 Started by tts.breeze.BreezeVoice with the same interpreter, so the model's GPU memory is the
 worker's own and is freed when it ends. One JSON object per line each way; every line the
@@ -28,8 +28,10 @@ LEVEL = 0.45
 CEILING = 16384
 
 
-def serve(make_engine, wire=None):
-    """Answer the backend on stdin; `make_engine()` builds the engine at the first activate."""
+def serve(make_engine, voices, wire=None, voice=None):
+    """Answer the backend on stdin. `make_engine()` builds the engine at the first activate.
+    `voices` (tts.voices.Voices) says before each reply which voice speaks, unless one `voice`
+    (tts.voices.load_voice) always does."""
     import numpy as np
 
     from ...streaming_pcm import StreamingPCM16, soft_limit
@@ -91,7 +93,9 @@ def serve(make_engine, wire=None):
                 if engine is None:
                     engine = make_engine()
                     # Real warmup and graph capture are paid once at startup.
-                    for _ in engine.audio("Hello, I am ready to help you.", cancel):
+                    for _ in engine.audio(
+                        "Hello, I am ready to help you.", cancel, voice or voices.current()
+                    ):
                         pass
                 stats = engine.activate()
                 emit({"id": identity, "event": "done", "stats": stats})
@@ -105,9 +109,9 @@ def serve(make_engine, wire=None):
                     raise RuntimeError("Worker is not active")
                 # A quiet voice has one gain of its own for all its styles; its loud
                 # moments are then rounded off instead of cut flat.
-                persona = engine.persona()
-                boosted = persona["gain_db"] != 0
-                converter = StreamingPCM16(gain=LEVEL * 10 ** (persona["gain_db"] / 20))
+                speaking = voice or voices.current()
+                boosted = speaking["gain_db"] != 0
+                converter = StreamingPCM16(gain=LEVEL * 10 ** (speaking["gain_db"] / 20))
                 limit = soft_limit if boosted else (lambda pcm: pcm)
                 samples = 0
                 compute = 0.0
@@ -116,7 +120,7 @@ def serve(make_engine, wire=None):
                 style = request.get("style")
                 if style is not None and not isinstance(style, str):
                     raise ValueError("Invalid speech style")
-                generator = engine.audio(text, cancel, style)
+                generator = engine.audio(voices.spoken(text), cancel, speaking, style)
                 try:
                     while not cancel.is_set():
                         before = time.perf_counter()
@@ -165,7 +169,8 @@ def serve(make_engine, wire=None):
                             "first_audio_ms": first,
                             "compute_ms": compute,
                             "audio_ms": samples / 16,
-                            "voice": persona["name"],
+                            "voice": speaking["name"],
+                            "reference": bool(speaking["reference"]),
                             **engine.memory(),
                         },
                     }
@@ -188,21 +193,20 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(prog="python -m assistant_server.tts.breeze.worker", description=__doc__)
     parser.add_argument("--model", type=Path, required=True, help="the downloaded Breeze TTS 2")
-    parser.add_argument("--voice", type=Path, required=True, help="a voice folder (tts.styles.load_voice)")
+    parser.add_argument("--voices", type=Path, required=True, help="the voices' folder (tts.voices.Voices)")
+    parser.add_argument("--voice", type=Path, help="one voice folder that always speaks")
     parser.add_argument("--resident", action="store_true", help="keep the weights on the GPU between replies")
     args = parser.parse_args(argv)
     # The protocol owns stdout; anything else printed goes to stderr.
     wire, sys.stdout = sys.stdout, sys.stderr
-    from .. import styles
-
-    voice = styles.load_voice(args.voice)
+    from ..voices import Voices, load_voice
 
     def make_engine():
         from .engine import BreezeEngine
 
-        return BreezeEngine(args.model, voice, resident=args.resident)
+        return BreezeEngine(args.model, resident=args.resident)
 
-    serve(make_engine, wire)
+    serve(make_engine, Voices(args.voices), wire, voice=load_voice(args.voice) if args.voice else None)
 
 
 if __name__ == "__main__":

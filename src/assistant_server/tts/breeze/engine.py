@@ -2,9 +2,9 @@
 
 Breeze TTS 2 as the voice runs it: the semantic backbone in 4-bit NF4 and the text encoder's
 linear layers in INT8 (bitsandbytes), the depth decoder in bfloat16 with CUDA graphs, the
-large text-embedding tables on the CPU, and the audio tokenizer in float32. It speaks as a
-voice (tts.styles.load_voice): a description, made the same person in every style by a
-reference clip of it, with one seed (42) for every part of every reply.
+large text-embedding tables on the CPU, and the audio tokenizer in float32. Each reply is
+given its voice (tts.voices.load_voice): a description, made the same person in every style by
+a reference clip of it, with one seed (42) for every part of every reply.
 """
 
 import re
@@ -157,11 +157,11 @@ def joint_branches(runtime):
 
 
 class BreezeEngine:
-    """The model, loaded from `folder` (the downloaded Breeze TTS 2), speaking as `voice`
-    (tts.styles.load_voice). gpu_fraction: the share of the card's memory this process may
-    take. resident: keep the weights on the GPU between replies (park() then does nothing)."""
+    """The model, loaded from `folder` (the downloaded Breeze TTS 2). gpu_fraction: the share of
+    the card's memory this process may take. resident: keep the weights on the GPU between
+    replies (park() then does nothing)."""
 
-    def __init__(self, folder, voice, gpu_fraction=0.45, resident=False):
+    def __init__(self, folder, gpu_fraction=0.45, resident=False):
         if type(resident) is not bool:
             raise ValueError("resident must be boolean")
         self.resident = resident
@@ -183,9 +183,6 @@ class BreezeEngine:
         self.bnb = bnb
         torch.set_num_threads(4)
         torch.cuda.set_per_process_memory_fraction(gpu_fraction)
-        self.voice = voice
-        self.instruction = voice["description"]
-        self.reference = voice["reference"]
         self.tokenizer = AutoTokenizer.from_pretrained(folder, fix_mistral_regex=False, local_files_only=True)
         # On the CPU the bfloat16 weights stay mapped from their files (no copy: measured, 1 MB
         # more anonymous memory for 6.6 GiB of weights); each layer below is read as it moves.
@@ -325,19 +322,14 @@ class BreezeEngine:
         return {
             "active": self.active,
             "resident": self.resident,
-            "reference": bool(self.reference),
             "segments_reused": self.segments.hits,
             "free_gpu_mib": round(free / 1024**2, 1),
             "reserved_mib": round(self.torch.cuda.memory_reserved() / 1024**2, 1),
             "peak_reserved_mib": round(self.torch.cuda.max_memory_reserved() / 1024**2, 1),
         }
 
-    def persona(self):
-        """The voice that speaks the next reply: {"name", "description", "reference", "gain_db"}."""
-        return self.voice
-
     def _cache_reference(self):
-        """Encode the reference clip once, not on every reply."""
+        """Encode each reference clip once, not on every reply."""
         if getattr(self, "_reference_cached", False):
             return
         self._reference_cached = True
@@ -352,8 +344,9 @@ class BreezeEngine:
 
         templates._encode_prompt_audio = cached
 
-    def audio(self, text, cancel, style=None):
-        """Float audio at the model's rate (24 kHz), piece by piece, until `cancel` is set."""
+    def audio(self, text, cancel, voice, style=None):
+        """Float audio at the model's rate (24 kHz) of `voice` (tts.voices.load_voice) saying
+        `text`, piece by piece, until `cancel` is set."""
         from .third_party.breeze_tts.breeze_infer.runtime import set_all_seeds
         from .third_party.breeze_tts.breeze_infer.templates import (
             get_template,
@@ -364,13 +357,12 @@ class BreezeEngine:
 
         if not self.active:
             raise RuntimeError("Breeze is parked")
-        persona = self.persona()
-        fields = styles.request_fields(persona["description"], style, persona["reference"])
+        fields = styles.request_fields(voice["description"], style, voice["reference"])
         self._cache_reference()
         # A clip with nothing said about it is a plain copy: no negative prompt, so no guidance.
         guidance = GUIDANCE if "instruction" in fields else 1.0
         # The reference takes part of the model's context: keep each part shorter.
-        limit = PART_CHARS_WITH_REFERENCE if persona["reference"] else PART_CHARS
+        limit = PART_CHARS_WITH_REFERENCE if voice["reference"] else PART_CHARS
         for index, part in enumerate(speech_parts(text, limit)):
             if cancel.is_set():
                 return
@@ -379,7 +371,7 @@ class BreezeEngine:
                 "id": "live-" + str(index),
                 "text": part,
                 "speaker": "S0",
-                # A style keeps who is speaking and changes how she speaks.
+                # A style keeps who is speaking and changes how they speak.
                 **fields,
             }
             inputs = prepare_inputs(
@@ -423,8 +415,8 @@ def design(engine, folder, description, text):
     import numpy as np
 
     description = " ".join(description.split())
-    engine.voice = {"name": folder.name, "description": description, "reference": None, "gain_db": 0.0}
-    pieces = list(engine.audio(text, threading.Event()))
+    voice = {"name": folder.name, "description": description, "reference": None, "gain_db": 0.0}
+    pieces = list(engine.audio(text, threading.Event(), voice))
     audio = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)
     if not len(audio):
         raise RuntimeError("The model made no audio for the clip")

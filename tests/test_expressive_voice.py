@@ -22,8 +22,8 @@ from assistant_server.config import Config
 from assistant_server.devices.local import EventPrinter
 from assistant_server.planner import contract
 from assistant_server.planner.actions import CATALOG
-from assistant_server.tts import TTS, styles
-from assistant_server.tts.breeze import DEFAULT_VOICE, BreezeVoice
+from assistant_server.tts import TTS, styles, voices
+from assistant_server.tts.breeze import BreezeVoice
 from assistant_server.tts.breeze import __main__ as command
 
 # A stand-in engine, run by the real worker loop in a real process: 24 kHz audio whose
@@ -34,6 +34,7 @@ FAKE_WORKER = textwrap.dedent(
     import time
     import numpy as np
     from assistant_server.tts.breeze.worker import serve
+    from assistant_server.tts.voices import Voices
 
     LOAD_S = 0
 
@@ -53,16 +54,13 @@ FAKE_WORKER = textwrap.dedent(
         def memory(self):
             return {"reserved_mib": 0.0}
 
-        def persona(self):
-            return {"name": "stand-in", "description": "A voice.", "reference": None, "gain_db": 0.0}
-
-        def audio(self, text, cancel, style=None):
+        def audio(self, text, cancel, voice, style=None):
             seconds = 0.5 if style is None else 1.0
             for _ in range(2):
                 yield (0.1 * np.sin(np.arange(int(12000 * seconds)) / 10)).astype(np.float32)
 
     wire, sys.stdout = sys.stdout, sys.stderr
-    serve(Engine, wire)
+    serve(Engine, Voices(sys.argv[1]), wire)
     """
 )
 
@@ -71,9 +69,8 @@ class StandInVoice(BreezeVoice):
     load_s = 0
 
     def worker(self):
-        work = Path(self.work)
         program = FAKE_WORKER.replace("LOAD_S = 0", "LOAD_S = %g" % self.load_s)
-        return [sys.executable, "-c", program], work, self.environment(), work / "worker.log"
+        return [sys.executable, "-c", program, str(self.config.voices)], self.environment()
 
 
 class Recognisers:
@@ -120,7 +117,7 @@ class StylesTests(unittest.TestCase):
         self.assertEqual(Assistant(planner=False, tts=False).unstyled("Hm (cough) yes."), "Hm yes.")
 
     def test_the_voice_that_ships_is_young_velvet_with_its_clip(self):
-        voice = styles.load_voice(DEFAULT_VOICE)
+        voice = voices.load_voice(voices.PACKAGE / voices.DEFAULT)
         self.assertEqual(voice["name"], "young-velvet")
         self.assertTrue(voice["description"].startswith("A young adult American woman in her mid-twenties"))
         clip, words = voice["reference"]
@@ -130,7 +127,7 @@ class StylesTests(unittest.TestCase):
                 (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()), (1, 2, 24000)
             )
             self.assertEqual(audio.getnframes(), 314880)
-        notice = (DEFAULT_VOICE / "NOTICE.md").read_text()
+        notice = (voices.PACKAGE / voices.DEFAULT / "NOTICE.md").read_text()
         self.assertIn("is not MIT", notice)
         self.assertIn("research and non-commercial", notice)
 
@@ -139,12 +136,12 @@ class StylesTests(unittest.TestCase):
             folder = Path(folder)
             (folder / "voice.json").write_text("{}")
             with self.assertRaises(ValueError):
-                styles.load_voice(folder)
+                voices.load_voice(folder)
             (folder / "voice.json").write_text(json.dumps({"description": "A calm voice.", "gain_db": 40}))
             with self.assertRaises(ValueError):
-                styles.load_voice(folder)
+                voices.load_voice(folder)
             (folder / "voice.json").write_text(json.dumps({"description": "A  calm voice."}))
-            self.assertEqual(styles.load_voice(folder)["description"], "A calm voice.")
+            self.assertEqual(voices.load_voice(folder)["description"], "A calm voice.")
 
 
 class PlannerTests(unittest.TestCase):
@@ -188,8 +185,9 @@ class WorkerTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         events = []
-        voice = StandInVoice(log=lambda event, **fields: events.append((event, fields)))
-        voice.work = work.name
+        voice = StandInVoice(
+            config=Config(work.name), log=lambda event, **fields: events.append((event, fields))
+        )
         self.addCleanup(voice.close)
         if recognisers is not None:
             voice.share_gpu(recognisers)
@@ -205,7 +203,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((len(plain), len(styled)), (8000, 16000))
         self.assertLessEqual(int(np.abs(plain.astype(np.int32)).max()), 16384)
         generated = [fields for event, fields in events if event == "tts.breeze.generated"]
-        self.assertEqual([g["voice"] for g in generated], ["stand-in", "stand-in"])
+        self.assertEqual([g["voice"] for g in generated], ["young-velvet", "young-velvet"])
         self.assertEqual([e for e, _ in events].count("tts.breeze.active"), 1, "alone: activated once")
 
     def test_beside_the_recognisers_it_speaks_inside_their_lease(self):
@@ -283,9 +281,7 @@ class CommandTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
 
         def voice(voice=None, resident=True):
-            made = StandInVoice(voice=voice, resident=resident)
-            made.work = work.name
-            return made
+            return StandInVoice(voice=voice, resident=resident, config=Config(work.name))
 
         target = Path(work.name) / "hello.wav"
         out = io.StringIO()
