@@ -263,6 +263,17 @@ class SpeechEnd:
             found = found or proposal
         return found
 
+    def resumed(self):
+        """The person went on after the proposal (the resume rule's word), so the silence after
+        that is proposed in its turn. Speech the voice detector heard has seen to it; after
+        speech it missed (the second recogniser's words alone) a new silence starts here."""
+        if not self.proposed:
+            return
+        self.proposed = False
+        self.silence_blocks = self.run = 0
+        self.silence_start = None
+        self.learned.eot_peak = self.learned.eot_sum = 0.0
+
     def _ready_score(self, samples):
         """The newest streaming end-of-turn score of a step that is complete at `samples`
         (the model answers per step: a frame is known once its whole step has arrived)."""

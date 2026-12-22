@@ -645,6 +645,8 @@ class SpeechEndpoint:
         self.end_quiet = max(0, self.count - self.end_last_voiced) // 512
         self.end_turn = None
         self.end_device_ended = None
+        if self.free_end is not None:
+            self.free_end.resumed()
 
     def _device_input(self, item):
         """One device input, through its detector, into the end-of-speech rule's signals."""

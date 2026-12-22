@@ -213,6 +213,37 @@ class ReviewFixTests(unittest.TestCase):
     def test_a_question_s_answer_is_a_follow_up_for_the_assistant(self):
         self.assertEqual(Trigger.FOLLOW_UP.value, "followup")
 
+    def test_a_request_resumed_by_words_alone_still_ends(self):
+        # A request, a pause, then a continuation too quiet for the voice detector (only the
+        # second recogniser hears its words) and silence. Without a device score its end was
+        # never proposed again: the request stayed open until its capture ran out.
+        told = []
+        endpoint = SpeechEndpoint(
+            TurnModels(),
+            lambda kind, data: told.append((kind, data.get("stream_samples"))),
+            device_weight=0.0,
+            turn_stream=TurnStream(),
+        )
+        self.addCleanup(endpoint.close)
+
+        def feed(frames, level):
+            for _ in range(frames):
+                endpoint.feed(speech(1, level))
+
+        def rows():
+            return [row for row in told if row[0] in ("endpoint", "resume", "error")]
+
+        feed(60, 3000)
+        feed(50, 0)
+        endpoint.words(20000, 4)
+        feed(50, 900)
+        endpoint.words(50000, 8)
+        feed(250, 0)
+        wait(lambda: len(rows()) == 3)
+        found = rows()
+        self.assertEqual([kind for kind, _ in found], ["endpoint", "resume", "endpoint"])
+        self.assertLess(found[2][1] - found[1][1], 2.1 * RATE)
+
     def test_an_endpoint_that_fails_says_why(self):
         told = []
 
