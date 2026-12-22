@@ -38,7 +38,6 @@ import time
 from typing import NamedTuple
 
 from .. import services
-from ..rules.clock import fast_answer
 from ..config import current
 from ..services import connector_tool
 from ..skills.edits import EditRefused, check_edits
@@ -55,7 +54,7 @@ from .contract import (
     turn_input,
     voice_note,
 )
-from .sessions import SavedSessions, exchange_key, forget_session, removed, session_folder, sweep_sessions
+from .sessions import SavedSessions, exchange_key, forget_session, session_folder, sweep_sessions
 
 CLAUDE_MODELS = ("sonnet", "haiku", "opus", "fable", "claude")
 # A change to a screen is sent as edits, and a find text that is not exactly in the page
@@ -99,16 +98,16 @@ def claude_executable():
 
 
 def list_connectors(timeout=40):
-    """Names of the claude.ai connectors connected on the CLI's account."""
-    executable = claude_executable()
-    if not executable:
-        return []
-    try:
-        done = subprocess.run(
-            [executable, "mcp", "list"], env=claude_env(), capture_output=True, text=True, timeout=timeout
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
+    """Names of the claude.ai connectors connected on the CLI's account. Raises OSError or
+    SubprocessError when the CLI could not say (no network yet, too slow)."""
+    done = subprocess.run(
+        [claude_executable(), "mcp", "list"],
+        env=claude_env(),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=True,
+    )
     return [
         match[1].strip() for match in re.finditer(r"^claude\.ai (.+?): \S+ - .*Connected", done.stdout, re.M)
     ]
@@ -152,8 +151,10 @@ def answer_shape(answer):
 
 
 def clock_label(epoch):
-    """Reset epoch -> '8:05 PM' (the format retry_epoch understands)."""
-    return time.strftime("%I:%M %p", time.localtime(epoch)).lstrip("0")
+    """Reset epoch -> '8:05 PM' (the format retry_epoch understands), with its day when that
+    is more than a day away: 'Thursday 8:05 PM'."""
+    clock = time.strftime("%I:%M %p", time.localtime(epoch)).lstrip("0")
+    return clock if epoch - time.time() < 86400 else time.strftime("%A ", time.localtime(epoch)) + clock
 
 
 def limit_error(text, reset=None, reason="usage_limit"):
@@ -347,6 +348,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         # Filled at start(): the claude.ai connectors connected on the CLI's account, and
         # the services with local tools that are set up (their tool server is started).
         self.connectors = []
+        self.connectors_unknown = False
         self.local_services = []
         self._started = False
         # Which saved session each process forks from, and when each may be deleted.
@@ -519,8 +521,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             self.mcp_config.chmod(0o600)
         if not claude_executable():
             raise RuntimeError("Claude CLI required; run `claude auth login`")
-        if os.environ.get("ASSISTANT_SERVER_CLAUDE_CONNECTORS", "1") != "0":
-            self.connectors = list_connectors()
+        self._list_connectors()
         # Sessions an earlier run left behind (it stopped before deleting them).
         swept = sweep_sessions(self.sessions)
         self._started = True
@@ -532,6 +533,19 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             connectors=self.connector_names(),
             sessions_swept=swept,
         )
+
+    def _list_connectors(self):
+        """The account's connectors. When the CLI cannot say (no network yet), they are asked
+        for again when listening next starts: the prompt must not go on saying that a
+        connected calendar is not connected."""
+        self.connectors_unknown = False
+        if os.environ.get("ASSISTANT_SERVER_CLAUDE_CONNECTORS", "1") == "0":
+            return
+        try:
+            self.connectors = list_connectors()
+        except (OSError, subprocess.SubprocessError) as error:
+            self.connectors_unknown = True
+            self.log("planner.connectors_failed", error=type(error).__name__)
 
     def _command(self, key, variant=None):
         allowed, blocked, notes = self._connector_flags(variant)
@@ -574,13 +588,12 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             and getattr(worker, "variant", None) == self.variant()
         )
 
-    def _worker(self, key, drop=None):
+    def _worker(self, key):
         """A process for one request of shape `key`: a fork of the conversation so far, else
-        of the core session, else (no core yet) a fresh process that saves nothing. `drop`:
-        a conversation's session that must not be used again (SavedSessions.fork)."""
+        of the core session, else (no core yet) a fresh process that saves nothing."""
         variant = self.variant()
         command = self._command(key, variant)
-        fork = self.saved.fork(command, drop)
+        fork = self.saved.fork(command)
         self._forget(*fork.forget)
         if fork.build is not None:
             self._build_in_background(fork.build, command)
@@ -663,6 +676,18 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         for worker in stale_workers:
             self._end(worker, kill=True)
 
+    def forget(self):
+        """Something was forgotten, or the household changed: no saved session made until now
+        is used again, and the processes started from one are replaced."""
+        gone = self.saved.forget()
+        with self.warm_lock:
+            stale, self.pool = self.pool, []
+            if not self.closed:
+                self.pool = [self._spawn(worker.key) for worker in stale]
+        for worker in stale:
+            self._end(worker, kill=True)
+        self._forget(*gone)
+
     # ---- core sessions -------------------------------------------------------------
     def _refresh_core(self, command, stable):
         """After a request: when its stable context is not its core's, make the core again."""
@@ -679,9 +704,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
     def _build_core(self, core, command):
         started = time.monotonic()
         made = [part for part in command if part != "--no-session-persistence"] + ["--session-id", core.id]
-        worker = Worker(made, self.cwd, ("core",))
-        result = None
+        worker = result = failed = None
         try:
+            worker = Worker(made, self.cwd, ("core",))
             # The account's connectors attach about 0.8 s after start. A core asked before
             # then is cached with fewer tools than the forks have, and the forks then find
             # nothing of it in the cache.
@@ -696,9 +721,13 @@ class ClaudeCLIPlanner(UsageLimitMemory):
                 if event.get("type") in ("result", "transport_closed"):
                     result = event
                     break
+        except OSError as error:
+            # The process did not start, or ended before it was asked.
+            failed = type(error).__name__
         finally:
             # A core that did not answer in time is not waited for.
-            worker.finish(kill=result is None)
+            if worker is not None:
+                worker.finish(kill=result is None)
         made_ok = bool(result) and result.get("type") == "result" and not result.get("is_error")
         usage = (result or {}).get("usage") or {}
         used, gone = self.saved.core_made(core, made_ok)
@@ -708,10 +737,14 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             took_ms=round((time.monotonic() - started) * 1000),
             cache_write=usage.get("cache_creation_input_tokens"),
             cache_read=usage.get("cache_read_input_tokens"),
-            error=None if made_ok else str((result or {}).get("result") or (result or {}).get("type"))[:200],
+            error=(
+                None
+                if made_ok
+                else failed or str((result or {}).get("result") or (result or {}).get("type"))[:200]
+            ),
             **({} if used or not made_ok else {"superseded": True}),
         )
-        if not used:
+        if not used and worker is not None:
             # Deleted once its process no longer writes it.
             with contextlib.suppress(subprocess.SubprocessError, OSError):
                 worker.process.wait(timeout=15)
@@ -733,6 +766,9 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         that was a few milliseconds old had no account connectors yet."""
         if self.closed or not self.started:
             return
+        if self.connectors_unknown:
+            self.connectors_unknown = False  # asked once at a time; a failure sets it again
+            threading.Thread(target=self._list_connectors, daemon=True, name="claude-connectors").start()
         discard = []
         with self.warm_lock:
             if self.release_timer:
@@ -815,9 +851,6 @@ class ClaudeCLIPlanner(UsageLimitMemory):
         cancel = cancel or threading.Event()
         if cancel.is_set():
             raise Cancelled()
-        answer = None if state.get("_interaction_request") else fast_answer(text, progress=progress)
-        if answer is not None:
-            return answer
         if effort is not None and effort not in {"low", "medium", "high"}:
             raise ValueError("Invalid routed effort")
         cached = self.cloud_unavailable_error()
@@ -842,11 +875,7 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             custom = custom_mode_of(state)
             key = Key(mode, bool(read_only), custom)
             worker, prewarmed = self._take(key)
-            self._before_send(worker, state, cancel, request)
-            self._claim(worker, request)
             tools = ToolTiming(progress)
-            progress("planner.reasoning", effort=self.effort)
-            started = time.perf_counter()
             first = None
             open_tools = {}
             # answers_written: how often the plan was written out. More than once when the
@@ -857,17 +886,15 @@ class ClaudeCLIPlanner(UsageLimitMemory):
             # What an earlier answer of this request cost, when its edits were refused
             # and the planner was asked again (EDIT_AGAIN), and why.
             spent, asked_again, refused_shape, written = {}, None, None, None
-            process_age = round((time.monotonic() - worker.started) * 1000)
             try:
+                self._before_send(worker, state, cancel, request)
+                self._claim(worker, request)
+                progress("planner.reasoning", effort=self.effort)
+                started = time.perf_counter()
+                process_age = round((time.monotonic() - worker.started) * 1000)
                 stable = stable_context(state)
                 history = [e for e in state.get("recent_interactions") or [] if isinstance(e, dict)]
                 thread = getattr(worker, "thread", None)
-                if thread and removed(thread, history):
-                    # The conversation's session holds an exchange that is gone: a fork of
-                    # the core instead, with the history as data.
-                    self._end(worker, kill=True)
-                    worker, prewarmed, thread = self._worker(key, drop=thread["base"]), False, None
-                    self._claim(worker, request)
                 core = getattr(worker, "core", None)
                 covered = {tuple(k) for k in thread["covered"]} if thread else set()
                 sent = [e for e in history if exchange_key(e) not in covered] if thread else None

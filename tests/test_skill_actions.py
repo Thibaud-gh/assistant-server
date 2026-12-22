@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 from assistant_server.skills import sandbox as skill_actions
@@ -195,6 +196,15 @@ class SandboxTests(unittest.TestCase):
             [{"action": "skill.draft", "arguments": {**plan[0]["arguments"], "actions": [RIGHT]}}],
             {"saved": []},
         )
+
+
+class SandboxTests(unittest.TestCase):
+    def test_a_sandbox_that_cannot_run_is_not_the_actions_fault(self):
+        """An ActionFailed has the planner write its action again, for nothing."""
+        refused = ["sh", "-c", "echo 'bwrap: No permissions to create new namespace' >&2; exit 1"]
+        with mock.patch.object(skill_actions, "SANDBOX", refused):
+            with self.assertRaisesRegex(RuntimeError, "cannot run here: bwrap: No permissions"):
+                skill_actions.run("def run(data, args):\n    return data", {}, {})
 
 
 if __name__ == "__main__":

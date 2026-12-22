@@ -165,6 +165,9 @@ def run(code, data, args):
         raise ActionFailed("it used too much time or memory")
     if returncode != 0:
         lines = [line for line in stderr.decode(errors="replace").strip().splitlines() if line.strip()]
+        if lines and lines[-1].startswith("bwrap:"):
+            # The sandbox itself, not the action: writing the action again would not help.
+            raise RuntimeError("Skill actions cannot run here: " + lines[-1][:300])
         raise ActionFailed(lines[-1][:300] if lines else "it stopped with code %d" % returncode)
     try:
         result = json.loads(stdout)

@@ -99,7 +99,7 @@ Each action runs in a fresh `python3` started by bubblewrap:
 It reads the skill's data and the action's arguments, and only returns new data.
 Everything under `/usr` is readable to it (programs and libraries; nothing personal on a
 usual system). bubblewrap needs unprivileged user namespaces; where they are switched off,
-actions fail with bubblewrap's message.
+a skill with actions is refused with bubblewrap's message.
 
 ### Model-written pages (`skills/pages.py`)
 

@@ -6,7 +6,7 @@ in to. Nothing else is needed: the planner then reads that Google account's cale
 calendars; creating, changing, deleting and answering events are refused.
 
 Optional: which calendars are read. A file `calendars.json` in the planner's folder of the
-data folder (Config.planner) names at most three:
+data folder (Config.planner) names at most three (a file with a slip in it is an error):
 
     {"calendars": [{"name": "Family", "id": "<the calendar ID from its Google settings>"}]}
 
@@ -31,22 +31,26 @@ UNSCOPED = ("search_events", "list_calendars")
 CHOICE_FILE = "calendars.json"
 CALENDAR_ID = re.compile(r"[A-Za-z0-9_.#@+-]{3,200}")
 CALENDAR_NAME = re.compile(r"[\w '-]{1,40}")
+MOST_CALENDARS = 3
 
 
 def chosen_calendars(path):
-    """[(name, id)] named in the choice file at `path`; empty without one, or when it is not
-    what it should be (then every calendar the connector reads is read)."""
-    try:
-        chosen = json.loads(path.read_text())["calendars"]
-        return [
-            (str(entry["name"])[:40], entry["id"])
-            for entry in chosen
-            if isinstance(entry.get("id"), str)
-            and CALENDAR_ID.fullmatch(entry["id"])
-            and CALENDAR_NAME.fullmatch(str(entry.get("name", "")))
-        ][:3]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    """[(name, id)] named in the choice file at `path`; empty without one (then every calendar
+    the connector reads is read). ValueError when the file is not what it should be: a slip in
+    it must not open the calendars it was written to leave out."""
+    if not path.exists():
         return []
+    try:
+        chosen = [(entry["name"], entry["id"]) for entry in json.loads(path.read_text())["calendars"]]
+        good = all(CALENDAR_NAME.fullmatch(name) and CALENDAR_ID.fullmatch(i) for name, i in chosen)
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError("%s cannot be read: %s" % (path.name, error)) from None
+    if not good or len(chosen) > MOST_CALENDARS:
+        raise ValueError(
+            '%s: "calendars" is up to %d of {"name", "id"}, with the id as Google Calendar shows it'
+            % (path.name, MOST_CALENDARS)
+        )
+    return chosen
 
 
 def scope(calendars, tool_prefix):

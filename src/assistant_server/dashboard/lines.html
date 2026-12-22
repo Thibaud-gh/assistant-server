@@ -129,7 +129,9 @@ addEventListener("resize", fit); fit();
 
 // ---------- The request: listening spans, planner lines, rules, judges ----------
 // The wake word, as the page names it: ?wake=NAME, else the server's --wake-word, else none.
-const WAKE = new URLSearchParams(location.search).get("wake") || (window.DASH_SETTINGS || {}).wake_word || "";
+// Any page can open this one with a query of its own, and the name goes into markup: letters only.
+const WAKE = (new URLSearchParams(location.search).get("wake") || (window.DASH_SETTINGS || {}).wake_word || "")
+  .replace(/[^\p{L}\p{N} .'-]/gu, "");
 const WAKE_Q = WAKE ? `“${WAKE}”` : "wake word", WAKE_CAP = WAKE ? WAKE_Q : "Wake word";
 const norm = s => (s || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
 const STOP_WHY = {

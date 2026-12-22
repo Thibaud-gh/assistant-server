@@ -87,13 +87,16 @@ class UsageLimitMemory:
         return None
 
     def _mark_unavailable(self, error):
+        self.log("planner.unavailable", reason=error.reason, retry_at=error.retry_at)
+        if error.reason == "signed_out":
+            # Not remembered: it ends when the person signs in, which nothing announces.
+            return
         now = time.time()
         retry = retry_epoch(error.retry_at, now)
         self.unavailable = error
         self.unavailable_until = (
             min(retry, now + self.UNAVAILABLE_RECHECK_S) if retry else now + self.UNAVAILABLE_RECHECK_S
         )
-        self.log("planner.unavailable", reason=error.reason, retry_at=error.retry_at)
 
 
 def custom_mode_of(state):

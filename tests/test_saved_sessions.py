@@ -28,8 +28,8 @@ class SavedSessionsTests(unittest.TestCase):
         self.assertTrue(used)
         return core, gone
 
-    def start(self, command=COMMAND, drop=None):
-        fork = self.book.fork(command, drop)
+    def start(self, command=COMMAND):
+        fork = self.book.fork(command)
         if fork.session:
             self.on_disk.add(fork.session)
         return fork
@@ -117,14 +117,33 @@ class SavedSessionsTests(unittest.TestCase):
         fork = self.start()
         self.assertEqual((fork.source, fork.forget), (new.id, [first.session]))
 
-    def test_a_dropped_conversation_goes_and_the_fork_is_of_the_core(self):
+    def test_after_forgetting_nothing_said_or_known_before_is_forked_from(self):
         core, _ = self.ready()
         first = self.start()
         self.used(first, at=100)
         self.book.exited(first.source, first.session)
-        fork = self.start(drop=first.session)
-        self.assertEqual((fork.source, fork.thread, fork.forget), (core.id, None, [first.session]))
+        self.assertEqual(sorted(self.book.forget()), sorted([core.id, first.session]))
+        fork = self.start()
+        self.assertEqual((fork.source, fork.thread, fork.build), (None, None, None))
+        # The next request's own context makes the next core.
+        self.ready(stable={"user_profile": {"memories": {}}})
+        self.assertIsNotNone(self.start().source)
+
+    def test_an_answer_on_its_way_when_something_is_forgotten_is_not_kept(self):
+        """The request that asks to forget is itself a fork of what is forgotten."""
+        core, _ = self.ready()
+        asking = self.start()
+        self.assertEqual(self.book.forget(), [])  # both still held by its process
+        self.assertEqual(self.used(asking, at=200), (None, []))
+        self.assertEqual(
+            sorted(self.book.exited(asking.source, asking.session)), sorted([core.id, asking.session])
+        )
         self.assertEqual(self.book.threads, {})
+
+    def test_a_core_being_made_when_something_is_forgotten_is_not_used(self):
+        core = self.book.refresh(COMMAND, STABLE)
+        self.book.forget()
+        self.assertEqual(self.book.core_made(core, True), (False, [core.id]))
 
     # ---- an answer made, used or not ------------------------------------------------
     def test_an_answer_is_kept_while_it_may_be_used_and_goes_after_pending_s(self):

@@ -158,13 +158,14 @@ class SkillStore:
         stamp = tuple((self.folder / kind).stat().st_mtime_ns for kind in ("skills", "pictures"))
         if stamp == getattr(self, "stamp", None):
             return
-        self.stamp = stamp
         for kind in ("skills", "pictures"):
             saved = {}
             for file in sorted((self.folder / kind).glob("*.json")):
                 item = json.loads(file.read_text())
                 saved[slug(item["name"])] = item
             setattr(self, kind, saved)
+        # Last: a file that cannot be read is met again, never passed over with the old lists.
+        self.stamp = stamp
         shelf = {"skill": self.skills, "picture": self.pictures}.get(self._kind())
         if (
             self.session["status"] == "open"

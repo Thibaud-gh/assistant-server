@@ -512,6 +512,7 @@ class Assistant:
             self.history.clear()
             self.history.extend(kept)
             self.memory.save_recent(self.history)
+        self.planner_hook("forget")
 
     def expected_custom(self):
         """How saved skills will most likely take part in the request now being spoken, as

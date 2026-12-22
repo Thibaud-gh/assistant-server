@@ -11,7 +11,9 @@ import json
 import os
 from pathlib import Path
 import queue
+import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -19,6 +21,7 @@ from unittest import mock
 
 from assistant_server.planner import claude_cli, sessions
 from assistant_server.planner.claude_cli import ClaudeCLIPlanner
+from assistant_server.planner.contract import Cancelled
 from assistant_server.planner.sessions import exchange_key
 
 SESSIONS = None
@@ -287,8 +290,6 @@ class SessionTests(unittest.TestCase):
         history = [{"request": "hello", "reply": "Hi!", "at": 100}, rule]
         covered = {tuple(k) for k in thread["covered"]}
         self.assertEqual([e for e in history if exchange_key(e) not in covered], [rule])
-        self.assertFalse(sessions.removed(thread, history))
-        self.assertTrue(sessions.removed(thread, [rule]), "the answered exchange left")
 
     def test_an_answer_used_without_its_time_is_not_forked_from(self):
         self.core()
@@ -299,10 +300,51 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.planner.saved.threads, {})
         self.assertNotIn(worker.session, self.saved())
 
-    def test_history_without_times_retires_a_session_that_held_exchanges(self):
-        thread = {"covered": [(100, "Hi!")]}
-        self.assertTrue(sessions.removed(thread, [{"request": "x", "reply": "y"}]))
-        self.assertFalse(sessions.removed({"covered": []}, [{"request": "x"}]))
+    def test_forgetting_replaces_the_waiting_processes_and_deletes_the_sessions(self):
+        self.core()
+        self.planner.listening()
+        waiting = list(self.planner.pool)
+        self.assertTrue(all(w.resumed() for w in waiting))
+        self.planner.forget()
+        self.assertFalse(any(w.alive() for w in waiting))
+        self.assertEqual([w.resumed() for w in self.planner.pool], [None] * self.planner.POOL)
+        self.assertEqual(self.saved(), [])
+
+    def test_a_request_cancelled_while_the_connectors_attach_ends_its_process(self):
+        self.core()
+        cancel = threading.Event()
+
+        def stopped(*args):
+            cancel.set()
+            raise Cancelled()
+
+        with mock.patch.object(self.planner, "_before_send", stopped):
+            with self.assertRaises(Cancelled):
+                self.planner.ask("What's on today?", {}, cancel=cancel)
+        self.assertFalse(any(w.alive() for w in STARTED))
+        self.assertEqual(self.planner.saved.readers, {})
+
+    def test_a_core_whose_process_dies_is_logged_and_can_be_made_again(self):
+        self.planner.log = mock.Mock()
+        with mock.patch.object(FakeWorker, "send", side_effect=BrokenPipeError):
+            self.planner._refresh_core(["claude"], {"user_profile": {}})
+            self.wait_core()
+        self.assertEqual(self.planner.log.call_args.args, ("claude.core_failed",))
+        self.assertEqual(self.planner.log.call_args.kwargs["error"], "BrokenPipeError")
+        self.assertIsNotNone(self.planner.saved.refresh(["claude"], {"user_profile": {}}))
+
+    def test_connectors_the_cli_could_not_list_are_asked_for_again(self):
+        listed = mock.Mock(side_effect=[subprocess.TimeoutExpired("claude", 40), ["Google Calendar"]])
+        with mock.patch.object(claude_cli, "list_connectors", listed):
+            self.planner._list_connectors()
+            self.assertTrue(self.planner.connectors_unknown)
+            self.planner.listening()
+            deadline = time.time() + 5
+            while not self.planner.connectors and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(self.planner.connectors, ["Google Calendar"])
+            self.planner.listening()
+        self.assertEqual(listed.call_count, 2)
 
     def test_an_expired_conversation_is_deleted_when_the_next_request_starts_afresh(self):
         core = self.core()

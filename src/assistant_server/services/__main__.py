@@ -15,10 +15,11 @@ from . import status
 
 
 def main():
-    config = current()
+    config, connectors = current(), []
     if not claude_executable():
         print("The `claude` command is not installed: the calendar and music cannot be checked.")
-    connectors = list_connectors()
+    else:
+        connectors = list_connectors()
     print("Data folder: %s" % config.data)
     for service, ready, detail in status(config, connectors):
         line = "%-9s %-11s %s" % (service.name, "set up" if ready else "not set up", service.title)

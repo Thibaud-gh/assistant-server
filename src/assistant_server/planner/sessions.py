@@ -66,19 +66,6 @@ def exchange_key(entry):
     return (entry.get("at"), str(entry.get("reply") or "")[:400])
 
 
-def removed(thread, history):
-    """Whether an exchange the conversation's session holds left the history (a forgotten
-    memory takes its exchange with it, an integration may clear it): that session must not
-    be used. Exchanges only aged out of the window do not count."""
-    held = [tuple(key) for key in thread["covered"]]
-    keys = {exchange_key(entry) for entry in history if isinstance(entry, dict)}
-    times = [at for at, _ in keys if at is not None]
-    if not times:
-        return bool(held)
-    oldest = min(times)
-    return any(key not in keys and key[0] >= oldest for key in held)
-
-
 class Fork(NamedTuple):
     """What a new process starts from (SavedSessions.fork)."""
 
@@ -120,13 +107,15 @@ class SavedSessions:
         self.readers = {}
         self.live = set()
         self.retired = set()
+        # After forget(): the sessions that were running then, whose answers are not kept,
+        # and the generation a core must be newer than to be used.
+        self.stale = set()
+        self.forgotten = -1
 
     # ---- what the planner calls ----------------------------------------------------
-    def fork(self, command, drop=None):
-        """A process for `command` is about to start: what it forks from. `drop` is a
-        conversation's session that must not be used again (it holds an exchange that left
-        the history): the process is then a fork of the core. Each fork must be reported
-        to exited() once its process has exited, or failed to start."""
+    def fork(self, command):
+        """A process for `command` is about to start: what it forks from. Each fork must be
+        reported to exited() once its process has exited, or failed to start."""
         fingerprint = core_fingerprint(command)
         gone = []
         with self.lock:
@@ -135,13 +124,7 @@ class SavedSessions:
                 # Swept by another planner's start (unused for an hour): made again.
                 del self.cores[fingerprint]
                 core = None
-            dropped = [held for held, thread in self.threads.items() if drop and thread["base"] == drop]
-            for held in dropped:
-                del self.threads[held]
-                self._retire(drop, gone)
-            conversation = None
-            if core is not None and drop is None:
-                conversation = self._conversation(fingerprint, core, gone)
+            conversation = self._conversation(fingerprint, core, gone) if core is not None else None
             source = conversation["base"] if conversation else core.id if core else None
             session = None
             if source:
@@ -160,6 +143,7 @@ class SavedSessions:
         with self.lock:
             if session:
                 self.live.discard(session)
+                self.stale.discard(session)
                 if session not in self.pending and not self._kept(session):
                     self.retired.add(session)
             if source:
@@ -181,7 +165,7 @@ class SavedSessions:
         covered = {tuple(key) for key in thread["covered"]} if thread else set()
         held = covered | {exchange_key(e) for e in history if e.get("at") is not None}
         with self.lock:
-            if self.closed:
+            if self.closed or session in self.stale:
                 return
             self.pending[session] = {
                 "fingerprint": core.fingerprint,
@@ -230,6 +214,22 @@ class SavedSessions:
             self._expire(gone)
         return gone
 
+    def forget(self):
+        """Something was forgotten: nothing said or known until now is forked from again.
+        The next request starts afresh, and a core is made from its own context. Returns
+        the sessions that may be deleted now."""
+        gone = []
+        with self.lock:
+            held = [c.id for c in self.cores.values()] + [t["base"] for t in self.threads.values()]
+            held += list(self.pending)
+            self.cores, self.threads, self.pending, self.building = {}, {}, {}, {}
+            self.stable = None
+            self.stale = set(self.live)
+            self.forgotten = next(Core.made)
+            for session in held:
+                self._retire(session, gone)
+        return gone
+
     def refresh(self, command, stable):
         """A request of `command` had the stable context `stable`. Returns a core to make
         now when the command's core holds another context (or there is none), else None."""
@@ -250,7 +250,8 @@ class SavedSessions:
             if self.building.get(core.fingerprint) is core:
                 del self.building[core.fingerprint]
             held = self.cores.get(core.fingerprint)
-            used = ok and not self.closed and (held is None or held.generation < core.generation)
+            newest = max(self.forgotten, held.generation if held is not None else -1)
+            used = ok and not self.closed and core.generation > newest
             if used:
                 self.cores[core.fingerprint] = core
                 if held is not None:
