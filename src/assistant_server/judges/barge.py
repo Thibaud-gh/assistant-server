@@ -82,7 +82,7 @@ def new_judge(assistant):
     factory = getattr(assistant, "barge_judge_factory", None)
     if factory is not None:
         return factory()
-    return resume.Judge(prompt=wording.apply(PROMPT))
+    return resume.Judge(prompt=wording.apply(PROMPT), model=assistant.judge_model)
 
 
 class Barge:

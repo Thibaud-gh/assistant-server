@@ -114,6 +114,8 @@ class Assistant:
     resume_judge = True
     judge_rules = resume_rules
     judge_factory = None
+    # The model of both judges, as the Claude CLI names it.
+    judge_model = resume_rules.MODEL
     # The barge-in pause: on a device that can pause its speaker (pause=, resume= and
     # echo_cancelled=True), speech over the reply holds it while a judge decides; a failed
     # or late judge counts as "continue". False: speech over the reply cuts it.
@@ -680,4 +682,4 @@ class Assistant:
         judge with its own wording (its working folder: Config.judge)."""
         if self.judge_factory is not None:
             return self.judge_factory()
-        return resume_rules.Judge()
+        return resume_rules.Judge(model=self.judge_model)

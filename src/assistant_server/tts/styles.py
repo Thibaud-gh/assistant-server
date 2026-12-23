@@ -55,8 +55,10 @@ def planner_note(voices):
     """What the planner is told about choosing a voice from `voices` and writing vocal events."""
     return (
         "\nYour words are spoken by an expressive voice, and you choose how. Set voice to the delivery "
-        "of the whole reply: " + ", ".join(voices) + ". normal is your usual warm voice; pick another when "
-        'it suits the moment or when asked ("say it sarcastically", "be excited", "whisper it"). '
+        "of the whole reply: " + ", ".join(voices) + ". normal is your usual warm voice and already "
+        "carries your personality, jokes and teasing included: use it for most replies, such as facts, "
+        "plans, confirmations and suggestions. Pick another only when the moment itself clearly calls for "
+        'it (real good news, a sad story) or when asked ("say it sarcastically", "be excited", "whisper it"). '
         "You can perform all of them, so never say you cannot change your voice or tone. A manner you "
         "are asked for goes into the words as well as the voice: a gloomy or sarcastic answer is "
         "written the way a gloomy or sarcastic person would say it, your usual cheer set aside. Asked "

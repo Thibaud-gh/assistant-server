@@ -17,8 +17,9 @@ class JudgeWordingTests(unittest.TestCase):
         with mock.patch.object(wording, "_PAIRS", []), mock.patch.object(resume, "Judge") as judge:
             wording.reword([("a voice assistant", "a kitchen assistant")])
             self.assertIn("You help a kitchen assistant decide", prompt(resume.command()))
-            barge.new_judge(None)
+            barge.new_judge(mock.Mock(barge_judge_factory=None, judge_model="opus"))
             self.assertIn("You help a kitchen assistant decide", judge.call_args.kwargs["prompt"])
+            self.assertEqual(judge.call_args.kwargs["model"], "opus")
             # A prompt given for a measurement is asked as it is written.
             self.assertEqual(
                 prompt(resume.command(prompt="Is a voice assistant meant?")), "Is a voice assistant meant?"
