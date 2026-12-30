@@ -50,6 +50,10 @@ class TurnSession:
 
     # ---- answering -------------------------------------------------------------------------
 
+    # False while what is said near the device is for someone else (a call on its screen):
+    # no speech is then heard after a reply without the wake word (see offer_listening).
+    listens_after_reply = True
+
     def stream_speech(self, chunks, owner, cancel, follow_up=False, intermediate=False, listen_ms=None):
         """Play `chunks` (int16 at 16 kHz, as they are made) and return once they are sent.
         `follow_up`: the reply asks something, a capture opens after it. `intermediate`: more

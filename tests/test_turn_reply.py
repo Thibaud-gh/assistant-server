@@ -117,6 +117,14 @@ class ListenAfterTests(unittest.TestCase):
         turn.stopping = True
         self.assertEqual(Reply(turn).listen_after(), 0, "after a lone stop")
 
+    def test_a_device_whose_room_is_talking_to_someone_else_waits_for_the_wake_word(self):
+        for conversing in (False, True):
+            turn = Turn(conversing=conversing)
+            turn.session.listens_after_reply = False
+            self.assertEqual(Reply(turn).listen_after(), 0)
+            turn.session.listens_after_reply = True
+            self.assertNotEqual(Reply(turn).listen_after(), 0)
+
 
 class FailureTests(unittest.TestCase):
     def test_a_failed_turn_says_so_once(self):

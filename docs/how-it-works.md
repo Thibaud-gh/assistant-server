@@ -46,7 +46,8 @@ said over the reply.
   reply where it paused, "continue" stops it and answers the new request. A failed or late
   judge counts as "continue", and a reply is never held for more than 8 s.
 - After a reply the device listens for 3 more seconds: the same voice can start a new request
-  without the wake word.
+  without the wake word. A device can switch this off while the people near it are talking to
+  someone else, for example during a call on its screen (`listens_after_reply` on its session).
 - Both judges are on by default. Each question goes to a `claude` process of its own
   (Sonnet, low effort), started ahead so that it is ready: a question is a request on your
   Claude account, made only when there is something to judge. Where a judge cannot run (no

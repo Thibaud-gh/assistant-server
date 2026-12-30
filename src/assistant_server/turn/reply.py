@@ -170,6 +170,10 @@ class Reply:
     def listen_after(self):
         """Milliseconds the device keeps listening once this reply has been spoken."""
         turn = self.turn
+        # A device may say the people near it are talking to someone else (a call on its
+        # screen): it then waits for the wake word.
+        if not getattr(turn.session, "listens_after_reply", True):
+            return 0
         if turn.assistant.custom_skills.conversing():
             return limits.BUILDER_QUIET_MS
         # After "stop" the assistant is quiet and deaf until the wake word: what is said
